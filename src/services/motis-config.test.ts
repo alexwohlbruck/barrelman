@@ -185,6 +185,25 @@ describe('GTFS-RT feeds in the MOTIS config', () => {
     expect(await generateMotisConfig({ rtHttpTimeout: 8 })).toContain('  http_timeout: 8\n')
     feedRows = []
   })
+
+  test('omits rt: when every realtime URL is filtered out', async () => {
+    // An empty `rt:` is YAML null, and MOTIS refuses the whole config over it,
+    // so one feed like this took transit rebuilds down for every feed.
+    resolved = { isGlobal: true, boxes: [] }
+    feedRows = [{
+      feed_id: '4260',
+      rt_urls: [
+        { url: 'http://peak.example/TripUpdate.pb', type: 'tripUpdates', unmatched: true },
+        { url: 'http://peak.example/VehiclePosition.pb', type: 'vehiclePositions' },
+      ],
+    }]
+
+    const yaml = await generateMotisConfig()
+
+    expect(yaml).toContain('    "4260":\n')
+    expect(yaml).not.toContain('rt:')
+    feedRows = []
+  })
 })
 
 describe('MOTIS memory in the config', () => {

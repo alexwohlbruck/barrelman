@@ -2155,14 +2155,20 @@ export async function generateMotisConfig(options?: MotisConfigOptions): Promise
       lines.push(`      path: "${gtfsDir}/${feed.feed_id}.zip"`)
       lines.push(`      default_timezone: "${defaultTz}"`)
 
-      // Add RT feeds if available
+      // Add RT feeds if available. The header is written only once a source
+      // survives motisRtSources: a feed whose URLs are all filtered out (an
+      // unmatched trip-update feed plus vehicle positions) would leave `rt:`
+      // with nothing under it, which is YAML null, and MOTIS rejects the whole
+      // config with "Failed to parse field 'rt': Could not cast to sequence!".
       const rtUrls = feed.rt_urls
-      if (rtUrls && Array.isArray(rtUrls) && rtUrls.length > 0) {
-        lines.push('      rt:')
-        const sources = motisRtSources(feed.feed_id, rtUrls, {
+      const sources = Array.isArray(rtUrls) && rtUrls.length > 0
+        ? motisRtSources(feed.feed_id, rtUrls, {
           baseUrl: normalizeBaseUrl(),
           serviceKey: envString<string>('BARRELMAN_API_KEY', ''),
         })
+        : []
+      if (sources.length > 0) {
+        lines.push('      rt:')
         for (const rt of sources) {
           lines.push(`        - url: "${rt.url}"`)
           if (rt.headers && Object.keys(rt.headers).length > 0) {
