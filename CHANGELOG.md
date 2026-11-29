@@ -17,6 +17,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* The nightly transit rebuild no longer fails when a feed's only realtime URLs are ones MOTIS is told not to poll. The generated config listed an empty `rt:` for that feed, and MOTIS rejected the whole config, so schedules stopped updating.
 * A transit feed that lists a stop twice imports with the first entry. The University of Arizona CatTran shuttle updates again.
 * A transit feed whose files mix Windows and Unix line endings keeps every trip. MARC lost a train and stopped updating.
 * Transit feeds with a few broken timetable rows import instead of being skipped: rows at flex zones or undefined stops are left out, padded stop ids are trimmed, and stray quotes in names are read as text. Ten US feeds, including Owensboro, Red Rose Transit and Orleans Express, update again.
