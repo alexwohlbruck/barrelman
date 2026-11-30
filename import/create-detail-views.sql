@@ -360,6 +360,55 @@ COMMENT ON MATERIALIZED VIEW fixtures IS 'v1';
 CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
 
+-- Campus labels: the name of a place whose grounds are big enough to read as an
+-- area, centred on them. `fid` is the id the basemap gives the same place's POI
+-- (osm_id * 10 + 1 node, 2 way, 3 relation), so a client can hide that POI and
+-- open the same place on a click. `label_zoom` is the first zoom at which the
+-- grounds are about 250 px across on a 512 px tile.
+CREATE OR REPLACE FUNCTION campus_label_point(g geometry) RETURNS geometry
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path = public AS $$
+BEGIN
+  RETURN (ST_MaximumInscribedCircle(ST_SimplifyPreserveTopology(g, sqrt(ST_Area(g)) / 100))).center;
+EXCEPTION WHEN OTHERS THEN
+  RETURN ST_PointOnSurface(g);
+END $$;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
+    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v1' THEN
+    DROP MATERIALIZED VIEW campus_labels;
+  END IF;
+END $$;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
+SELECT fid, id, name, class, label_zoom, campus_label_point(geom) AS label_point
+FROM (
+  SELECT (osm_id * 10 + CASE osm_type WHEN 'W' THEN 2 ELSE 3 END) AS fid,
+         id, name, geom,
+         CASE
+           WHEN tags->>'aeroway' = 'aerodrome' THEN 'airport'
+           WHEN tags ? 'shop' THEN 'shop'
+           ELSE COALESCE(tags->>'amenity', tags->>'leisure', tags->>'tourism')
+         END AS class,
+         GREATEST(13, ceil(ln(250 * 78271.517 * cos(radians(ST_Y(centroid))) / sqrt(area_m2)) / ln(2)))::int AS label_zoom
+  FROM geo_places
+  WHERE geom_type = 'area'
+    AND name IS NOT NULL
+    AND admin_level IS NULL
+    AND area_m2 > 0
+    AND NOT tags ? 'building'
+    AND (tags ? 'amenity' OR tags ? 'leisure' OR tags ? 'tourism' OR tags ? 'shop' OR tags->>'aeroway' = 'aerodrome')
+    AND COALESCE(tags->>'amenity', '') NOT IN ('parking', 'parking_space', 'bicycle_parking', 'motorcycle_parking')
+    AND COALESCE(tags->>'leisure', '') NOT IN ('pitch', 'track', 'swimming_pool')
+) areas
+WHERE label_zoom <= 18
+WITH NO DATA;
+
+COMMENT ON MATERIALIZED VIEW campus_labels IS 'v1';
+CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
+CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
+
 -- Lines a client draws as standing objects: fences, walls, hedges and guard
 -- rails, power lines on their towers and poles, and the overhead wire over
 -- electrified track. A closed barrier is stored as an area and comes through
