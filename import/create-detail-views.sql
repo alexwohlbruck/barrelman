@@ -376,8 +376,9 @@ CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroi
 -- industrial ones over 1 km² are whole districts, which neighbourhood labels
 -- already name. `class` takes the POI class whose colour the area should wear.
 -- The grounds themselves are served too, as `campus_areas`, for a client to tint.
+-- PARALLEL UNSAFE: the EXCEPTION block opens a subtransaction, which a parallel query refuses.
 CREATE OR REPLACE FUNCTION campus_label_point(g geometry) RETURNS geometry
-LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path = public AS $$
+LANGUAGE plpgsql IMMUTABLE PARALLEL UNSAFE SET search_path = public AS $$
 BEGIN
   RETURN (ST_MaximumInscribedCircle(ST_SimplifyPreserveTopology(g, sqrt(ST_Area(g)) / 100))).center;
 EXCEPTION WHEN OTHERS THEN
