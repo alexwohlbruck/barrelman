@@ -452,6 +452,19 @@ export const SCRIPTS: ScriptDef[] = [
     notes: 'Runs after every OSM update.',
   },
   {
+    id: 'osm-campus-labels',
+    name: 'Refresh Campus Labels',
+    description: 'Rebuild the campus_labels view: the name of each campus, park, hospital or airport big enough to label as an area, with its label point and the zoom it takes over from the POI.',
+    category: 'osm',
+    danger: 'safe',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bash', args: ['scripts/refresh-view.sh', 'campus_labels'] },
+    source: 'scripts/refresh-view.sh',
+    notes: 'Runs after every OSM update.',
+  },
+  {
     id: 'osm-basemap',
     name: 'Rebuild Basemap',
     description:
