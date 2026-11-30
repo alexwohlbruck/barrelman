@@ -321,6 +321,29 @@ either way. Measured end to end on Colorado: **6 min 48 s**, with `200 failed` o
 1,536 feeds — unreachable or dead endpoints are routine and not an error worth
 chasing. Nothing else depends on this step, so skip it unless you need bikeshare.
 
+### Reviews (optional, on by default)
+
+```bash
+docker compose exec barrelman-ops bun run import/import-mangrove-reviews.ts
+```
+
+Imports open place reviews from [Mangrove](https://mangrove.reviews)'s daily
+dump (about 60 MB) into `place_reviews`. A review that names its OSM element is
+kept on it; one that gives only a point and a name is matched to the closest
+place with a similar name. Reviews then come back with `/place/{osmType}/{osmId}`,
+and search finds a place by the words its reviews use ("ramen", "quiet wifi"),
+ranked below places whose name matches.
+
+The first run imports everything; after that it applies only the reviews added,
+edited or deleted since the last dump, and retries the ones no place matched
+yet. A seeded schedule, *Import Mangrove Reviews (update)*, does this every day
+at 01:30 and is the one seed that ships **enabled**. Pass `--full` (or run
+*Import Mangrove Reviews (full)*) to rewrite and re-match every review after a
+large OSM change. Set `MANGROVE_DUMP_URL=off` to switch it off.
+
+Reviews are CC-BY-4.0 unless the reviewer chose another licence, which each
+review carries in `license`. Show the author with the text.
+
 ### Step 4 — Addresses (optional, and much bigger than the rest)
 
 Street addresses have no `name`, so they are not searchable in `geo_places`. Pelias fills that gap and folds address and street results into `/search`.

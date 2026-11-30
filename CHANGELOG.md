@@ -10,6 +10,26 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.67] - 2026-11-30
+
+### Added
+
+* Places carry open reviews from [Mangrove](https://mangrove.reviews): `/place/{osmType}/{osmId}` returns their rating, text, photos and author, and search finds a place by the words its reviews use. A schedule imports the day's changes every night and ships enabled; set `MANGROVE_DUMP_URL=off` to opt out.
+* Places can store the listing they match at an external provider, such as a Google or Foursquare id, through `/place/{osmType}/{osmId}/matches`, with an optional display name for listings that can't be looked up for free. Matches survive full and partial OSM re-imports and are included in backups. Only the service credential can write them.
+* The basemap names buildings that aren't otherwise a place, such as the halls of a school or college campus.
+
+### Fixed
+
+* The nightly transit rebuild no longer fails when a feed's only realtime URLs are ones MOTIS is told not to poll. The generated config listed an empty `rt:` for that feed, and MOTIS rejected the whole config, so schedules stopped updating.
+* A transit feed that lists a stop twice imports with the first entry. The University of Arizona CatTran shuttle updates again.
+* A transit feed whose files mix Windows and Unix line endings keeps every trip. MARC lost a train and stopped updating.
+* Transit feeds with a few broken timetable rows import instead of being skipped: rows at flex zones or undefined stops are left out, padded stop ids are trimmed, and stray quotes in names are read as text. Ten US feeds, including Owensboro, Red Rose Transit and Orleans Express, update again.
+* A place named exactly what you typed now ranks above a spelling correction of that word. "dimes square" finds the restaurant Dimes on Canal St instead of only Times Square.
+* Search scores every match by distance before trimming the list, so a large park or a nearby station is no longer dropped for weaker matches found first. Typing "Central Park" in Midtown suggests the park.
+* A place whose alternative name is exactly what you typed ranks like an exact name. "Penn Station" in Midtown finds the 34th Street–Penn Station subway station instead of a platform in New Jersey.
+* A one-word name like "Starbucks" no longer puts far-away places that list it as an alternative name above the nearby matches.
+* A cycling or bus route named after a place ranks below the place itself, so "Central Park" leads with the park.
+
 ## [0.10.66] - 2026-11-24
 
 ### Fixed

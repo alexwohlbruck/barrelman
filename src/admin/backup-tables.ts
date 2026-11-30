@@ -54,11 +54,16 @@ export const BACKUP_TABLES = [
   'ops_jobs',
   'ops_job_logs',
   'ops_schedules',
+  'ops_schedule_seeds',
   'script_runs',
 
   // Import configuration and cursors.
   'import_regions',
   'osm_replication_state',
+
+  // Listings matched to OSM places. Each one cost a paid provider lookup or a
+  // person's correction, and no import brings them back.
+  'place_provider_matches',
 
   // Landmark placements and which release each source last imported.
   'landmark_models',

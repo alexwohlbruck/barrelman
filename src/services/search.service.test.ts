@@ -14,7 +14,7 @@ import * as realCache from '../lib/cache'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
-const mockExecute = mock(async () => [] as any[])
+const mockExecute = mock(async (_q?: any): Promise<any[]> => [])
 const mockGenerateQueryEmbedding = mock(async () => [0.1, 0.2, 0.3] as number[])
 
 const searchCacheStore = new Map<string, any>()
@@ -31,9 +31,17 @@ const actualDb = await import('../db')
 // A bounded query (lib/bounded-query.ts) runs `SET LOCAL statement_timeout`
 // and then the query in a transaction; only the query reaches mockExecute, so
 // it counts as one layer call like any other.
+// The review layer is answered on its own, so the layer order below stays put.
+const mockReviewLayer = mock(async (_q?: any): Promise<any[]> => [])
+const isReviewLayer = (q: any) => sqlOf(q).includes('place_review_terms')
 const mockTransaction = async (fn: (tx: any) => Promise<any>) => {
   let setLocal = true
-  return fn({ execute: (q: any) => (setLocal ? ((setLocal = false), Promise.resolve([])) : mockExecute(q)) })
+  return fn({
+    execute: (q: any) =>
+      setLocal ? ((setLocal = false), Promise.resolve([]))
+        : isReviewLayer(q) ? mockReviewLayer(q)
+        : mockExecute(q),
+  })
 }
 
 mock.module('../db', () => ({
@@ -88,6 +96,8 @@ function makePlaces(count: number, overrides: Partial<any> = {}): any[] {
 beforeEach(() => {
   mockExecute.mockReset()
   mockExecute.mockImplementation(async () => [])
+  mockReviewLayer.mockReset()
+  mockReviewLayer.mockImplementation(async () => [])
   mockGenerateQueryEmbedding.mockReset()
   mockGenerateQueryEmbedding.mockImplementation(async () => [0.1, 0.2, 0.3])
   mockCorrections.mockReset()
@@ -933,6 +943,9 @@ describe('searchPlaces — corrected spellings', () => {
     (q?.queryChunks ?? []).flatMap((c: any) =>
       c?.queryChunks ? paramsOf(c) : typeof c === 'object' && c !== null ? [] : [c])
   const mentions = (q: any, word: string) => paramsOf(q).some((v) => typeof v === 'string' && v.includes(word))
+  const textOf = (q: any): string =>
+    (q?.queryChunks ?? []).map((c: any) => (c?.queryChunks ? textOf(c) : Array.isArray(c?.value) ? c.value.join('') : '')).join('')
+  const isNamed = (q: any) => textOf(q).includes('lower(unaccent(name)) IN')
 
   const store = { id: 'node/14003842716', name: "Men's Wearhouse", text_rank: 1, distance_m: 300 }
   const fixes = new Map([['warehouse', ['wearhouse']]])
@@ -961,8 +974,6 @@ describe('searchPlaces — corrected spellings', () => {
   test('a submitted search answered by a correction does not wait out trigram', async () => {
     // Trigram used to hold the response for its whole budget after the
     // corrected pass had already found the place.
-    const textOf = (q: any): string =>
-      (q?.queryChunks ?? []).map((c: any) => (c?.queryChunks ? textOf(c) : Array.isArray(c?.value) ? c.value.join('') : '')).join('')
     mockCorrections.mockImplementation(async () => fixes)
     mockExecute.mockImplementation(async (q: any) => {
       if (textOf(q).includes('AND name %')) return new Promise((r) => setTimeout(() => r([]), 2000))
@@ -972,6 +983,56 @@ describe('searchPlaces — corrected spellings', () => {
     const results = await searchPlaces({ query: "men's warehouse flatbush", lat: 40.684, lng: -73.976 })
     expect(results.map((r: any) => r.id)).toContain('node/14003842716')
     expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  describe('a place named the word a correction changed', () => {
+    // Dimes (49 Canal St) is in OSM; no place has both "dimes" and "square".
+    const dimes = { id: 'node/5215515121', name: 'Dimes', text_rank: 1, distance_m: 120 }
+    const timesSquare = { id: 'node/7613305940', name: 'Times Square', text_rank: 0.75, distance_m: 4500 }
+    const typo = new Map([['dimes', ['times']]])
+    const respond = (named: any[], corrected: any[]) => async (q: any) =>
+      isNamed(q) ? named : mentions(q, 'times') ? corrected : []
+
+    test('outranks the corrected spelling in a submitted search', async () => {
+      mockCorrections.mockImplementation(async () => typo)
+      mockExecute.mockImplementation(respond([dimes], [timesSquare]))
+      const results = await searchPlaces({ query: 'dimes square', lat: 40.7146, lng: -73.9916 })
+      expect(results.map((r: any) => r.id)).toEqual(['node/5215515121', 'node/7613305940'])
+    })
+
+    test('is found when another word of the query is too common to search', async () => {
+      setLexemeStats({ square: 0.02 }, 219_000_000)
+      mockCorrections.mockImplementation(async () => new Map([['dimes', ['times']], ['square', ['squares']]]))
+      mockExecute.mockImplementation(respond([dimes], [timesSquare]))
+      const results = await searchPlaces({ query: 'dimes square', lat: 40.7146, lng: -73.9916 })
+      expect(results[0].id).toBe('node/5215515121')
+    })
+
+    test('outranks the corrected spelling in typeahead', async () => {
+      mockCorrections.mockImplementation(async () => typo)
+      mockExecute.mockImplementation(respond([dimes], [timesSquare]))
+      const results = await searchPlaces({ query: 'dimes square', lat: 40.7146, lng: -73.9916, autocomplete: true })
+      expect(results[0].id).toBe('node/5215515121')
+    })
+
+    test('yields to a correction that kept more of the typed words', async () => {
+      const named = { id: 'node/9', name: 'Warehouse', text_rank: 1, distance_m: 100 }
+      mockCorrections.mockImplementation(async () => fixes)
+      mockExecute.mockImplementation(async (q: any) => (isNamed(q) ? [named] : mentions(q, 'wearhouse') ? [store] : []))
+      const results = await searchPlaces({ query: "men's warehouse flatbush", lat: 40.684, lng: -73.976 })
+      expect(results[0].id).toBe('node/14003842716')
+      expect(results.map((r: any) => r.id)).not.toContain('node/9')
+    })
+
+    test('is left out when the corrections kept that word as typed', async () => {
+      // "prospect" matched as typed in Prospect Park; only "prak" was changed.
+      const town = { id: 'node/1', name: 'Prospect', text_rank: 1, distance_m: 100 }
+      const park = { id: 'way/2', name: 'Prospect Park', text_rank: 0.9, distance_m: 200 }
+      mockCorrections.mockImplementation(async () => new Map([['prospect', ['prospects']], ['prak', ['park']]]))
+      mockExecute.mockImplementation(async (q: any) => (isNamed(q) ? [town] : mentions(q, 'park') ? [park] : []))
+      const results = await searchPlaces({ query: 'prospect prak', lat: 40.66, lng: -73.97 })
+      expect(results.map((r: any) => r.id)).toEqual(['way/2'])
+    })
   })
 
   test('a submitted search that filled its limit looks for no corrections', async () => {
@@ -1005,6 +1066,19 @@ describe('searchPlaces — "central park" typed in Midtown', () => {
   test('a large area the probe cannot reach still leads typeahead', async () => {
     setLargeAreaIndexReady(true)
     mockExecute.mockImplementation(async (q: any) => answer(q))
+    const results = await searchPlaces({ query: 'central park', lat: 40.7649, lng: -73.98, autocomplete: true, limit: 10 })
+    expect(results[0].id).toBe('way/427818536')
+  })
+
+  test('a large area still leads when the probe fills the typeahead pool', async () => {
+    setLargeAreaIndexReady(true)
+    const crowd = Array.from({ length: 200 }, (_, i) => (
+      { id: `node/${i + 1}`, name: `Central Park West ${i + 1}`, text_rank: 1.08, distance_m: 300 }))
+    mockExecute.mockImplementation(async (q: any) => {
+      const text = sqlOf(q)
+      if (text.includes('area_m2 >= 100000')) return [park]
+      return text.includes('ORDER BY centroid <->') && text.includes('LIMIT') ? crowd : []
+    })
     const results = await searchPlaces({ query: 'central park', lat: 40.7649, lng: -73.98, autocomplete: true, limit: 10 })
     expect(results[0].id).toBe('way/427818536')
   })
@@ -1056,6 +1130,38 @@ describe('searchPlaces — "central park" typed in Midtown', () => {
     expect(results.map((r: any) => r.id)).toContain('way/2')
   })
 
+  test('a nearby alt_name match outranks a far exact name once text matches fill the limit', async () => {
+    // "penn station" in Midtown: the subway station is alt_name=Penn Station,
+    // and a platform 15 km away is named exactly that.
+    const subway = { id: 'node/5111472122', name: '34th Street–Penn Station', distance_m: 641 }
+    const platform = { id: 'node/12188143718', name: 'Penn Station', text_rank: 1.65, distance_m: 15_415 }
+    const artwork = Array.from({ length: 5 }, (_, i) => (
+      { id: `node/${i + 1}`, name: 'Penn Station Eagle', text_rank: 1.03, distance_m: 900 }))
+    mockExecute.mockImplementation(async (q: any) => {
+      const text = sqlOf(q)
+      if (text.includes('codes @>')) return [{ ...subway, text_rank: 1.65 }]
+      if (text.includes('FROM geo_places') && text.includes('ts @@')) {
+        return [platform, ...artwork, { ...subway, text_rank: 0.7 }]
+      }
+      return []
+    })
+    const results = await searchPlaces({ query: 'penn station', lat: 40.7549, lng: -73.984, limit: 5 })
+    expect(results[0].id).toBe('node/5111472122')
+    expect(results[0].text_rank).toBe(1.65)
+  })
+
+  test('a long single word matched by alt_name is not pinned', async () => {
+    const farCafe = { id: 'node/1', name: 'The Bean Scene', text_rank: 1.65, distance_m: 620_000 }
+    const starbucks = { id: 'node/2', name: 'Starbucks', text_rank: 1.65, distance_m: 100 }
+    mockExecute.mockImplementation(async (q: any) => {
+      const text = sqlOf(q)
+      if (text.includes('codes @>')) return [farCafe]
+      return text.includes('ts @@') ? [starbucks] : []
+    })
+    const results = await searchPlaces({ query: 'starbucks', lat: 40.7549, lng: -73.984, limit: 5 })
+    expect(results[0].id).toBe('node/2')
+  })
+
   test('a code-shaped query is still pinned regardless of distance', async () => {
     const airport = { id: 'way/1', name: 'John F. Kennedy International Airport', text_rank: 0.98, distance_m: 900_000 }
     const cafe = { id: 'node/2', name: 'JFK Cafe', text_rank: 1.5, distance_m: 100 }
@@ -1066,5 +1172,23 @@ describe('searchPlaces — "central park" typed in Midtown', () => {
     })
     const results = await searchPlaces({ query: 'jfk', lat: 35.22, lng: -80.84, limit: 5 })
     expect(results[0].id).toBe('way/1')
+  })
+})
+
+describe('searchPlaces — reviews', () => {
+  test('a place whose reviews match joins a submitted search after the name matches', async () => {
+    const named = { id: 'node/1', name: 'Ramen Ya', text_rank: 1.2, distance_m: null }
+    const reviewed = { id: 'node/2', name: 'Kaiju', text_rank: 0.6, distance_m: null }
+    mockExecute.mockImplementationOnce(async () => [named])
+    mockReviewLayer.mockImplementationOnce(async () => [{ ...named, text_rank: 0.6 }, reviewed])
+    const results = await searchPlaces({ query: 'ramen' })
+    expect(results.map((r: any) => r.id)).toEqual(['node/1', 'node/2'])
+    expect(results[0].text_rank).toBe(1.2)
+  })
+
+  test('typeahead and address searches leave reviews out', async () => {
+    await searchPlaces({ query: 'ramen', lat: 40.7, lng: -74, autocomplete: true })
+    await searchPlaces({ query: '350 5th ave' })
+    expect(mockReviewLayer).not.toHaveBeenCalled()
   })
 })

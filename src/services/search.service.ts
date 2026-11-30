@@ -9,7 +9,7 @@ import { estimateMatches } from './lexeme-stats.service'
 import { LARGE_AREA_CELL, LARGE_AREA_PREDICATE, cellRanges, largeAreaIndexReady } from './large-area-search.service'
 import { executeWithin } from '../lib/bounded-query'
 import { reconcileTransitHits } from '../lib/transit-search'
-import { buildTsQueryText, isStreetQuery } from '../lib/search-query'
+import { buildTsQueryText, cleanWords, correctedAwayWords, foldName, isStreetQuery } from '../lib/search-query'
 import { correctionsFor, hasMisspelling } from './search-lexicon.service'
 import { envNumber } from '../config/env'
 
@@ -158,6 +158,21 @@ const CORRECTED_FTS_TIMEOUT_MS = 800
 
 /** A match that needed a corrected spelling ranks below one that didn't. */
 const CORRECTED_RANK = 0.8
+
+/** A place named exactly a word the corrected pass changed outranks the
+ *  corrections: 1.5 × this, against at most 1.5 × CORRECTED_RANK. */
+const NAMED_RANK = 0.9
+
+/** A place whose reviews hold every word ranks below one whose name or
+ *  categories do: at most this × the 1.15 rating lift. */
+const REVIEW_RANK = 0.6
+
+/** Statement timeout for the review layer; its index is small. */
+const REVIEW_TIMEOUT_MS = 800
+
+/** What the FTS layer scores a name equal to the query (1.5 × the 1.1 exact
+ *  boost). An alt_name or ref equal to a multi-word query is as exact. */
+const EXACT_NAME_RANK = 1.65
 
 /** Pelias budget for typeahead that doesn't look like an address. Healthy
  *  answers measured 15ms at the median and 67ms at p90. */
@@ -432,6 +447,7 @@ export async function searchPlaces(
       'railway/funicular', 'railway/disused', 'railway/abandoned',
       'railway/construction') THEN 0.3
     WHEN categories[1] LIKE 'man_made/surveillance%' THEN 0.2
+    WHEN tags->>'type' = 'route' THEN 0.9
     ELSE 1.0
   END`
 
@@ -479,7 +495,9 @@ export async function searchPlaces(
     // ordering, over-fetched pool. `local: false` is the original global shape.
     // Note the ORDER BY is the only thing that changes about ranking — text_rank
     // is still projected identically, and the JS re-rank below scores on it.
-    const ftsSql = (local: boolean, boxFilter = autocompleteBoxFilter, tsExpr = tsQueryExpr, rankExpr = ftsRankExpr) => sql`
+    const ftsSql = (
+      local: boolean, boxFilter = autocompleteBoxFilter, tsExpr = tsQueryExpr, rankExpr = ftsRankExpr, nameFilter = sql``,
+    ) => sql`
       SELECT
         id, osm_type, osm_id, name, name_abbrev, categories, tags,
         address, hours, phones, websites, geom_type,
@@ -491,6 +509,7 @@ export async function searchPlaces(
       ${local ? boxFilter : textSearchSpatialFilter}
       ${categoryFilter}
       ${tagsFilter}
+      ${nameFilter}
       ${local ? sql`ORDER BY centroid <-> ${locationPoint}` : proximityDecay(rankExpr)}
       LIMIT ${local ? AUTOCOMPLETE_POOL : limit}
     `
@@ -660,14 +679,11 @@ export async function searchPlaces(
       ? sql`ORDER BY centroid <-> ${locationPoint} ASC`
       : sql`ORDER BY name ASC`
 
-    // The codes column also carries ref and alt_name, so a query with a space
-    // in it matches names, not codes: "central park" matched a shoe store in
-    // Virginia (ref=Central Park) and a park in Garland, Texas
-    // (alt_name=Central Park), and pinned all eleven such rows above Central
-    // Park itself. Only a code-shaped query is definitive enough to pin
-    // regardless of distance; a name-shaped one ranks with the text matches,
-    // nearest first.
-    const codeShaped = !/\s/.test(sanitizedQuery)
+    // The codes column also carries ref and alt_name, so it matches names as
+    // well as codes. Only a code-shaped query (one short word, or one with a
+    // digit: "jfk", "m15") is definitive enough to pin regardless of distance;
+    // a name ranks with the text matches, as exact as a name equal to it.
+    const codeShaped = !/\s/.test(sanitizedQuery) && (sanitizedQuery.length <= 5 || /\d/.test(sanitizedQuery))
     const codesOrder = codeShaped || !hasPointLocation
       ? sql`ORDER BY (geom_type = 'line') ASC, area_m2 DESC NULLS LAST`
       : sql`ORDER BY centroid <-> ${locationPoint} ASC`
@@ -678,7 +694,7 @@ export async function searchPlaces(
             id, osm_type, osm_id, name, name_abbrev, categories, tags,
             address, hours, phones, websites, geom_type,
             ST_AsGeoJSON(centroid)::jsonb AS geometry,
-            0.98::float AS text_rank
+            ${codeShaped ? sql`0.98::float` : sql`(${EXACT_NAME_RANK} * ${categoryDemotion})`} AS text_rank
             ${distanceSelect}
           FROM geo_places
           WHERE codes @> ARRAY[${lowerQuery}]
@@ -765,12 +781,37 @@ export async function searchPlaces(
         })
       : Promise.resolve([] as any[])
 
-    let [ftsRows, codesRows, nameAbbrevRows, transitRouteRows, transitStopRows, localityRows] =
+    // Places whose reviews say every word ("ramen", "quiet wifi"). Submitted
+    // searches only: typeahead stays on names, where a prefix means something.
+    const reviewRank = sql`(${REVIEW_RANK} * ${categoryDemotion}
+      * (0.85 + 0.3 * coalesce(t.mean_rating, 50) / 100)
+      * LEAST(1.0, 0.7 + 3 * ts_rank(t.review_ts, ${tsQueryExpr})))`
+    const reviewsPromise = !autocomplete && !addressLike
+      ? executeWithin(sql`
+          SELECT
+            id, osm_type, osm_id, name, name_abbrev, categories, tags,
+            address, hours, phones, websites, geom_type,
+            ST_AsGeoJSON(centroid)::jsonb AS geometry,
+            ${reviewRank} AS text_rank
+            ${distanceSelect}
+          FROM place_review_terms t
+          JOIN geo_places ON geo_places.osm_type = t.place_type AND geo_places.osm_id = t.place_id
+          WHERE t.review_ts @@ ${tsQueryExpr}
+            AND name IS NOT NULL
+          ${categoryFilter}
+          ${tagsFilter}
+          ${hasRoute ? spatialFilter : sql``}
+          ${proximityDecay(reviewRank)}
+          LIMIT ${limit}
+        `, REVIEW_TIMEOUT_MS)
+      : Promise.resolve([] as any[])
+
+    let [ftsRows, codesRows, nameAbbrevRows, transitRouteRows, transitStopRows, localityRows, reviewRows] =
       await Promise.all([
         // FTS is bounded only once a place has matched; see LOCALITY_FTS_BUDGET_MS.
         localitiesPromise.then((places) =>
           places.length > 0 && !localAutocomplete ? withBudget(ftsPromise, LOCALITY_FTS_BUDGET_MS) : ftsPromise),
-        codesPromise, nameAbbrevPromise, transitRoutesPromise, transitStopsPromise, localitiesPromise])
+        codesPromise, nameAbbrevPromise, transitRoutesPromise, transitStopsPromise, localitiesPromise, reviewsPromise])
     let trigramRows: any[] = []
     let correctedRows: any[] = []
 
@@ -801,9 +842,33 @@ export async function searchPlaces(
       // city extract, but on the 218M-row national table it ran into its
       // timeout: a correction is usually a common word ("starbucks"), which
       // is exactly what the probe of the nearest rows exists for.
-      if (local) return localFts(text, expr, rank)
-      if (!indexCanNarrow(text)) return []
-      return executeWithin(ftsSql(false, undefined, expr, rank), CORRECTED_FTS_TIMEOUT_MS)
+      const corrected = local ? localFts(text, expr, rank)
+        : indexCanNarrow(text) ? executeWithin(ftsSql(false, undefined, expr, rank), CORRECTED_FTS_TIMEOUT_MS)
+        : Promise.resolve([] as any[])
+      const [named, rows] = await Promise.all([namedFts(local, [...fixes.keys()]), corrected])
+      // "dimes square" corrected to Times Square; the restaurant Dimes proves
+      // "dimes" was meant. A word the corrections kept as typed proves nothing.
+      const changedByRow = rows.map((r: any) => correctedAwayWords(fixes, r.name ?? ''))
+      // A named place holds one typed word. A correction that kept more of
+      // them as typed is the better match: Men's Wearhouse, not "Warehouse".
+      const typedWords = cleanWords(correctedWords).length
+      if (changedByRow.some((c) => c.size > 0 && typedWords - c.size > 1)) return rows
+      const changed = new Set(changedByRow.flatMap((c) => [...c]))
+      return [...named.filter((r: any) => changed.has(foldName(r.name ?? ''))), ...rows]
+    }
+
+    // Places whose whole name is one of `words`, as typed. Each word is gated
+    // alone: OR-ed with "square", "dimes" would be skipped as too common.
+    const namedFts = (local: boolean, allWords: string[]): Promise<any[]> => {
+      const words = allWords.filter((w) => indexCanNarrow(w))
+      if (words.length === 0) return Promise.resolve([])
+      const text = words.join(' | ')
+      const expr = sql`to_tsquery('simple', unaccent(${text}))`
+      const rank = sql`(1.5 * ${NAMED_RANK} * ${categoryDemotion})`
+      const filter = sql`AND lower(unaccent(name)) IN (${sql.join(words.map((w) => sql`${foldName(w)}`), sql`, `)})`
+      return local
+        ? executeWithin(ftsSql(true, autocompleteBoxFilter, expr, rank, filter), LOCAL_INDEX_TIMEOUT_MS)
+        : executeWithin(ftsSql(false, undefined, expr, rank, filter), CORRECTED_FTS_TIMEOUT_MS)
     }
 
     // Autocomplete retry: the local pass only sees the viewport, so a place the
@@ -901,8 +966,8 @@ export async function searchPlaces(
     }
 
     // Merge, deduplicating in priority order: exact-name localities > codes >
-    // other localities > short-name transit routes > abbreviation > FTS >
-    // name-shaped codes > corrected FTS > other transit routes > trigram >
+    // other localities > short-name transit routes > name-shaped codes >
+    // abbreviation > FTS > corrected FTS > reviews > other transit routes > trigram >
     // transit stops. Transit ids can't
     // collide with OSM ids, so their position only decides who survives the cap.
     // Codes and locality hits are pinned — exempt from proximity re-ranking. An
@@ -920,15 +985,14 @@ export async function searchPlaces(
     // from alt_name and short_name too, so "mitte" pinned a pub over the
     // Mitte district. A partial name still yields to an exact code — "bur" is
     // Burbank's airport, not Bury.
-    const fold = (t: string) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-    const typed = fold(sanitizedQuery)
-    const exactLocalities = (localityRows as any[]).filter((r: any) => r.name && fold(r.name) === typed)
+    const typed = foldName(sanitizedQuery)
+    const exactLocalities = (localityRows as any[]).filter((r: any) => r.name && foldName(r.name) === typed)
     // See STRONG_ROUTE_RANK: a route named for the place typed is not the
     // place, and goes after the places that are.
     const strongRoutes = (transitRouteRows as any[]).filter((r: any) => (r.text_rank ?? 0) >= STRONG_ROUTE_RANK)
     const weakRoutes = (transitRouteRows as any[]).filter((r: any) => (r.text_rank ?? 0) < STRONG_ROUTE_RANK)
     results = []
-    for (const row of [...exactLocalities, ...pinnedCodes, ...(localityRows as any[]), ...strongRoutes, ...(nameAbbrevRows as any[]), ...(ftsRows as any[]), ...nameCodes, ...correctedRows, ...weakRoutes, ...(trigramRows as any[]), ...(transitStopRows as any[])]) {
+    for (const row of [...exactLocalities, ...pinnedCodes, ...(localityRows as any[]), ...strongRoutes, ...nameCodes, ...(nameAbbrevRows as any[]), ...(ftsRows as any[]), ...correctedRows, ...(reviewRows as any[]), ...weakRoutes, ...(trigramRows as any[]), ...(transitStopRows as any[])]) {
       const r = row as any
       if (!seen.has(r.id)) {
         seen.add(r.id)
@@ -944,10 +1008,9 @@ export async function searchPlaces(
     if ((transitRouteRows as any[]).length || (transitStopRows as any[]).length) {
       results = reconcileTransitHits(results)
     }
-    // The autocomplete pool is deliberately wider than `limit` — it is trimmed
-    // after the proximity re-rank below, not before, so the re-rank gets to see
-    // the whole candidate set. Every other mode is capped here as before.
-    results = results.slice(0, localAutocomplete ? AUTOCOMPLETE_POOL : limit)
+    // With a location, every candidate goes to the proximity re-rank, which
+    // trims to `limit` after scoring. Capping here would cut by layer order.
+    if (!hasRoute && !hasPointLocation) results = results.slice(0, limit)
 
     // Layer 4: Semantic search
     if (!autocomplete && (semantic || results.length < Math.min(5, limit))) {
