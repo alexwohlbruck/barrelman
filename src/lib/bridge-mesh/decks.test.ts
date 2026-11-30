@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { absorbPaths, absorbTracks, deckMeshOut, standing, touchdown, underWay, waysUnder, subtractConvex, areaOf, runsWith, TOUCHDOWN, SEAM, UNDER_SLACK, metresPerUnit, arch, beside, besideGround, boundsOf, chains, covered, dedupe, clip, cutOut, parseLine, parseProfile, parseShape, deckMesh, densify, fitEdges, joinNeighbours, onDeck, onOwnDeck, rounded, smooth, solve, steady, along, COLUMN_SIDES, LAYER_CLEARANCE, MAX_GRADE, ROUND_TURN, type Chain, type Point } from './decks'
+import { absorbPaths, absorbTracks, deckMeshOut, standing, touchdown, underWay, waysUnder, subtractConvex, areaOf, runsWith, TOUCHDOWN, SEAM, UNDER_SLACK, metresPerUnit, arch, beside, besideGround, boundsOf, chains, covered, dedupe, clip, cutOut, parseLine, parseProfile, parseShape, deckMesh, densify, fitEdges, joinNeighbours, onDeck, onOwnDeck, rounded, smooth, solve, steady, along, COLUMN_SIDES, GIRDER, PARAPET, LAYER_CLEARANCE, MAX_GRADE, ROUND_TURN, type Chain, type Point } from './decks'
 
 // About a metre in mercator units at Charlotte's latitude.
 const M = 1 / 32780000
@@ -505,6 +505,19 @@ describe('deckMesh structure', () => {
     const m = deckMesh(c, [100.2, 100.3, 100.2], [100, 100, 100], c.points[0], colors, mesh())
     expect(triangles(m, 0)).toBe(4)
     expect(triangles(m, 1) + triangles(m, 0.5)).toBe(0)
+  })
+
+  test('barriers and girders grow out of the road as a deck leaves the ground', () => {
+    const c = chain(line(0, 20, 40, 60), [true, false])
+    const m = deckMesh(c, [100, 100.5, 102, 106], [100, 100, 100, 100], c.points[0], colors, mesh())
+    const metres = metresPerUnit(y0)
+    // Vertices of one shade standing over the deck's point `i`, as heights in metres.
+    const over = (shade: number, i: number) => m.position.flatMap((v, k) =>
+      k % 3 === 0 && m.color[k] === shade && Math.abs(v - (c.points[i][0] - c.points[0][0])) * metres < 0.6 ? [m.position[k + 2] * metres] : [])
+    expect(Math.max(...over(0.5, 1))).toBeCloseTo(100.5, 6)
+    expect(Math.max(...over(0.5, 3))).toBeCloseTo(106 + PARAPET, 6)
+    expect(Math.min(...over(1, 3))).toBeCloseTo(106 - GIRDER, 6)
+    expect(Math.min(...over(1, 1))).toBeCloseTo(100.5, 6)
   })
 
   test('piers stand where they are given', () => {
