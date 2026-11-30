@@ -556,6 +556,8 @@ services:
       GTFS_RT_CREDENTIALS: ${GTFS_RT_CREDENTIALS:-}
       GTFS_LICENCE_POLICY: ${GTFS_LICENCE_POLICY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # Mangrove's review dump, imported daily; see .env.example.
+      MANGROVE_DUMP_URL: ${MANGROVE_DUMP_URL:-}
       # The generated MOTIS config polls normalized realtime from the API's
       # /gtfs-rt relay, which only answers the service credential.
       BARRELMAN_API_KEY: ${BARRELMAN_API_KEY:-brm_dev_changeme}
