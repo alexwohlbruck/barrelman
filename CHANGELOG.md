@@ -14,7 +14,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * Places can store the listing they match at an external provider, such as a Google or Foursquare id, through `/place/{osmType}/{osmId}/matches`, with an optional display name for listings that can't be looked up for free. Matches survive full and partial OSM re-imports and are included in backups. Only the service credential can write them.
 * The basemap names buildings that aren't otherwise a place, such as the halls of a school or college campus.
-* A new `campus_labels` tile layer in the `detail` bundle names campuses, parks, hospitals and airports at the middle of their grounds, with the zoom from which each reads as an area.
+* A new `campus_labels` tile layer in the `detail` bundle names campuses, parks, hospitals, airports, shopping centres and residential communities at the middle of their grounds, with the zoom from which each reads as an area.
 
 ### Fixed
 

@@ -366,6 +366,11 @@ CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroi
 -- place's POI (osm_id * 10 + 1 node, 2 way, 3 relation), so a client can hide
 -- that POI and open the same place on a click. `label_zoom` is the first zoom at which the
 -- grounds are about 250 px across on a 512 px tile.
+--
+-- Named landuse areas have no POI but are places all the same: a gated
+-- community, a shopping centre, a cemetery. Residential, commercial and
+-- industrial ones over 1 km² are whole districts, which neighbourhood labels
+-- already name. `class` takes the POI class whose colour the area should wear.
 CREATE OR REPLACE FUNCTION campus_label_point(g geometry) RETURNS geometry
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path = public AS $$
 BEGIN
@@ -377,7 +382,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v2' THEN
+    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v3' THEN
     DROP MATERIALIZED VIEW campus_labels;
   END IF;
 END $$;
@@ -390,7 +395,15 @@ FROM (
          CASE
            WHEN tags->>'aeroway' = 'aerodrome' THEN 'airport'
            WHEN tags ? 'shop' THEN 'shop'
-           ELSE COALESCE(tags->>'amenity', tags->>'leisure', tags->>'tourism')
+           WHEN tags ? 'amenity' OR tags ? 'leisure' OR tags ? 'tourism' THEN COALESCE(tags->>'amenity', tags->>'leisure', tags->>'tourism')
+           ELSE CASE tags->>'landuse'
+             WHEN 'retail' THEN 'shop'
+             WHEN 'education' THEN 'school'
+             WHEN 'religious' THEN 'place_of_worship'
+             WHEN 'recreation_ground' THEN 'sport'
+             WHEN 'village_green' THEN 'park'
+             ELSE tags->>'landuse'
+           END
          END AS class,
          GREATEST(13, ceil(ln(250 * 78271.517 * cos(radians(ST_Y(centroid))) / sqrt(area_m2)) / ln(2)))::int AS label_zoom
   FROM geo_places
@@ -399,14 +412,16 @@ FROM (
     AND admin_level IS NULL
     AND area_m2 > 0
     AND NOT tags ? 'building'
-    AND (tags ? 'amenity' OR tags ? 'leisure' OR tags ? 'tourism' OR tags ? 'shop' OR tags->>'aeroway' = 'aerodrome')
+    AND (tags ? 'amenity' OR tags ? 'leisure' OR tags ? 'tourism' OR tags ? 'shop' OR tags->>'aeroway' = 'aerodrome'
+         OR tags->>'landuse' IN ('retail', 'cemetery', 'religious', 'education', 'recreation_ground', 'military', 'village_green')
+         OR (tags->>'landuse' IN ('residential', 'commercial', 'industrial') AND area_m2 < 1000000))
     AND COALESCE(tags->>'amenity', '') NOT IN ('parking', 'parking_space', 'bicycle_parking', 'motorcycle_parking')
     AND COALESCE(tags->>'leisure', '') NOT IN ('pitch', 'track', 'swimming_pool')
 ) areas
 WHERE label_zoom <= 18
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW campus_labels IS 'v2';
+COMMENT ON MATERIALIZED VIEW campus_labels IS 'v3';
 CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
 CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
 
