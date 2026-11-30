@@ -77,10 +77,14 @@ export const VERTICAL_CURVE = 90
 export const GROUND_SPAN = 12
 /** Slab depth below the road surface, in metres. */
 export const SLAB = 0.8
-/** How deep a deck's base shows below the road, how far its foot draws in under the edges, and the width of the light rim along them, in metres. */
-export const GIRDER = 1.5
-export const BASE_INSET = 0.4
-export const RIM = 0.35
+/** How deep a deck's base shows below the road, in metres. */
+export const GIRDER = 2
+/**
+ * A deck edge's cross-section, as [metres out past the edge, metres over the road]: a rounded lip
+ * on the road that rolls over into the base and curves in to its foot. The first LIP points are the lip.
+ */
+export const PROFILE: Array<[number, number]> = [[-0.6, 0], [-0.52, 0.18], [-0.38, 0.31], [-0.18, 0.36], [-0.03, 0.29], [0.05, 0.12], [0.06, -0.15], [0.02, -0.7], [-0.14, -1.35], [-0.42, -1.82], [-0.7, -2]]
+export const LIP = 5
 /** Height over the ground a deck stays just road, and across which its base and rim then grow to their full size, in metres. */
 export const AT_GROUND = 0.5
 export const RISE = 1.2
@@ -968,8 +972,6 @@ export function deckMesh(
   }
   /** The horizontal direction from a deck's other edge out through this one. */
   const outward = (s0: Point, o0: Point, s1: Point, o1: Point) => [s0[0] + s1[0] - o0[0] - o1[0], s0[1] + s1[1] - o0[1] - o1[1], 0]
-  /** The rim stands this far over the road, so the two never fight. */
-  const RIM_LIFT = 0.04
   const above = z.map((v, i) => v - groundAt[i])
   const rise = above.map(a => smoothstep(Math.max(0, Math.min(1, (a - AT_GROUND) / RISE))))
   const girder = above.map(a => (a <= AT_GROUND ? 0 : Math.min(GIRDER, a)))
@@ -992,16 +994,44 @@ export function deckMesh(
     // Where the deck runs at the ground it is just road.
     if (rise[i - 1] <= 0 && rise[i] <= 0) continue
     const [g0, g1] = [girder[i - 1], girder[i]]
-    // The base: each edge slopes in from the road to the girders' foot, a light rim along it on top.
-    const foot = (k: number, side: 0 | 1) => inset(k, side ? 'right' : 'left', BASE_INSET * rise[k])
+    // The base: a rounded lip along each free edge rolling over into the side, which curves in to the girders' foot.
+    // A side shared with a neighbour keeps its base under its own edge.
+    const across = (k: number, side: 0 | 1, [o, v]: [number, number]) => {
+      const edge = side ? rights[k] : lefts[k]
+      const out = bare[side][i] ? Math.min(0, o) : o
+      return at(inset(k, side ? 'right' : 'left', -out * rise[k]), edge.z + (v > 0 ? v * rise[k] : (v * girder[k]) / GIRDER))
+    }
     for (const side of [0, 1] as const) {
       const [s0, s1, o0, o1] = side ? [r0, r1, l0, l1] : [l0, l1, r0, r1]
-      facing(at(foot(i - 1, side), s0.z - g0), at(foot(i, side), s1.z - g1), at(s1.p, s1.z), at(s0.p, s0.z), colors.concrete, [...outward(s0.p, o0.p, s1.p, o1.p).slice(0, 2), -0.2])
-      if (bare[side][i] || (modelled[i - 1] && modelled[i])) continue
-      const [w0, w1] = [inset(i - 1, side ? 'right' : 'left', RIM * rise[i - 1]), inset(i, side ? 'right' : 'left', RIM * rise[i])]
-      facing(at(s0.p, s0.z + RIM_LIFT), at(s1.p, s1.z + RIM_LIFT), at(w1, s1.z + RIM_LIFT), at(w0, s0.z + RIM_LIFT), colors.parapet, [0, 0, 1])
+      const dir = outward(s0.p, o0.p, s1.p, o1.p)
+      const len = Math.hypot(dir[0], dir[1]) || 1
+      const [ux, uy] = [dir[0] / len, dir[1] / len]
+      const from = bare[side][i] || (modelled[i - 1] && modelled[i]) ? LIP : 0
+      const normals = PROFILE.map((_, k) => {
+        const [a, b] = [PROFILE[Math.max(from, k - 1)], PROFILE[Math.min(PROFILE.length - 1, k + 1)]]
+        const [to, tv] = [b[0] - a[0], b[1] - a[1]]
+        const l = Math.hypot(to, tv) || 1
+        return [(ux * -tv) / l, (uy * -tv) / l, to / l]
+      })
+      for (let k = from; k < PROFILE.length - 1; k++) {
+        const color = k < LIP ? colors.parapet : colors.concrete
+        const [a0, a1, b0, b1] = [across(i - 1, side, PROFILE[k]), across(i, side, PROFILE[k]), across(i - 1, side, PROFILE[k + 1]), across(i, side, PROFILE[k + 1])]
+        for (const [p, n] of [[a0, normals[k]], [a1, normals[k]], [b1, normals[k + 1]], [a0, normals[k]], [b1, normals[k + 1]], [b0, normals[k + 1]]] as const) vertex(out, p, n, color)
+      }
     }
-    if (g0 > 0 || g1 > 0) facing(at(foot(i - 1, 0), l0.z - g0), at(foot(i, 0), l1.z - g1), at(foot(i, 1), r1.z - g1), at(foot(i - 1, 1), r0.z - g0), colors.concrete, [0, 0, -1])
+    // An end standing clear of the ground is closed across its whole section.
+    for (const [k, end] of [[i - 1, i === 1], [i, i === n - 1]] as const) {
+      if (!end || rise[k] <= 0) continue
+      const ring = [...PROFILE.map(q => across(k, 0, q)), ...[...PROFILE].reverse().map(q => across(k, 1, q))]
+      const centre = ring.reduce((c, q) => [c[0] + q[0] / ring.length, c[1] + q[1] / ring.length, c[2] + q[2] / ring.length], [0, 0, 0])
+      const [tx, ty] = tangents[k]
+      const normal = k === 0 ? [-tx, -ty, 0] : [tx, ty, 0]
+      ring.forEach((q, m) => [centre, q, ring[(m + 1) % ring.length]].forEach(v => vertex(out, v, normal, colors.concrete)))
+    }
+    if (g0 > 0 || g1 > 0) {
+      const foot = PROFILE[PROFILE.length - 1]
+      facing(across(i - 1, 0, foot), across(i, 0, foot), across(i, 1, foot), across(i - 1, 1, foot), colors.concrete, [0, 0, -1])
+    }
   }
   // Piers where given, else wherever the deck stands high enough to need them:
   // a bent of round columns under a cap beam, a column to every BENT metres of width.
