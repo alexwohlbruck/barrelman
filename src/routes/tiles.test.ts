@@ -270,7 +270,7 @@ describe('tile bundles', () => {
 
     expect(res.status).toBe(200)
     expect(mockFetch.mock.calls[0][0]).toBe(
-      'http://mock-martin:3000/buildings_3d,parking_areas,bicycle_ways,street_trees,tree_rows,coaster_tracks,sport_pitches,object_lines,road_surfaces,road_markings,road_glyphs,bridge_decks,object_areas,golf_features,ski_features,sport_tracks,woods,fixtures,campus_labels/14/4825/6156',
+      'http://mock-martin:3000/buildings_3d,parking_areas,bicycle_ways,street_trees,tree_rows,coaster_tracks,sport_pitches,object_lines,road_surfaces,road_markings,road_glyphs,bridge_decks,object_areas,golf_features,ski_features,sport_tracks,woods,fixtures,campus_labels,campus_areas/14/4825/6156',
     )
   })
 

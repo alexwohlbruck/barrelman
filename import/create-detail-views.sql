@@ -371,6 +371,7 @@ CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroi
 -- community, a shopping centre, a cemetery. Residential, commercial and
 -- industrial ones over 1 km² are whole districts, which neighbourhood labels
 -- already name. `class` takes the POI class whose colour the area should wear.
+-- The grounds themselves are served too, as `campus_areas`, for a client to tint.
 CREATE OR REPLACE FUNCTION campus_label_point(g geometry) RETURNS geometry
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path = public AS $$
 BEGIN
@@ -382,13 +383,13 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v3' THEN
+    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v4' THEN
     DROP MATERIALIZED VIEW campus_labels;
   END IF;
 END $$;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
-SELECT fid, fid AS poi_id, id, name, class, label_zoom, campus_label_point(geom) AS label_point
+SELECT fid, fid AS poi_id, id, name, class, label_zoom, campus_label_point(geom) AS label_point, geom
 FROM (
   SELECT (osm_id * 10 + CASE osm_type WHEN 'W' THEN 2 ELSE 3 END) AS fid,
          id, name, geom,
@@ -421,9 +422,10 @@ FROM (
 WHERE label_zoom <= 18
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW campus_labels IS 'v3';
+COMMENT ON MATERIALIZED VIEW campus_labels IS 'v4';
 CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
 CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
+CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (geom);
 
 -- Lines a client draws as standing objects: fences, walls, hedges and guard
 -- rails, power lines on their towers and poles, and the overhead wire over
