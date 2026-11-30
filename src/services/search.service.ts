@@ -163,6 +163,13 @@ const CORRECTED_RANK = 0.8
  *  corrections: 1.5 × this, against at most 1.5 × CORRECTED_RANK. */
 const NAMED_RANK = 0.9
 
+/** A place whose reviews hold every word ranks below one whose name or
+ *  categories do: at most this × the 1.15 rating lift. */
+const REVIEW_RANK = 0.6
+
+/** Statement timeout for the review layer; its index is small. */
+const REVIEW_TIMEOUT_MS = 800
+
 /** What the FTS layer scores a name equal to the query (1.5 × the 1.1 exact
  *  boost). An alt_name or ref equal to a multi-word query is as exact. */
 const EXACT_NAME_RANK = 1.65
@@ -774,12 +781,37 @@ export async function searchPlaces(
         })
       : Promise.resolve([] as any[])
 
-    let [ftsRows, codesRows, nameAbbrevRows, transitRouteRows, transitStopRows, localityRows] =
+    // Places whose reviews say every word ("ramen", "quiet wifi"). Submitted
+    // searches only: typeahead stays on names, where a prefix means something.
+    const reviewRank = sql`(${REVIEW_RANK} * ${categoryDemotion}
+      * (0.85 + 0.3 * coalesce(t.mean_rating, 50) / 100)
+      * LEAST(1.0, 0.7 + 3 * ts_rank(t.review_ts, ${tsQueryExpr})))`
+    const reviewsPromise = !autocomplete && !addressLike
+      ? executeWithin(sql`
+          SELECT
+            id, osm_type, osm_id, name, name_abbrev, categories, tags,
+            address, hours, phones, websites, geom_type,
+            ST_AsGeoJSON(centroid)::jsonb AS geometry,
+            ${reviewRank} AS text_rank
+            ${distanceSelect}
+          FROM place_review_terms t
+          JOIN geo_places ON geo_places.osm_type = t.place_type AND geo_places.osm_id = t.place_id
+          WHERE t.review_ts @@ ${tsQueryExpr}
+            AND name IS NOT NULL
+          ${categoryFilter}
+          ${tagsFilter}
+          ${hasRoute ? spatialFilter : sql``}
+          ${proximityDecay(reviewRank)}
+          LIMIT ${limit}
+        `, REVIEW_TIMEOUT_MS)
+      : Promise.resolve([] as any[])
+
+    let [ftsRows, codesRows, nameAbbrevRows, transitRouteRows, transitStopRows, localityRows, reviewRows] =
       await Promise.all([
         // FTS is bounded only once a place has matched; see LOCALITY_FTS_BUDGET_MS.
         localitiesPromise.then((places) =>
           places.length > 0 && !localAutocomplete ? withBudget(ftsPromise, LOCALITY_FTS_BUDGET_MS) : ftsPromise),
-        codesPromise, nameAbbrevPromise, transitRoutesPromise, transitStopsPromise, localitiesPromise])
+        codesPromise, nameAbbrevPromise, transitRoutesPromise, transitStopsPromise, localitiesPromise, reviewsPromise])
     let trigramRows: any[] = []
     let correctedRows: any[] = []
 
@@ -935,7 +967,7 @@ export async function searchPlaces(
 
     // Merge, deduplicating in priority order: exact-name localities > codes >
     // other localities > short-name transit routes > name-shaped codes >
-    // abbreviation > FTS > corrected FTS > other transit routes > trigram >
+    // abbreviation > FTS > corrected FTS > reviews > other transit routes > trigram >
     // transit stops. Transit ids can't
     // collide with OSM ids, so their position only decides who survives the cap.
     // Codes and locality hits are pinned — exempt from proximity re-ranking. An
@@ -960,7 +992,7 @@ export async function searchPlaces(
     const strongRoutes = (transitRouteRows as any[]).filter((r: any) => (r.text_rank ?? 0) >= STRONG_ROUTE_RANK)
     const weakRoutes = (transitRouteRows as any[]).filter((r: any) => (r.text_rank ?? 0) < STRONG_ROUTE_RANK)
     results = []
-    for (const row of [...exactLocalities, ...pinnedCodes, ...(localityRows as any[]), ...strongRoutes, ...nameCodes, ...(nameAbbrevRows as any[]), ...(ftsRows as any[]), ...correctedRows, ...weakRoutes, ...(trigramRows as any[]), ...(transitStopRows as any[])]) {
+    for (const row of [...exactLocalities, ...pinnedCodes, ...(localityRows as any[]), ...strongRoutes, ...nameCodes, ...(nameAbbrevRows as any[]), ...(ftsRows as any[]), ...correctedRows, ...(reviewRows as any[]), ...weakRoutes, ...(trigramRows as any[]), ...(transitStopRows as any[])]) {
       const r = row as any
       if (!seen.has(r.id)) {
         seen.add(r.id)
