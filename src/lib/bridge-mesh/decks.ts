@@ -75,13 +75,13 @@ export const LAYER_CLEARANCE = 6
 export const VERTICAL_CURVE = 90
 /** Metres each side of a vertex whose ground is read together, so a lone tree or stray pixel does not lift a deck. */
 export const GROUND_SPAN = 12
-/** Slab depth below the road surface, and parapet height above it, in metres. */
+/** Slab depth below the road surface, in metres. */
 export const SLAB = 0.8
-export const PARAPET = 1
-/** A barrier's width at its foot and its top, and the depth its girders show below the road, in metres. */
-export const BARRIER = { foot: 0.5, top: 0.3 }
+/** How deep a deck's base shows below the road, how far its foot draws in under the edges, and the width of the light rim along them, in metres. */
 export const GIRDER = 1.5
-/** Height over the ground a deck stays just road, and across which its barriers then grow to their full size, in metres. */
+export const BASE_INSET = 0.4
+export const RIM = 0.35
+/** Height over the ground a deck stays just road, and across which its base and rim then grow to their full size, in metres. */
 export const AT_GROUND = 0.5
 export const RISE = 1.2
 /** A pier's columns: radius and sides, a column to every BENT metres of deck width, under a cap beam CAP deep, in metres. */
@@ -968,6 +968,8 @@ export function deckMesh(
   }
   /** The horizontal direction from a deck's other edge out through this one. */
   const outward = (s0: Point, o0: Point, s1: Point, o1: Point) => [s0[0] + s1[0] - o0[0] - o1[0], s0[1] + s1[1] - o0[1] - o1[1], 0]
+  /** The rim stands this far over the road, so the two never fight. */
+  const RIM_LIFT = 0.04
   const above = z.map((v, i) => v - groundAt[i])
   const rise = above.map(a => smoothstep(Math.max(0, Math.min(1, (a - AT_GROUND) / RISE))))
   const girder = above.map(a => (a <= AT_GROUND ? 0 : Math.min(GIRDER, a)))
@@ -990,27 +992,16 @@ export function deckMesh(
     // Where the deck runs at the ground it is just road.
     if (rise[i - 1] <= 0 && rise[i] <= 0) continue
     const [g0, g1] = [girder[i - 1], girder[i]]
-    // The casing: each edge one face from the girders' foot to the barrier's top, the barrier in its own colour.
+    // The base: each edge slopes in from the road to the girders' foot, a light rim along it on top.
+    const foot = (k: number, side: 0 | 1) => inset(k, side ? 'right' : 'left', BASE_INSET * rise[k])
     for (const side of [0, 1] as const) {
       const [s0, s1, o0, o1] = side ? [r0, r1, l0, l1] : [l0, l1, r0, r1]
-      const out = outward(s0.p, o0.p, s1.p, o1.p)
-      facing(at(s0.p, s0.z - g0), at(s1.p, s1.z - g1), at(s1.p, s1.z), at(s0.p, s0.z), colors.concrete, out)
+      facing(at(foot(i - 1, side), s0.z - g0), at(foot(i, side), s1.z - g1), at(s1.p, s1.z), at(s0.p, s0.z), colors.concrete, [...outward(s0.p, o0.p, s1.p, o1.p).slice(0, 2), -0.2])
       if (bare[side][i] || (modelled[i - 1] && modelled[i])) continue
-      const [h0, h1] = [PARAPET * rise[i - 1], PARAPET * rise[i]]
-      const [f0, f1] = [inset(i - 1, side ? 'right' : 'left', BARRIER.foot * rise[i - 1]), inset(i, side ? 'right' : 'left', BARRIER.foot * rise[i])]
-      const [t0, t1] = [inset(i - 1, side ? 'right' : 'left', BARRIER.top * rise[i - 1]), inset(i, side ? 'right' : 'left', BARRIER.top * rise[i])]
-      facing(at(s0.p, s0.z), at(s1.p, s1.z), at(s1.p, s1.z + h1), at(s0.p, s0.z + h0), colors.parapet, out)
-      facing(at(f0, s0.z), at(f1, s1.z), at(t1, s1.z + h1), at(t0, s0.z + h0), colors.parapet, [-out[0], -out[1], 0])
-      facing(at(s0.p, s0.z + h0), at(s1.p, s1.z + h1), at(t1, s1.z + h1), at(t0, s0.z + h0), colors.parapet, [0, 0, 1])
-      // A barrier standing where its run starts or stops is closed off there.
-      for (const [k, s, f, t, hh, from] of [[i - 1, s0, f0, t0, h0, true], [i, s1, f1, t1, h1, false]] as const) {
-        const ends = from ? i === 1 || bare[side][i - 1] : i === n - 1 || bare[side][i + 1]
-        if (!ends || hh < 0.05) continue
-        const [tx, ty] = tangents[k]
-        facing(at(s.p, s.z), at(f, s.z), at(t, s.z + hh), at(s.p, s.z + hh), colors.parapet, from ? [-tx, -ty, 0] : [tx, ty, 0])
-      }
+      const [w0, w1] = [inset(i - 1, side ? 'right' : 'left', RIM * rise[i - 1]), inset(i, side ? 'right' : 'left', RIM * rise[i])]
+      facing(at(s0.p, s0.z + RIM_LIFT), at(s1.p, s1.z + RIM_LIFT), at(w1, s1.z + RIM_LIFT), at(w0, s0.z + RIM_LIFT), colors.parapet, [0, 0, 1])
     }
-    if (g0 > 0 || g1 > 0) facing(at(l0.p, l0.z - g0), at(l1.p, l1.z - g1), at(r1.p, r1.z - g1), at(r0.p, r0.z - g0), colors.concrete, [0, 0, -1])
+    if (g0 > 0 || g1 > 0) facing(at(foot(i - 1, 0), l0.z - g0), at(foot(i, 0), l1.z - g1), at(foot(i, 1), r1.z - g1), at(foot(i - 1, 1), r0.z - g0), colors.concrete, [0, 0, -1])
   }
   // Piers where given, else wherever the deck stands high enough to need them:
   // a bent of round columns under a cap beam, a column to every BENT metres of width.
