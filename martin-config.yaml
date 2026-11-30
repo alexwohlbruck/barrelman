@@ -754,6 +754,7 @@ postgres:
       minzoom: 13
       maxzoom: 16
       properties:
+        poi_id: poi_id
         name: name
         class: class
         label_zoom: label_zoom

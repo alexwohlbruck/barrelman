@@ -361,9 +361,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
 
 -- Campus labels: the name of a place whose grounds are big enough to read as an
--- area, centred on them. `fid` is the id the basemap gives the same place's POI
--- (osm_id * 10 + 1 node, 2 way, 3 relation), so a client can hide that POI and
--- open the same place on a click. `label_zoom` is the first zoom at which the
+-- area, centred on them. `fid`, served again as `poi_id` for clients that
+-- promote a property to the feature id, is the id the basemap gives the same
+-- place's POI (osm_id * 10 + 1 node, 2 way, 3 relation), so a client can hide
+-- that POI and open the same place on a click. `label_zoom` is the first zoom at which the
 -- grounds are about 250 px across on a 512 px tile.
 CREATE OR REPLACE FUNCTION campus_label_point(g geometry) RETURNS geometry
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path = public AS $$
@@ -376,13 +377,13 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v1' THEN
+    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v2' THEN
     DROP MATERIALIZED VIEW campus_labels;
   END IF;
 END $$;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
-SELECT fid, id, name, class, label_zoom, campus_label_point(geom) AS label_point
+SELECT fid, fid AS poi_id, id, name, class, label_zoom, campus_label_point(geom) AS label_point
 FROM (
   SELECT (osm_id * 10 + CASE osm_type WHEN 'W' THEN 2 ELSE 3 END) AS fid,
          id, name, geom,
@@ -405,7 +406,7 @@ FROM (
 WHERE label_zoom <= 18
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW campus_labels IS 'v1';
+COMMENT ON MATERIALIZED VIEW campus_labels IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
 CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
 
