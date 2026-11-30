@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.68] - 2026-11-30
+
 ### Changed
 
 * A fountain standing in any mapped body of water, not only a tagged pond or lake, is served as a `fountain_jet`, so most fountains in ponds now draw as a plume instead of a basin.
