@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.67] - 2026-11-30
+
 ### Added
 
 * Places carry open reviews from [Mangrove](https://mangrove.reviews): `/place/{osmType}/{osmId}` returns their rating, text, photos and author, and search finds a place by the words its reviews use. A schedule imports the day's changes every night and ships enabled; set `MANGROVE_DUMP_URL=off` to opt out.
