@@ -321,6 +321,29 @@ either way. Measured end to end on Colorado: **6 min 48 s**, with `200 failed` o
 1,536 feeds — unreachable or dead endpoints are routine and not an error worth
 chasing. Nothing else depends on this step, so skip it unless you need bikeshare.
 
+### Reviews (optional, on by default)
+
+```bash
+docker compose exec barrelman-ops bun run import/import-mangrove-reviews.ts
+```
+
+Imports open place reviews from [Mangrove](https://mangrove.reviews)'s daily
+dump (about 60 MB) into `place_reviews`. A review that names its OSM element is
+kept on it; one that gives only a point and a name is matched to the closest
+place with a similar name. Reviews then come back with `/place/{osmType}/{osmId}`,
+and search finds a place by the words its reviews use ("ramen", "quiet wifi"),
+ranked below places whose name matches.
+
+The first run imports everything; after that it applies only the reviews added,
+edited or deleted since the last dump, and retries the ones no place matched
+yet. A seeded schedule, *Import Mangrove Reviews (update)*, does this every day
+at 01:30 and is the one seed that ships **enabled**. Pass `--full` (or run
+*Import Mangrove Reviews (full)*) to rewrite and re-match every review after a
+large OSM change. Set `MANGROVE_DUMP_URL=off` to switch it off.
+
+Reviews are CC-BY-4.0 unless the reviewer chose another licence, which each
+review carries in `license`. Show the author with the text.
+
 ### Step 4 — Addresses (optional, and much bigger than the rest)
 
 Street addresses have no `name`, so they are not searchable in `geo_places`. Pelias fills that gap and folds address and street results into `/search`.
@@ -540,7 +563,7 @@ or zoom range for, so a client drawing them has nowhere else to get them:
 | `neighbourhood_labels` | point | 10–13 | `place=quarter` and `place=neighbourhood` label nodes, for the zooms below z14 where the basemap carries none. `class` is the `place` value; `tier` ranks prominence: `0` a quarter, `1` a neighbourhood with a Wikidata item, `2` any other |
 | `street_trees` | point | 16–17 | Individual trees, with `leaf_type`, genus/species, height and trunk girth where a surveyor recorded them |
 | `tree_rows` | line | 16–17 | Tree-lined streets, which OSM maps as one line rather than a tree per node |
-| `street_furniture` | point | 17 | Benches, bins, recycling, picnic tables, bike racks, drinking water, fountains, street lamps, bollards and billboards. `kind` names the object and `direction` is the bearing it faces. A fountain in a pond, lake, reservoir or lagoon (`water=*`, or `landuse=reservoir`), or tagged `fountain=nozzle`, is `fountain_jet`; untyped water keeps it a `fountain` |
+| `street_furniture` | point | 17 | Benches, bins, recycling, picnic tables, bike racks, drinking water, fountains, street lamps, bollards and billboards. `kind` names the object and `direction` is the bearing it faces. A fountain standing in any body of water (`natural=water`, `water=*`, `waterway=riverbank` or `landuse=reservoir`), or tagged `fountain=nozzle`, is `fountain_jet` |
 | `buildings_3d` | polygon | 14–16 | Building outlines and `building:part`s, with `hide_3d` marking the outlines a 3D client must not draw, plus wall and roof colour |
 | `coaster_tracks` | line | 14–16 | Roller coaster tracks (`roller_coaster=track`, and the older `railway=roller_coaster`), with `name`, `colour` and a numeric `layer`. A closed track comes as its ring, not a polygon. `id` is the OSM way (`way/123`), so a client can hide the tracks a 3D landmark replaces |
 | `sport_pitches` | mixed | 14–16 | Every `leisure=pitch`: its surface (`kind=surface`, with `sport` and `surface`), regulation markings for tennis, pickleball, basketball, volleyball, beach volleyball, soccer and American football fitted to the pitch (`kind=lines`), and the nets, hoops and goals on them as points (`kind` names the prop, with `direction` in degrees and `width` in metres) |

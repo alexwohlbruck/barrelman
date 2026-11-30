@@ -1157,6 +1157,38 @@ export const SCRIPTS: ScriptDef[] = [
 
   // ── Search Enrichment ─────────────────────────────────────────────────
   {
+    id: 'reviews-import',
+    name: 'Import Mangrove Reviews (update)',
+    description:
+      'Apply the reviews added, edited or deleted in Mangrove\'s latest daily dump, retry matching the ones no place had yet, and refresh the review words search matches. An already-imported dump costs one download.',
+    category: 'search',
+    danger: 'safe',
+    longRunning: false,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bun', args: ['run', 'import/import-mangrove-reviews.ts'] },
+    params: [
+      { name: 'force', label: 'Re-apply this dump', type: 'boolean', apply: 'flag', flag: '--force', default: false, description: 'Diff against the stored reviews even when this dump was already imported.' },
+    ],
+    source: 'import/import-mangrove-reviews.ts',
+    notes: 'Runs as a full import the first time. MANGROVE_DUMP_URL=off switches it off. Reviews are CC-BY-4.0 unless a review says otherwise.',
+  },
+  {
+    id: 'reviews-import-full',
+    name: 'Import Mangrove Reviews (full)',
+    description:
+      'Rewrite every review from Mangrove\'s latest daily dump, re-match every review that names no OSM element, and rebuild all review search words.',
+    category: 'search',
+    danger: 'safe',
+    longRunning: true,
+    confirm: true,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bun', args: ['run', 'import/import-mangrove-reviews.ts', '--full'] },
+    source: 'import/import-mangrove-reviews.ts',
+    notes: 'For a re-match after a large OSM change; the update is enough otherwise. A few minutes.',
+  },
+
+  {
     id: 'search-embed',
     name: 'Generate Embeddings',
     description: 'Generate semantic embeddings for all named POIs via Ollama (nomic-embed-text). Re-runnable — skips already-embedded rows.',
