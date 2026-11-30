@@ -330,12 +330,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS street_furniture_fid_idx ON street_furniture (
 CREATE INDEX IF NOT EXISTS street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
--- square signs. A building's entrances, a station's stairs down, a lift up to
--- the street. Indoor ones belong to floor plans (indoor_features).
+-- square signs. A building's entrances and exits, a station's stairs down, a
+-- lift up to the street. Indoor ones belong to floor plans (indoor_features).
+-- A house's own front door (`entrance=home`) is not a way into a public place.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'fixtures' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('fixtures'), 'pg_class'), '') <> 'v1' THEN
+    AND COALESCE(obj_description(to_regclass('fixtures'), 'pg_class'), '') <> 'v2' THEN
     DROP MATERIALIZED VIEW fixtures;
   END IF;
 END $$;
@@ -353,13 +354,13 @@ FROM geo_places
 WHERE geom_type = 'point'
   AND (tags->>'railway' IN ('subway_entrance', 'train_station_entrance')
        OR tags->>'highway' = 'elevator'
-       OR tags->>'entrance' IN ('main', 'yes'))
+       OR tags->>'entrance' IN ('main', 'yes', 'shop', 'secondary', 'service', 'staircase', 'exit'))
   AND COALESCE(tags->>'indoor', 'no') = 'no'
   AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground')
   AND COALESCE(tags->>'access', '') NOT IN ('private', 'no')
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW fixtures IS 'v1';
+COMMENT ON MATERIALIZED VIEW fixtures IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
 
