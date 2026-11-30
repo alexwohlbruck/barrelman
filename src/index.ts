@@ -43,6 +43,7 @@ import { ensureOpsJobsSchema } from './services/ops-job-store'
 import { ensureRegionsSchema } from './services/region-store.service'
 import { ensureLandmarksSchema } from './services/landmarks.service'
 import { ensureProviderMatchesSchema } from './services/provider-matches.service'
+import { ensurePlaceReviewsSchema } from './services/place-reviews.service'
 import { importLandmarks } from './services/landmark-import.service'
 import { initJobHistory } from './services/job-history.service'
 import { ensureSearchEnrichment } from './lib/search-enrichment'
@@ -104,6 +105,7 @@ await ensureRegionsSchema()
 await ensureAccountsSchema()
 // External listings matched to OSM places (Google, Foursquare), written by Parchment.
 await ensureProviderMatchesSchema()
+await ensurePlaceReviewsSchema()
 // Logs whether BARRELMAN_ADMIN_REQUIRE_PASSKEY is enforced, and warns when it
 // is set but no administrator has a passkey yet (it then waits; see the module).
 await passkeyPolicy.startupCheck()
