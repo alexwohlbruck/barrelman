@@ -30,6 +30,7 @@ const mockSearchPlaces     = mock(async () => [] as any[])
 const mockFindContaining   = mock(async () => [] as any[])
 const mockFindChildren     = mock(async () => [] as any[])
 const mockGetPlace         = mock(async () => null as any)
+const mockGetPlaceReviews  = mock(async () => null as any)
 const mockReverseGeocode   = mock(async () => ({ address: {}, hierarchy: [] }))
 const mockReverseGeocodePlaces = mock(async () => [] as any[])
 
@@ -41,7 +42,7 @@ function makeApp() {
     .use(createSearchRoutes({ searchPlaces: mockSearchPlaces }))
     .use(createContainsRoutes({ findContainingAreas: mockFindContaining }))
     .use(createChildrenRoutes({ findChildren: mockFindChildren }))
-    .use(createPlaceRoutes({ getPlace: mockGetPlace }))
+    .use(createPlaceRoutes({ getPlace: mockGetPlace, getPlaceReviews: mockGetPlaceReviews }))
     .use(createGeocodeRoutes({
       reverseGeocode: mockReverseGeocode,
       reverseGeocodePlaces: mockReverseGeocodePlaces,
@@ -82,6 +83,8 @@ beforeEach(() => {
   mockFindContaining.mockReset()
   mockFindChildren.mockReset()
   mockGetPlace.mockReset()
+  mockGetPlaceReviews.mockReset()
+  mockGetPlaceReviews.mockImplementation(async () => null)
   mockReverseGeocode.mockReset()
   mockReverseGeocodePlaces.mockReset()
 
@@ -314,6 +317,19 @@ describe('GET /place/:osmType/:osmId', () => {
     expect(res.status).toBe(200)
     const body = await json(res)
     expect(body.id).toBe('node/123')
+  })
+
+  test('includes the place reviews, and answers without them when they fail', async () => {
+    const reviews = { rating: 80, count: 1, ratedCount: 1, items: [] }
+    mockGetPlace.mockImplementation(async () => fullPlace)
+    mockGetPlaceReviews.mockImplementationOnce(async () => reviews)
+    const app = makeApp()
+    expect((await json(await app.handle(get('/place/node/123')))).reviews).toEqual(reviews)
+
+    mockGetPlaceReviews.mockImplementationOnce(async () => { throw new Error('no table') })
+    const res = await app.handle(get('/place/node/123'))
+    expect(res.status).toBe(200)
+    expect((await json(res)).reviews).toBeNull()
   })
 
   test('REGRESSION: returns HTTP 404 (not 500) when place not found', async () => {

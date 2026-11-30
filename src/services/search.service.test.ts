@@ -31,9 +31,17 @@ const actualDb = await import('../db')
 // A bounded query (lib/bounded-query.ts) runs `SET LOCAL statement_timeout`
 // and then the query in a transaction; only the query reaches mockExecute, so
 // it counts as one layer call like any other.
+// The review layer is answered on its own, so the layer order below stays put.
+const mockReviewLayer = mock(async (_q?: any): Promise<any[]> => [])
+const isReviewLayer = (q: any) => sqlOf(q).includes('place_review_terms')
 const mockTransaction = async (fn: (tx: any) => Promise<any>) => {
   let setLocal = true
-  return fn({ execute: (q: any) => (setLocal ? ((setLocal = false), Promise.resolve([])) : mockExecute(q)) })
+  return fn({
+    execute: (q: any) =>
+      setLocal ? ((setLocal = false), Promise.resolve([]))
+        : isReviewLayer(q) ? mockReviewLayer(q)
+        : mockExecute(q),
+  })
 }
 
 mock.module('../db', () => ({
@@ -88,6 +96,8 @@ function makePlaces(count: number, overrides: Partial<any> = {}): any[] {
 beforeEach(() => {
   mockExecute.mockReset()
   mockExecute.mockImplementation(async () => [])
+  mockReviewLayer.mockReset()
+  mockReviewLayer.mockImplementation(async () => [])
   mockGenerateQueryEmbedding.mockReset()
   mockGenerateQueryEmbedding.mockImplementation(async () => [0.1, 0.2, 0.3])
   mockCorrections.mockReset()
@@ -1162,5 +1172,23 @@ describe('searchPlaces — "central park" typed in Midtown', () => {
     })
     const results = await searchPlaces({ query: 'jfk', lat: 35.22, lng: -80.84, limit: 5 })
     expect(results[0].id).toBe('way/1')
+  })
+})
+
+describe('searchPlaces — reviews', () => {
+  test('a place whose reviews match joins a submitted search after the name matches', async () => {
+    const named = { id: 'node/1', name: 'Ramen Ya', text_rank: 1.2, distance_m: null }
+    const reviewed = { id: 'node/2', name: 'Kaiju', text_rank: 0.6, distance_m: null }
+    mockExecute.mockImplementationOnce(async () => [named])
+    mockReviewLayer.mockImplementationOnce(async () => [{ ...named, text_rank: 0.6 }, reviewed])
+    const results = await searchPlaces({ query: 'ramen' })
+    expect(results.map((r: any) => r.id)).toEqual(['node/1', 'node/2'])
+    expect(results[0].text_rank).toBe(1.2)
+  })
+
+  test('typeahead and address searches leave reviews out', async () => {
+    await searchPlaces({ query: 'ramen', lat: 40.7, lng: -74, autocomplete: true })
+    await searchPlaces({ query: '350 5th ave' })
+    expect(mockReviewLayer).not.toHaveBeenCalled()
   })
 })

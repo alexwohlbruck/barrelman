@@ -62,12 +62,18 @@ export const defaultTimeZone = (): string => {
 }
 
 /**
- * Schedules created on a fresh install. Disabled — the console turns them on.
+ * Schedules created on a fresh install. Disabled — the console turns them on —
+ * unless marked `enabled`, which also adds them once to existing installs.
  * Staggered so a nightly window doesn't start three heavy imports at once; the
  * exclusive-job guard would reject the overlap anyway, but a skipped import is
  * worse than a spread-out one.
  */
-export const SEEDS: Array<Pick<ScheduleInput, 'scriptId' | 'cron'> & { params?: Record<string, unknown> }> = [
+export const SEEDS: Array<
+  Pick<ScheduleInput, 'scriptId' | 'cron'> & { params?: Record<string, unknown>; enabled?: boolean }
+> = [
+  // Mangrove publishes its dump just before midnight UTC. A light job: one
+  // download and a diff, so it runs on every install unless switched off.
+  { scriptId: 'reviews-import', cron: '30 1 * * *', enabled: true },
   // Incremental replication diff — cheap, safe to run nightly. Explicitly
   // pinned to replication so a seeded schedule can never trigger the
   // destructive full re-import.
@@ -129,6 +135,7 @@ export function ensureSchedulesSchema(): Promise<void> {
           last_skip_reason text
         )`
       await sql`CREATE INDEX IF NOT EXISTS ops_schedules_due_idx ON ops_schedules (enabled, next_run_at)`
+      await sql`CREATE TABLE IF NOT EXISTS ops_schedule_seeds (script_id text PRIMARY KEY, seeded_at bigint NOT NULL)`
       await seedDefaults()
     })()
   }
@@ -136,24 +143,35 @@ export function ensureSchedulesSchema(): Promise<void> {
 }
 
 /**
- * Insert the default schedules once, on a table that has never held any. Keyed
- * on emptiness rather than per-row existence so an operator who deletes a
- * seeded schedule doesn't get it back on the next restart.
+ * Insert the default schedules once, on a table that has never held any, then
+ * any `enabled` seed an existing install hasn't had yet. Every seed is recorded
+ * in ops_schedule_seeds, so an operator who deletes one doesn't get it back on
+ * the next restart.
  */
 async function seedDefaults(): Promise<void> {
   const [{ count }] = await sql`SELECT count(*)::int AS count FROM ops_schedules`
-  if (Number(count) > 0) return
+  const fresh = Number(count) === 0
+  const seeded = new Set(
+    (await sql<Array<{ script_id: string }>>`SELECT script_id FROM ops_schedule_seeds`).map((r) => r.script_id),
+  )
+  const pending = SEEDS.filter((s) => getScript(s.scriptId) && !seeded.has(s.scriptId) && (fresh || s.enabled))
+  if (!pending.length) return
 
   const tz = defaultTimeZone()
   const now = Date.now()
-  for (const seed of SEEDS) {
-    if (!getScript(seed.scriptId)) continue
-    await sql`
-      INSERT INTO ops_schedules (id, script_id, cron, timezone, params, enabled, created_at, updated_at, next_run_at)
-      VALUES (${randomUUID()}, ${seed.scriptId}, ${seed.cron}, ${tz},
-              ${JSON.stringify(seed.params ?? {})}::jsonb, false, ${now}, ${now}, null)`
+  for (const seed of pending) {
+    const enabled = seed.enabled === true
+    const [existing] = await sql`SELECT 1 FROM ops_schedules WHERE script_id = ${seed.scriptId} LIMIT 1`
+    if (!existing) {
+      const next = computeNextRun(seed.cron, tz, enabled, new Date(now))
+      await sql`
+        INSERT INTO ops_schedules (id, script_id, cron, timezone, params, enabled, created_at, updated_at, next_run_at)
+        VALUES (${randomUUID()}, ${seed.scriptId}, ${seed.cron}, ${tz},
+                ${JSON.stringify(seed.params ?? {})}::jsonb, ${enabled}, ${now}, ${now}, ${next})`
+    }
+    await sql`INSERT INTO ops_schedule_seeds (script_id, seeded_at) VALUES (${seed.scriptId}, ${now}) ON CONFLICT DO NOTHING`
   }
-  console.log(`Schedules: seeded ${SEEDS.length} default schedules (disabled — enable them in the console)`)
+  console.log(`Schedules: seeded ${pending.map((s) => `${s.scriptId}${s.enabled ? ' (enabled)' : ''}`).join(', ')}`)
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

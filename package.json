@@ -21,6 +21,8 @@
     "import:gtfs": "bash scripts/download-gtfs.sh",
     "import:abbreviations": "bun run import/generate-abbreviations.ts",
     "import:embed": "bun run import/embed-places.ts",
+    "import:reviews": "bun run import/import-mangrove-reviews.ts",
+    "import:reviews:full": "bun run import/import-mangrove-reviews.ts --full",
     "landmarks:import": "bun run scripts/import-landmarks.ts",
     "landmarks:import:full": "bun run scripts/import-landmarks.ts --full"
   },

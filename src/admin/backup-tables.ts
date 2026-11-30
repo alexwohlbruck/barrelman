@@ -54,6 +54,7 @@ export const BACKUP_TABLES = [
   'ops_jobs',
   'ops_job_logs',
   'ops_schedules',
+  'ops_schedule_seeds',
   'script_runs',
 
   // Import configuration and cursors.
