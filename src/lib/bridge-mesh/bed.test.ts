@@ -22,10 +22,12 @@ describe('a road bed past a deck end', () => {
     expect(bedHeight(bed, at(3 / BED.grade + 3), 100)).toBeNull()
   })
 
-  test('is level across the road and its shoulder, with banks down to the ground beyond', () => {
+  test('is level across the road and its shoulder, with banks down to the ground beside it and back under the deck', () => {
     expect(bedHeight(bed, at(10, 4 + BED.shoulder), 100)).toBeCloseTo(103 - 10 * BED.grade, 3)
     expect(bedHeight(bed, at(10, 4 + BED.shoulder + 2), 100)).toBeCloseTo(103 - 10 * BED.grade - 2 * BED.bank, 3)
     expect(bedHeight(bed, at(10, 4 + BED.shoulder + BED.bankOut + 1), 100)).toBeNull()
+    expect(bedHeight(bed, at(-2), 100)).toBeCloseTo(103 - 2 * BED.bank, 3)
+    expect(bedHeight(bed, at(-BED.bankOut - 1), 100)).toBeNull()
   })
 
   test('waits for the ground, and leaves an end over another deck alone', () => {
