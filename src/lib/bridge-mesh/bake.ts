@@ -48,6 +48,7 @@ import type { Deck } from '../bridge-decks/build'
 import { abutmentMesh } from './abutments'
 import { closedAreas } from './closing'
 import { AT_GRADE, joinedLines, layPaint, layWays, paintOf, type Paint } from './paint'
+import { bedsOf, onBeds } from './bed'
 const WIDTH: Record<string, number> = { motorway: 12, trunk: 11, primary: 10, secondary: 9, tertiary: 8, minor: 7, service: 5, track: 4, path: 3, rail: 5, transit: 5 }
 
 type Rgb = [number, number, number]
@@ -265,8 +266,14 @@ class MeshBaker {
     const ranges = { paintFrom: mesh.position.length / 3, railsFrom: 0, routesFrom: 0 }
     const tar = { ...p, asphalt: p.surface }
     const ends = touchdowns([...owned])
-    // On the ground as the map draws it, so what lies there sits on the drawn terrain, not the DEM read for the decks.
-    const ground = { at: (q: Point) => this.drawnGround(q), near: ends, low: p.lowRoad }
+    // On the ground as the map draws it, so what lies there sits on the drawn terrain, not the DEM read for the decks:
+    // past a deck's end, that is the road bed the map carves there.
+    const beds = bedsOf(solved.map(({ chain }, k) => ({ chain, surface: surfaces[k] })), q => this.drawnGround(q) ?? NaN)
+    const groundAt = (q: Point) => {
+      const g = this.drawnGround(q)
+      return g === null || Number.isNaN(g) ? g : onBeds(beds, q, g) ?? g
+    }
+    const ground = { at: groundAt, near: ends, low: p.lowRoad }
     // A bridge's paint runs on past its ends onto the ground, where the deck draws it in the ground's place.
     const pastEnds = solved.flatMap(({ chain }, k) => !own.has(k) || chain.kind !== 'road' ? [] : wayEnds(chain).map(end => ({ ...end, reach: PAST_END, half: end.half + COVER })))
     const past = pastEnds.map(({ p: at, out, half }) => {
