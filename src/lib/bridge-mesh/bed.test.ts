@@ -26,7 +26,7 @@ describe('a road bed past a deck end', () => {
     expect(bedHeight(bed, at(10, 4 + BED.shoulder), 100)).toBeCloseTo(103 - 10 * BED.grade, 3)
     expect(bedHeight(bed, at(10, 4 + BED.shoulder + 2), 100)).toBeCloseTo(103 - 10 * BED.grade - 2 * BED.bank, 3)
     expect(bedHeight(bed, at(10, 4 + BED.shoulder + BED.bankOut + 1), 100)).toBeNull()
-    expect(bedHeight(bed, at(-2), 100)).toBeCloseTo(103 - 2 * BED.bank, 3)
+    expect(bedHeight(bed, at(-2), 100)).toBeCloseTo(103 - 2 * BED.under, 3)
     expect(bedHeight(bed, at(-BED.bankOut - 1), 100)).toBeNull()
   })
 
