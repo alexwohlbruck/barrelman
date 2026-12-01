@@ -408,6 +408,16 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   END
 $$;
 
+-- Whether a lane divider stood at offset `o` on the way before: strictly
+-- between its centre line `split` and its outer edge `edge`, a whole number of
+-- lanes `lane_w` from the centre.
+CREATE OR REPLACE FUNCTION road_was_divider(o float8, split float8, edge float8, lane_w float8) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT COALESCE(abs(o - split) > 0.2 AND abs(o - edge) > 0.2 AND sign(o - split) = sign(edge - split)
+                  AND abs(o - split) < abs(edge - split)
+                  AND abs(abs(o - split) / lane_w - round(abs(o - split) / lane_w)) * lane_w < 0.2, false)
+$$;
+
 -- A band of road `from_offset`..`to_offset` to the left of the line.
 CREATE OR REPLACE FUNCTION road_strip(line geometry, from_offset float8, to_offset float8) RETURNS geometry
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
@@ -2084,11 +2094,14 @@ SELECT osm_id, g, s, bridge, ease, 'centre', 'double', centre_color, split_f, pr
 FROM centre WHERE NOT oneway AND both_ways > 0 AND NOT twltl
 UNION ALL
 -- Where a centre turn lane ends, the line along its far side closes in on the
--- centre line over the taper rather than stopping short.
+-- centre line over the taper rather than stopping short. Where the turn lane
+-- becomes a left-turn bay instead, a lane divider already stands where that
+-- line was, and the line ends there.
 SELECT osm_id, g, s, bridge, ease, 'centre', 'double', centre_color, split_f, v.start, v.fin, v.part, false, NULL
-FROM centre, LATERAL (VALUES (prev_split_f, nxt_split_b, 'head', abs(prev_split_f - prev_split_b)),
-                             (prev_split_b, nxt_split_f, 'tail', abs(nxt_split_f - nxt_split_b))) v(start, fin, part, apart)
+FROM centre, LATERAL (VALUES (prev_split_f, nxt_split_b, 'head', abs(prev_split_f - prev_split_b), prev_split_f),
+                             (prev_split_b, nxt_split_f, 'tail', abs(nxt_split_f - nxt_split_b), nxt_split_f)) v(start, fin, part, apart, far)
 WHERE NOT oneway AND fwd > 0 AND bwd > 0 AND both_ways = 0 AND v.apart > 0.2
+  AND NOT EXISTS (SELECT 1 FROM generate_series(1, fwd - 1) i WHERE abs(split_f - i * lane_w - v.far) < 0.2)
 UNION ALL
 -- and on into the next way where the taper does, or into the far side of a
 -- centre lane there.
@@ -2097,14 +2110,18 @@ FROM centre WHERE res_close IS NOT NULL AND NOT oneway AND fwd > 0 AND bwd > 0 A
 UNION ALL
 -- A two-way left-turn lane is edged on each side by a solid line toward the
 -- through lanes and a dashed one toward the turn lane.
--- Each pair moves as the line it stands either side of.
+-- Each pair moves as the line it stands either side of. Where the turn lane
+-- opens out of a left-turn bay on the way before, a pair starts from the bay's
+-- divider, which already stands in its place.
 SELECT osm_id, g, s, bridge, ease, 'centre', v.pattern, centre_color, v.o, v.start, v.fin, 'whole', false,
        COALESCE(CASE WHEN v.far THEN res_close END, road_field(res_pos, res_disp, v.anchor))
-FROM centre, LATERAL (VALUES ('solid', split_b + 0.14, prev_split_b + 0.14, nxt_split_b + 0.14, COALESCE(prev_split_b, split_b), false),
-                             (dash, split_b - 0.14, prev_split_b - 0.14, nxt_split_b - 0.14, COALESCE(prev_split_b, split_b), false),
-                             ('solid', split_f - 0.14, prev_split_f - 0.14, nxt_split_f - 0.14, COALESCE(prev_split_f, split_f), true),
-                             (dash, split_f + 0.14, prev_split_f + 0.14, nxt_split_f + 0.14, COALESCE(prev_split_f, split_f), true)) v(pattern, o, start, fin, anchor, far)
-WHERE twltl
+FROM (SELECT *, CASE WHEN road_was_divider(split_b, prev_split_b, prev_left, prev_lane_w) THEN split_b ELSE prev_split_b END as from_b,
+             CASE WHEN road_was_divider(split_f, prev_split_f, prev_right, prev_lane_w) THEN split_f ELSE prev_split_f END as from_f
+      FROM centre WHERE twltl) c,
+     LATERAL (VALUES ('solid', split_b + 0.14, from_b + 0.14, nxt_split_b + 0.14, COALESCE(from_b, split_b), false),
+                     (dash, split_b - 0.14, from_b - 0.14, nxt_split_b - 0.14, COALESCE(from_b, split_b), false),
+                     ('solid', split_f - 0.14, from_f - 0.14, nxt_split_f - 0.14, COALESCE(from_f, split_f), true),
+                     (dash, split_f + 0.14, from_f + 0.14, nxt_split_f + 0.14, COALESCE(from_f, split_f), true)) v(pattern, o, start, fin, anchor, far)
 UNION ALL
 -- Lane dividers within each direction, easing in from where they stood on the
 -- road before (see road_divider_start), and out to where they stand on the

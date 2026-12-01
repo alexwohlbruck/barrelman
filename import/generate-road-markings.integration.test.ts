@@ -275,6 +275,16 @@ const ways: [number, string, Record<string, string>][] = [
   [900, line([-74.525, 40.7120], [-74.525, 40.7140]), { highway: 'secondary', lanes: '2' }],
   [901, line([-74.525, 40.7165], [-74.525, 40.7140]), { highway: 'secondary', lanes: '3', 'lanes:forward': '2', 'lanes:backward': '1' }],
   [902, line([-74.5255, 40.7140], [-74.525, 40.7140]), { highway: 'residential', lanes: '2' }],
+  // A two-way left-turn lane that becomes a left-turn bay at the join, and a
+  // left-turn bay that opens into one.
+  [920, line([-74.530, 40.7120], [-74.530, 40.7140]), { highway: 'secondary', lanes: '3', 'lanes:forward': '1', 'lanes:backward': '1',
+    'lanes:both_ways': '1', 'turn:lanes:both_ways': 'left' }],
+  [921, line([-74.530, 40.7140], [-74.530, 40.7165]), { highway: 'secondary', lanes: '3', 'lanes:forward': '2', 'lanes:backward': '1',
+    'turn:lanes:forward': 'left|' }],
+  [925, line([-74.535, 40.7120], [-74.535, 40.7140]), { highway: 'secondary', lanes: '3', 'lanes:forward': '1', 'lanes:backward': '2',
+    'turn:lanes:backward': 'left|' }],
+  [926, line([-74.535, 40.7140], [-74.535, 40.7165]), { highway: 'secondary', lanes: '3', 'lanes:forward': '1', 'lanes:backward': '1',
+    'lanes:both_ways': '1', 'turn:lanes:both_ways': 'left' }],
   // The same tail to tail, 22 m short of the cell boundary at 40.718.
   [840, line([-74.012, 40.7155], [-74.012, 40.7178]), { highway: 'secondary', lanes: '3', 'lanes:forward': '1', 'lanes:backward': '2' }],
   [841, line([-74.012, 40.7205], [-74.012, 40.7178]), { highway: 'secondary', lanes: '2' }],
@@ -1003,6 +1013,19 @@ run('generate-road-markings.sql', () => {
         SELECT a.id, min(ST_Distance(a.pt::geography, b.pt::geography)) as gap FROM e a JOIN e b ON b.id <> a.id GROUP BY a.id`
       expect(ends.length).toBe(2)
       for (const e of ends) expect(e.gap).toBeLessThan(0.05)
+    })
+
+    test('ends the far side of a centre turn lane that becomes a left-turn bay, rather than sweeping it across the bay', async () => {
+      // The bay's divider takes over where that line stood: only the centre line runs on.
+      for (const m of [5, 15, 25]) expect((await centreAt(-74.530, north(40.7140, m))).length).toBe(1)
+    })
+
+    test('opens a centre turn lane out of a left-turn bay from the bay\'s divider, not across the bay', async () => {
+      // Every line near the join stands where one stands well along the way; probed a few times over so dashes count too.
+      const along = async (m0: number) => (await Promise.all([0, 2, 4, 6, 8].map(d => centreAt(-74.535, north(40.7140, m0 + d))))).flat()
+      const near = [...await along(2), ...await along(12)], far = await along(55)
+      expect(new Set(near.map(o => Math.round(o * 10))).size).toBeGreaterThanOrEqual(4)
+      for (const o of near) expect(Math.min(...far.map(f => Math.abs(f - o)))).toBeLessThan(0.3)
     })
 
     test('shifts over a taper, not at once', async () => {
