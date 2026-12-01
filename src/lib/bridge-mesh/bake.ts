@@ -45,7 +45,6 @@ import {
   tileBounds,
 } from './decks'
 import type { Deck } from '../bridge-decks/build'
-import { abutmentMesh } from './abutments'
 import { closedAreas } from './closing'
 import { AT_GRADE, joinedLines, layPaint, layWays, paintOf, type Paint } from './paint'
 import { bedsOf, onBeds } from './bed'
@@ -255,14 +254,6 @@ class MeshBaker {
     this.stands = solved.flatMap(({ chain }, k) => own.has(k) ? [{ chain, surface: surfaces[k] }] : [])
     this.tracks = ways.flatMap(w => (w.kind === 'rail' ? [{ points: w.points, half: 1, bounds: boundsOf(w.points, 3) }] : []))
     this.under = null
-    const grounded = solved.filter(({ chain }, k) => own.has(k) && chain.kind === 'road' && (chain.grounded[0] || chain.grounded[1]))
-    const onGround = this.carriageways(false, grounded.map(({ chain }) => boundsOf(chain.points)))
-      .flatMap(c => c.areas.map(rings => ({ rings, bounds: boundsOf(rings[0]) })))
-    const frame = { origin: this.origin, color: p.concrete, out: mesh }
-    for (const { chain, z, groundAt, wayEnds } of grounded) {
-      const clear = ([0, 1] as const).map(end => this.abutmentClear(wayEnds?.[end] ?? chain.points[end ? chain.points.length - 1 : 0], onGround))
-      abutmentMesh(chain, z, groundAt, frame, (end, footprint) => clear[end](footprint), exaggeration)
-    }
     const ranges = { paintFrom: mesh.position.length / 3, railsFrom: 0, routesFrom: 0 }
     const tar = { ...p, asphalt: p.surface }
     const ends = touchdowns([...owned])
@@ -354,17 +345,6 @@ class MeshBaker {
         if (!near.alongside || near.distance > sideAt(o.chain, near.left ? 0 : 1, near.segment - 1, near.t) + ABUTMENT_ROOM) return false
         return heightAt(o.d, o.z, o.d[near.segment - 1] + (o.d[near.segment] - o.d[near.segment - 1]) * near.t) < top - SLAB
       }))
-  }
-
-  /** Whether an abutment's footprint keeps off the ways and carriageways on the ground, but for the road carrying on from its way's end. */
-  private abutmentClear(end: Point, rings: Array<{ rings: Point[][]; bounds: Bounds }>): (footprint: Point[]) => boolean {
-    const scale = metresPerUnit(end[1])
-    const touches = (q: Point) => Math.hypot(q[0] - end[0], q[1] - end[1]) * scale < OWN_ROAD
-    const ways = this.groundWays().filter(w => !touches(w.points[0]) && !touches(w.points[w.points.length - 1]))
-    const surfaces = rings.filter(r => !(holds(r.bounds, end) && inside(end, r.rings)))
-    return footprint => !footprint.some(q =>
-      ways.some(w => holds(w.bounds, q) && beside(w.points, q).distance < w.half + ABUTMENT_ROOM) ||
-      surfaces.some(r => holds(r.bounds, q) && inside(q, r.rings)))
   }
 
   private get deckWays(): Set<number> {
