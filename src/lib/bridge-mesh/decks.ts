@@ -75,9 +75,19 @@ export const LAYER_CLEARANCE = 6
 export const VERTICAL_CURVE = 90
 /** Metres each side of a vertex whose ground is read together, so a lone tree or stray pixel does not lift a deck. */
 export const GROUND_SPAN = 12
-/** Slab depth below the road surface, and parapet height above it, in metres. */
+/** Slab depth below the road surface, in metres. */
 export const SLAB = 0.8
-export const PARAPET = 0.9
+/** How deep a deck's base shows below the road, in metres. */
+export const GIRDER = 2
+/**
+ * A deck edge's cross-section, as [metres out past the edge, metres over the road]: a rounded lip
+ * on the road that rolls over into the base and curves in to its foot. The first LIP points are the lip.
+ */
+export const PROFILE: Array<[number, number]> = [[-0.6, 0], [-0.52, 0.18], [-0.38, 0.31], [-0.18, 0.36], [-0.03, 0.29], [0.05, 0.12], [0.06, -0.15], [0.02, -0.7], [-0.14, -1.35], [-0.42, -1.82], [-0.7, -2]]
+export const LIP = 5
+/** Height over the ground a deck stays just road, and across which its base and rim then grow to their full size, in metres. */
+export const AT_GROUND = 0.5
+export const RISE = 1.2
 /** A pier's columns: radius and sides, a column to every BENT metres of deck width, under a cap beam CAP deep, in metres. */
 export const COLUMN = 0.55
 export const COLUMN_SIDES = 8
@@ -686,9 +696,9 @@ export function smooth(z: number[], d: number[], ground: number[], span = VERTIC
  * Decks that run side by side as one: where a deck's edge meets another's
  * within `gap` metres and at about its height, both take the higher height
  * there and lose the parapet between them. Tracks join only tracks. Heights are updated in place,
- * except a `fixed` deck's, whose were joined where they were solved.
+ * except a `fixed` deck's, whose were joined where they were solved. `gaps` takes, per side point, the metres of gap to the neighbour.
  */
-export function joinNeighbours(decks: Array<{ chain: Chain; z: number[]; fixed?: boolean }>, gap = 1.5, step = 1.5): Sides[] {
+export function joinNeighbours(decks: Array<{ chain: Chain; z: number[]; fixed?: boolean }>, gap = 1.5, step = 1.5, gaps?: Array<[number[], number[]]>): Sides[] {
   const open: Sides[] = decks.map(({ chain }) => [chain.points.map(() => false), chain.points.map(() => false)])
   const bounds = decks.map(({ chain }) => boundsOf(chain.points, Math.max(...chain.edges) + gap))
   const indexes = decks.map(({ chain }) => segmentIndex(chain.points))
@@ -710,8 +720,10 @@ export function joinNeighbours(decks: Array<{ chain: Chain; z: number[]; fixed?:
           B.chain.points[j - 1][1] + (B.chain.points[j][1] - B.chain.points[j - 1][1]) * t,
         ]
         const facing = beside(A.chain.points, q, nearSegments(indexes[a], q, reach)).left ? 0 : 1
-        if (near.distance > sideAt(A.chain, facing, i) + sideAt(B.chain, near.left ? 0 : 1, j - 1, t) + gap) return
+        const apart = near.distance - sideAt(A.chain, facing, i) - sideAt(B.chain, near.left ? 0 : 1, j - 1, t)
+        if (apart > gap) return
         open[a][facing][i] = true
+        if (gaps) (gaps[a] ??= [[], []])[facing][i] = Math.max(gaps[a][facing][i] ?? 0, apart)
         if (!A.fixed) A.z[i] = Math.max(A.z[i], zb)
       })
     }
@@ -878,6 +890,7 @@ export function deckMesh(
   biasGround: number[] = groundAt,
   covered: Sides = [[], []],
   modelled: boolean[] = [],
+  reach: [number[], number[]] = [[], []],
 ): Mesh {
   const pts = chain.points
   const n = pts.length
@@ -904,7 +917,7 @@ export function deckMesh(
     }
     const at = (by: number): Point => [p[0] + nx * by * scale * m - origin[0], p[1] + ny * by * scale * m - origin[1]]
     const [l, r] = [sideAt(chain, 0, i), sideAt(chain, 1, i)]
-    return { left: at(l), right: at(-r), leftOut: at(l + SEAM), rightOut: at(-r - SEAM) }
+    return { left: at(l), right: at(-r), leftOut: at(l + (reach[0][i] ?? 0) + SEAM), rightOut: at(-r - (reach[1][i] ?? 0) - SEAM) }
   })
   const d = along(pts)
   const caps = chain.caps ?? [0, 0, 0, 0]
@@ -929,7 +942,7 @@ export function deckMesh(
   const bare = ([0, 1] as const).map(side => bareSegments(open[side].map((o, i) => o || !!covered[side][i]), d)) as [boolean[], boolean[]]
   const lefts = capped('left', caps[0], caps[2])
   const rights = capped('right', caps[1], caps[3])
-  // A side shared with a neighbour runs on under it, dipping, so the two leave no seam and neither shows through the other.
+  // A side shared with a neighbour runs on across the gap and under it, dipping, so the two leave no seam and neither shows through the other.
   const tongues = [capped('leftOut', caps[0], caps[2]), capped('rightOut', caps[1], caps[3])].map((outer, side) =>
     outer.map((v, i) => (open[side][i] ? { p: v.p, z: v.z - SEAM_DIP } : (side ? rights : lefts)[i])))
   const h = (m: number) => m * scale
@@ -952,6 +965,19 @@ export function deckMesh(
     const k = by / ((sideAt(chain, 0, i) + sideAt(chain, 1, i)) || 1)
     return [p[0] + (other[0] - p[0]) * k, p[1] + (other[1] - p[1]) * k]
   }
+  /** A quad wound so its normal leans toward `toward`. */
+  const facing = (a: number[], b: number[], c: number[], d: number[], color: number[], toward: number[]) => {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+    const dot = (u[1] * v[2] - u[2] * v[1]) * toward[0] + (u[2] * v[0] - u[0] * v[2]) * toward[1] + (u[0] * v[1] - u[1] * v[0]) * toward[2]
+    if (dot >= 0) quad(a, b, c, d, color)
+    else quad(d, c, b, a, color)
+  }
+  /** The horizontal direction from a deck's other edge out through this one. */
+  const outward = (s0: Point, o0: Point, s1: Point, o1: Point) => [s0[0] + s1[0] - o0[0] - o1[0], s0[1] + s1[1] - o0[1] - o1[1], 0]
+  const above = z.map((v, i) => v - groundAt[i])
+  const rise = above.map(a => smoothstep(Math.max(0, Math.min(1, (a - AT_GROUND) / RISE))))
+  const girder = above.map(a => (a <= AT_GROUND ? 0 : Math.min(GIRDER, a)))
   for (let i = 1; i < n; i++) {
     const [l0, l1, r0, r1] = [lefts[i - 1], lefts[i], rights[i - 1], rights[i]]
     // Kept for every segment, so a segment's top is found by its index, whoever draws it.
@@ -968,22 +994,47 @@ export function deckMesh(
       const [o0, o1] = [tongues[1][i - 1], tongues[1][i]]
       quad(at(r0.p, r0.z), at(o0.p, o0.z), at(o1.p, o1.z), at(r1.p, r1.z), colors.surface, colors.low ?? colors.surface, [b0, b0, b1, b1])
     }
-    // Where the deck runs at the ground it is just road: no slab or parapets.
-    if (z[i - 1] - groundAt[i - 1] < BOX_MIN && z[i] - groundAt[i] < BOX_MIN) continue
-    quad(at(r0.p, r0.z), at(r0.p, r0.z - SLAB), at(r1.p, r1.z - SLAB), at(r1.p, r1.z), colors.concrete)
-    quad(at(l1.p, l1.z), at(l1.p, l1.z - SLAB), at(l0.p, l0.z - SLAB), at(l0.p, l0.z), colors.concrete)
-    quad(at(l0.p, l0.z - SLAB), at(l1.p, l1.z - SLAB), at(r1.p, r1.z - SLAB), at(r0.p, r0.z - SLAB), colors.concrete)
-    // Parapets along both edges, where no landmark model draws the bridge's own.
-    for (const side of ['left', 'right'] as const) {
-      if (bare[side === 'left' ? 0 : 1][i] || (modelled[i - 1] && modelled[i])) continue
-      const [s0, s1] = side === 'left' ? [l0, l1] : [r0, r1]
-      const [i0, i1] = [inset(i - 1, side, 0.3), inset(i, side, 0.3)]
-      const flip = side === 'left'
-      const face = (a: number[], b: number[], c: number[], d: number[]) =>
-        flip ? quad(a, b, c, d, colors.parapet) : quad(d, c, b, a, colors.parapet)
-      face(at(s0.p, s0.z), at(s0.p, s0.z + PARAPET), at(s1.p, s1.z + PARAPET), at(s1.p, s1.z))
-      face(at(i1, s1.z), at(i1, s1.z + PARAPET), at(i0, s0.z + PARAPET), at(i0, s0.z))
-      face(at(s0.p, s0.z + PARAPET), at(i0, s0.z + PARAPET), at(i1, s1.z + PARAPET), at(s1.p, s1.z + PARAPET))
+    // Where the deck runs at the ground it is just road.
+    if (rise[i - 1] <= 0 && rise[i] <= 0) continue
+    const [g0, g1] = [girder[i - 1], girder[i]]
+    // The base: a rounded lip along each free edge rolling over into the side, which curves in to the girders' foot.
+    // A side shared with a neighbour keeps its base under its own edge.
+    const across = (k: number, side: 0 | 1, [o, v]: [number, number]) => {
+      const edge = side ? rights[k] : lefts[k]
+      // A shared side keeps its base inside its edge and under the road, where the neighbour's runs across.
+      const [out, up] = bare[side][i] ? [Math.min(0, o), Math.min(-BARE_DROP, v)] : [o, v]
+      return at(inset(k, side ? 'right' : 'left', -out * rise[k]), edge.z + (up > 0 ? up * rise[k] : (up * girder[k]) / GIRDER))
+    }
+    for (const side of [0, 1] as const) {
+      const [s0, s1, o0, o1] = side ? [r0, r1, l0, l1] : [l0, l1, r0, r1]
+      const dir = outward(s0.p, o0.p, s1.p, o1.p)
+      const len = Math.hypot(dir[0], dir[1]) || 1
+      const [ux, uy] = [dir[0] / len, dir[1] / len]
+      const from = bare[side][i] || (modelled[i - 1] && modelled[i]) ? LIP : 0
+      const normals = PROFILE.map((_, k) => {
+        const [a, b] = [PROFILE[Math.max(from, k - 1)], PROFILE[Math.min(PROFILE.length - 1, k + 1)]]
+        const [to, tv] = [b[0] - a[0], b[1] - a[1]]
+        const l = Math.hypot(to, tv) || 1
+        return [(ux * -tv) / l, (uy * -tv) / l, to / l]
+      })
+      for (let k = from; k < PROFILE.length - 1; k++) {
+        const color = k < LIP ? colors.parapet : colors.concrete
+        const [a0, a1, b0, b1] = [across(i - 1, side, PROFILE[k]), across(i, side, PROFILE[k]), across(i - 1, side, PROFILE[k + 1]), across(i, side, PROFILE[k + 1])]
+        for (const [p, n] of [[a0, normals[k]], [a1, normals[k]], [b1, normals[k + 1]], [a0, normals[k]], [b1, normals[k + 1]], [b0, normals[k + 1]]] as const) vertex(out, p, n, color)
+      }
+    }
+    // An end standing clear of the ground is closed across its whole section.
+    for (const [k, end] of [[i - 1, i === 1], [i, i === n - 1]] as const) {
+      if (!end || rise[k] <= 0) continue
+      const ring = [...PROFILE.map(q => across(k, 0, q)), ...[...PROFILE].reverse().map(q => across(k, 1, q))]
+      const centre = ring.reduce((c, q) => [c[0] + q[0] / ring.length, c[1] + q[1] / ring.length, c[2] + q[2] / ring.length], [0, 0, 0])
+      const [tx, ty] = tangents[k]
+      const normal = k === 0 ? [-tx, -ty, 0] : [tx, ty, 0]
+      ring.forEach((q, m) => [centre, q, ring[(m + 1) % ring.length]].forEach(v => vertex(out, v, normal, colors.concrete)))
+    }
+    if (g0 > 0 || g1 > 0) {
+      const foot = PROFILE[PROFILE.length - 1]
+      facing(across(i - 1, 0, foot), across(i, 0, foot), across(i, 1, foot), across(i - 1, 1, foot), colors.concrete, [0, 0, -1])
     }
   }
   // Piers where given, else wherever the deck stands high enough to need them:
@@ -1056,6 +1107,8 @@ export function bareSegments(shared: boolean[], d: number[]): boolean[] {
 export const PARAPET_RUN = 15
 
 /** Metres a deck reaches under a neighbour it is joined to, and how far below its surface that edge lies. */
+/** Metres a shared side's base stays below the road. */
+const BARE_DROP = 0.1
 export const SEAM = 0.3
 const SEAM_DIP = 0.03
 

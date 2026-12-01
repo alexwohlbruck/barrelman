@@ -45,9 +45,9 @@ import {
   tileBounds,
 } from './decks'
 import type { Deck } from '../bridge-decks/build'
-import { abutmentMesh } from './abutments'
 import { closedAreas } from './closing'
 import { AT_GRADE, joinedLines, layPaint, layWays, paintOf, type Paint } from './paint'
+import { bedsOf, onBeds } from './bed'
 const WIDTH: Record<string, number> = { motorway: 12, trunk: 11, primary: 10, secondary: 9, tertiary: 8, minor: 7, service: 5, track: 4, path: 3, rail: 5, transit: 5 }
 
 type Rgb = [number, number, number]
@@ -175,7 +175,8 @@ class MeshBaker {
       Object.assign(s, made, { piers: s.piers.map(at => at + shift) })
     }
     // Joined and faired where they were solved: only the parapets between them come out here.
-    const open = joinNeighbours(solved.map(s => ({ ...s, fixed: true })))
+    const reach: Array<[number[], number[]]> = []
+    const open = joinNeighbours(solved.map(s => ({ ...s, fixed: true })), undefined, undefined, reach)
     const bridgeAreas = this.input.outlines.map(rings => ({ rings, bounds: boundsOf(rings[0]) }))
     const inner = innerSides(solved, bridgeAreas)
     const mouths = mouthSides(solved)
@@ -235,7 +236,7 @@ class MeshBaker {
       Math.hypot(q[0] - s.centre[0], q[1] - s.centre[1]) * metresPerUnit(q[1]) <= s.radius)
     const modelled = solved.map(({ chain }) => chain.points.map((q, i) => modelledAt(q, chain.kind === 'road' ? 0 : Math.max(sideAt(chain, 0, i), sideAt(chain, 1, i)))))
     for (const [k, { chain, groundAt, z, piers }] of solved.entries())
-      deckMesh(chain, z, groundAt, this.origin, { ...colors(chain), concrete: p.concrete, parapet: p.parapet }, own.has(k) ? mesh : deckMeshOut(), open[k], piers, tops[k], biasGround[k], onDecks[k], modelled[k])
+      deckMesh(chain, z, groundAt, this.origin, { ...colors(chain), concrete: p.concrete, parapet: p.parapet }, own.has(k) ? mesh : deckMeshOut(), open[k], piers, tops[k], biasGround[k], onDecks[k], modelled[k], reach[k])
 
     // A deck on a covered way runs under a roof the terrain takes for ground: the map carves that away down to the deck's own ground.
     const covered = new Set(this.input.roads.filter(r => r.properties.covered).map(r => Number(r.properties.id)))
@@ -253,19 +254,17 @@ class MeshBaker {
     this.stands = solved.flatMap(({ chain }, k) => own.has(k) ? [{ chain, surface: surfaces[k] }] : [])
     this.tracks = ways.flatMap(w => (w.kind === 'rail' ? [{ points: w.points, half: 1, bounds: boundsOf(w.points, 3) }] : []))
     this.under = null
-    const grounded = solved.filter(({ chain }, k) => own.has(k) && chain.kind === 'road' && (chain.grounded[0] || chain.grounded[1]))
-    const onGround = this.carriageways(false, grounded.map(({ chain }) => boundsOf(chain.points)))
-      .flatMap(c => c.areas.map(rings => ({ rings, bounds: boundsOf(rings[0]) })))
-    const frame = { origin: this.origin, color: p.concrete, out: mesh }
-    for (const { chain, z, groundAt, wayEnds } of grounded) {
-      const clear = ([0, 1] as const).map(end => this.abutmentClear(wayEnds?.[end] ?? chain.points[end ? chain.points.length - 1 : 0], onGround))
-      abutmentMesh(chain, z, groundAt, frame, (end, footprint) => clear[end](footprint), exaggeration)
-    }
     const ranges = { paintFrom: mesh.position.length / 3, railsFrom: 0, routesFrom: 0 }
     const tar = { ...p, asphalt: p.surface }
     const ends = touchdowns([...owned])
-    // On the ground as the map draws it, so what lies there sits on the drawn terrain, not the DEM read for the decks.
-    const ground = { at: (q: Point) => this.drawnGround(q), near: ends, low: p.lowRoad }
+    // On the ground as the map draws it, so what lies there sits on the drawn terrain, not the DEM read for the decks:
+    // past a deck's end, that is the road bed the map carves there.
+    const beds = bedsOf(solved.map(({ chain }, k) => ({ chain, surface: surfaces[k] })), q => this.drawnGround(q) ?? NaN)
+    const groundAt = (q: Point) => {
+      const g = this.drawnGround(q)
+      return g === null || Number.isNaN(g) ? g : onBeds(beds, q, g) ?? g
+    }
+    const ground = { at: groundAt, near: ends, low: p.lowRoad }
     // A bridge's paint runs on past its ends onto the ground, where the deck draws it in the ground's place.
     const pastEnds = solved.flatMap(({ chain }, k) => !own.has(k) || chain.kind !== 'road' ? [] : wayEnds(chain).map(end => ({ ...end, reach: PAST_END, half: end.half + COVER })))
     const past = pastEnds.map(({ p: at, out, half }) => {
@@ -300,7 +299,7 @@ class MeshBaker {
       }
     }
     paintMesh(mesh, bridgePaint, surfaces, p, this.origin, { ground: onward, past: pastEnds, parts: 'lines' })
-    paintMesh(mesh, beyond, surfaces, p, this.origin, { atGrade: true, parts: 'lines' })
+    paintMesh(mesh, beyond, surfaces, p, this.origin, { atGrade: true, ground, parts: 'lines' })
     ranges.railsFrom = mesh.position.length / 3
     layWays(mesh, ways.filter(w => w.kind === 'rail'), surfaces, p, this.origin, d => owned.has(d))
     ranges.routesFrom = mesh.position.length / 3
@@ -346,17 +345,6 @@ class MeshBaker {
         if (!near.alongside || near.distance > sideAt(o.chain, near.left ? 0 : 1, near.segment - 1, near.t) + ABUTMENT_ROOM) return false
         return heightAt(o.d, o.z, o.d[near.segment - 1] + (o.d[near.segment] - o.d[near.segment - 1]) * near.t) < top - SLAB
       }))
-  }
-
-  /** Whether an abutment's footprint keeps off the ways and carriageways on the ground, but for the road carrying on from its way's end. */
-  private abutmentClear(end: Point, rings: Array<{ rings: Point[][]; bounds: Bounds }>): (footprint: Point[]) => boolean {
-    const scale = metresPerUnit(end[1])
-    const touches = (q: Point) => Math.hypot(q[0] - end[0], q[1] - end[1]) * scale < OWN_ROAD
-    const ways = this.groundWays().filter(w => !touches(w.points[0]) && !touches(w.points[w.points.length - 1]))
-    const surfaces = rings.filter(r => !(holds(r.bounds, end) && inside(end, r.rings)))
-    return footprint => !footprint.some(q =>
-      ways.some(w => holds(w.bounds, q) && beside(w.points, q).distance < w.half + ABUTMENT_ROOM) ||
-      surfaces.some(r => holds(r.bounds, q) && inside(q, r.rings)))
   }
 
   private get deckWays(): Set<number> {

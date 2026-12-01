@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { absorbPaths, absorbTracks, deckMeshOut, standing, touchdown, underWay, waysUnder, subtractConvex, areaOf, runsWith, TOUCHDOWN, SEAM, UNDER_SLACK, metresPerUnit, arch, beside, besideGround, boundsOf, chains, covered, dedupe, clip, cutOut, parseLine, parseProfile, parseShape, deckMesh, densify, fitEdges, joinNeighbours, onDeck, onOwnDeck, rounded, smooth, solve, steady, along, COLUMN_SIDES, LAYER_CLEARANCE, MAX_GRADE, ROUND_TURN, type Chain, type Point } from './decks'
+import { absorbPaths, absorbTracks, deckMeshOut, standing, touchdown, underWay, waysUnder, subtractConvex, areaOf, runsWith, TOUCHDOWN, SEAM, UNDER_SLACK, metresPerUnit, arch, beside, besideGround, boundsOf, chains, covered, dedupe, clip, cutOut, parseLine, parseProfile, parseShape, deckMesh, densify, fitEdges, joinNeighbours, onDeck, onOwnDeck, rounded, smooth, solve, steady, along, COLUMN_SIDES, GIRDER, LIP, PROFILE, LAYER_CLEARANCE, MAX_GRADE, ROUND_TURN, type Chain, type Point } from './decks'
 
 // About a metre in mercator units at Charlotte's latitude.
 const M = 1 / 32780000
@@ -282,8 +282,18 @@ describe('neighbouring decks', () => {
     const c = chain(line(0, 40, 80), [false, false])
     const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [1, 1, 1] }
     const ys = (open?: [boolean[], boolean[]]) => deckMesh(c, [106, 106, 106], [100, 100, 100], c.points[0], colors, deckMeshOut(), open).position.filter((_, k) => k % 3 === 1)
-    const reach = (v: number[]) => Math.max(...v) / M
-    expect(reach(ys([[true, true, true], [false, false, false]])) - reach(ys())).toBeCloseTo(SEAM, 1)
+    const reach = (v: number[]) => Math.max(...v) * metresPerUnit(y0)
+    expect(reach(ys([[true, true, true], [false, false, false]]))).toBeCloseTo(5 + SEAM, 3)
+  })
+
+  test('a shared side runs across the gap to its neighbour', () => {
+    const gaps: Array<[number[], number[]]> = []
+    joinNeighbours([twin(0, 106), twin(11, 106)], undefined, undefined, gaps)
+    expect(gaps[0][0][1]).toBeCloseTo(11 * M * metresPerUnit(y0) - 10, 2)
+    const c = chain(line(0, 40, 80), [false, false])
+    const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [1, 1, 1] }
+    const out = deckMesh(c, [106, 106, 106], [100, 100, 100], c.points[0], colors, deckMeshOut(), [[true, true, true], [false, false, false]], undefined, undefined, undefined, undefined, undefined, [[1, 1, 1], []])
+    expect(Math.max(...out.position.filter((_, k) => k % 3 === 1)) * metresPerUnit(y0)).toBeCloseTo(5 + 1 + SEAM, 3)
   })
 
   test('only the part under a neighbour dips, so the shared edge stays level with it', () => {
@@ -303,13 +313,23 @@ describe('neighbouring decks', () => {
     expect(open.flat(2).some(Boolean)).toBe(false)
   })
 
-  test('a shared side draws no parapet', () => {
+  test('a shared side draws no rim', () => {
     const c = chain(line(0, 40, 80), [false, false])
     const z = [106, 106, 106]
-    const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [1, 1, 1] }
+    const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [0.5, 0.5, 0.5] }
+    const rims = (m: { color: number[] }) => m.color.filter((v, i) => i % 9 === 0 && v === 0.5).length
     const both = deckMesh(c, z, [100, 100, 100], c.points[0], colors, { position: [], normal: [], color: [] })
     const one = deckMesh(c, z, [100, 100, 100], c.points[0], colors, { position: [], normal: [], color: [] }, [[true, true, true], [false, false, false]])
-    expect(one.position.length).toBeLessThan(both.position.length)
+    expect(rims(one)).toBe(rims(both) / 2)
+  })
+
+  test('a shared side\'s base stays under the road its neighbour carries across', () => {
+    const c = chain(line(0, 40, 80), [false, false])
+    const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [0.5, 0.5, 0.5] }
+    const out = deckMesh(c, [106, 106, 106], [100, 100, 100], c.points[0], colors, deckMeshOut(), [[true, true, true], [false, false, false]])
+    const shared = out.position.flatMap((_, k) => (k % 3 === 0 && out.color[k] === 1 && out.position[k + 1] > 0 ? [out.position[k + 2] * metresPerUnit(y0)] : []))
+    expect(shared.length).toBeGreaterThan(0)
+    expect(Math.max(...shared)).toBeLessThan(106)
   })
 })
 
@@ -498,6 +518,8 @@ describe('the decks under a point', () => {
 describe('deckMesh structure', () => {
   const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [0.5, 0.5, 0.5] }
   const mesh = () => ({ position: [] as number[], normal: [] as number[], color: [] as number[] })
+  /** Two segments' base below each edge's lip, both sides, and its underside; and a cap across each end in the air. */
+  const baseTriangles = 2 * (2 * 2 * (PROFILE.length - 1 - LIP) + 2) + 2 * 2 * PROFILE.length
   const triangles = (m: ReturnType<typeof mesh>, shade: number) => m.color.filter((_, i) => i % 9 === 0 && m.color[i] === shade).length
 
   test('a deck running at the ground is just road: no slab, parapets or piers', () => {
@@ -507,11 +529,25 @@ describe('deckMesh structure', () => {
     expect(triangles(m, 1) + triangles(m, 0.5)).toBe(0)
   })
 
+  test('a deck stands on a plain base, which grows out of the road as it leaves the ground', () => {
+    const c = chain(line(0, 20, 40, 60), [true, false])
+    const m = deckMesh(c, [100, 100.5, 102, 106], [100, 100, 100, 100], c.points[0], colors, mesh())
+    const metres = metresPerUnit(y0)
+    // Vertices of one shade standing over the deck's point `i`, as heights in metres.
+    const over = (shade: number, i: number) => m.position.flatMap((v, k) =>
+      k % 3 === 0 && m.color[k] === shade && Math.abs(v - (c.points[i][0] - c.points[0][0])) * metres < 0.6 ? [m.position[k + 2] * metres] : [])
+    // No wall stands over the road: only a low rounded lip.
+    expect(Math.max(...over(0.5, 3))).toBeCloseTo(106.36, 6)
+    expect(over(0.5, 1).every(h => h < 100.6)).toBe(true)
+    expect(Math.min(...over(1, 3))).toBeCloseTo(106 - GIRDER, 6)
+    expect(Math.min(...over(1, 1))).toBeCloseTo(100.5, 6)
+  })
+
   test('piers stand where they are given', () => {
     const c = chain(line(0, 40, 80), [true, true])
     const m = deckMesh(c, [110, 110, 110], [100, 100, 100], c.points[0], colors, mesh(), [[], []], [20])
     const spaced = deckMesh(c, [110, 110, 110], [100, 100, 100], c.points[0], colors, mesh())
-    const slab = 3 * 2 * 2
+    const slab = baseTriangles
     // A round column of COLUMN_SIDES faces under a cap beam: four sides and its underside.
     const pier = COLUMN_SIDES * 2 + 5 * 2
     expect(triangles(m, 1) - slab).toBe(pier)
@@ -521,7 +557,7 @@ describe('deckMesh structure', () => {
   test('a wide deck stands on a bent of columns, a narrow one on one', () => {
     const wide = { ...chain(line(0, 40, 80), [true, true]), edges: [12, 12] as [number, number] }
     const m = deckMesh(wide, [110, 110, 110], [100, 100, 100], wide.points[0], colors, mesh(), [[], []], [20])
-    const slab = 3 * 2 * 2
+    const slab = baseTriangles
     expect(triangles(m, 1) - slab).toBe(2 * COLUMN_SIDES * 2 + 5 * 2)
   })
 })

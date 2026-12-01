@@ -90,6 +90,19 @@ describe('the road\'s paint over a deck end', () => {
     expect(xs.length).toBeGreaterThan(0)
     expect(xs.some(x => x > 20 && x < 80)).toBe(false)
   })
+
+  test('stops within a sample of the deck\'s drawn end, and rises with ground that climbs past it', () => {
+    const mesh = deckMeshOut()
+    // The road climbs away from the deck's west end, 0.1 m a metre.
+    const ground = { at: ([x]: Point) => 100 + Math.max(0, -(x - points[0][0]) / M) * 0.1, near: [boundsOf(line(-30, 30))], low: [0, 0, 0] }
+    layPaint(mesh, [{ props: { kind: 'centre', pattern: 'solid', color: 'yellow' }, runs: [line(-20, 10)], areas: [] }], [deck], colors, points[0], { atGrade: true, ground })
+    const xs = mesh.position.filter((_, k) => k % 3 === 0).map(x => x / M)
+    expect(Math.min(...xs)).toBeGreaterThan(-1)
+    for (let k = 0; k < mesh.position.length; k += 3) {
+      const x = mesh.position[k] / M
+      if (x < 0) expect(mesh.position[k + 2] * metresPerUnit(y0)).toBeGreaterThanOrEqual(100 - x * 0.1)
+    }
+  })
 })
 
 describe('painted areas on a deck', () => {
