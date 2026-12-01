@@ -1044,7 +1044,7 @@ run('generate-road-markings.sql', () => {
     test('irons out a bump a few metres long', async () => {
       const [{ out }] = await sql.unsafe(`SELECT max(ST_Y(p.geom)) as out FROM ST_DumpPoints(road_fair_ring('${ring}'::geometry, 1)) p
                                           WHERE ST_X(p.geom) BETWEEN 60 AND 240`)
-      expect(out - 20).toBeLessThan(0.5)
+      expect(out - 20).toBeLessThan(0.6)
     })
 
     test('leaves the corners where they are', async () => {

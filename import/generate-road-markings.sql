@@ -422,7 +422,7 @@ $$;
 -- moving average `h` metres either side, which irons out the bumps and
 -- notches a few metres long that ways joining at different widths leave,
 -- while a taper tens of metres long keeps its shape. A bump goes out and back,
--- so the kerb heads the same way 2h to 4h metres before and after it; a corner
+-- so the kerb heads the same way h to 2h metres before and after it; a corner
 -- turns, and is left as built where that turn passes `turn` degrees. No point
 -- moves more than `dmax` metres.
 CREATE OR REPLACE FUNCTION road_fair_ring(ring geometry, s float8, h int DEFAULT 6, turn float8 DEFAULT 40, dmax float8 DEFAULT 2.5) RETURNS geometry
@@ -454,13 +454,13 @@ BEGIN
       END LOOP;
     END;
   END LOOP;
-  -- How far each point may move: none where the kerb turns between 2h..4h
-  -- behind and 2h..4h ahead, nor past dmax.
+  -- How far each point may move: none where the kerb turns between h..2h
+  -- behind and h..2h ahead, nor past dmax.
   w := array_fill(0::float8, ARRAY[n]);
   FOR i IN 1..n LOOP
-    a := atan2(y[(i + 4 * h - 1) % n + 1] - y[(i + 2 * h - 1) % n + 1], x[(i + 4 * h - 1) % n + 1] - x[(i + 2 * h - 1) % n + 1])
-       - atan2(y[((i - 2 * h - 1) % n + n) % n + 1] - y[((i - 4 * h - 1) % n + n) % n + 1],
-               x[((i - 2 * h - 1) % n + n) % n + 1] - x[((i - 4 * h - 1) % n + n) % n + 1]);
+    a := atan2(y[(i + 2 * h - 1) % n + 1] - y[(i + h - 1) % n + 1], x[(i + 2 * h - 1) % n + 1] - x[(i + h - 1) % n + 1])
+       - atan2(y[((i - h - 1) % n + n) % n + 1] - y[((i - 2 * h - 1) % n + n) % n + 1],
+               x[((i - h - 1) % n + n) % n + 1] - x[((i - 2 * h - 1) % n + n) % n + 1]);
     d := degrees(abs(atan2(sin(a), cos(a))));
     m := sqrt((sx[i] - x[i]) ^ 2 + (sy[i] - y[i]) ^ 2) / s;
     w[i] := least(1, greatest(0, 1 - d / turn)) * least(1, greatest(0, (dmax - m) / (0.5 * dmax)));
