@@ -418,6 +418,77 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                   AND abs(abs(o - split) / lane_w - round(abs(o - split) / lane_w)) * lane_w < 0.2, false)
 $$;
 
+-- A kerb line faired: cut into pieces of at most a metre and run three times through a
+-- moving average `h` metres either side, which irons out the bumps and
+-- notches a few metres long that ways joining at different widths leave,
+-- while a taper tens of metres long keeps its shape. A bump goes out and back,
+-- so the kerb heads the same way 2h to 4h metres before and after it; a corner
+-- turns, and is left as built where that turn passes `turn` degrees. No point
+-- moves more than `dmax` metres.
+CREATE OR REPLACE FUNCTION road_fair_ring(ring geometry, s float8, h int DEFAULT 6, turn float8 DEFAULT 40, dmax float8 DEFAULT 2.5) RETURNS geometry
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE
+  g geometry := ST_Segmentize(ring, s);
+  -- The ring closes on its first point; that one is not counted twice.
+  n int := ST_NPoints(g) - 1;
+  x float8[]; y float8[]; sx float8[]; sy float8[]; w float8[]; k float8[];
+  cx float8; cy float8; cw float8; a float8; d float8; m float8;
+  i int; j int; pass int;
+BEGIN
+  IF n < 16 * h OR ST_Length(ring) < 16 * h * s THEN RETURN ring; END IF;
+  SELECT array_agg(ST_X(p.geom) ORDER BY p.path[1]), array_agg(ST_Y(p.geom) ORDER BY p.path[1])
+  INTO x, y FROM ST_DumpPoints(g) p WHERE p.path[1] <= n;
+  -- Three passes of a moving average 2h + 1 points wide, round the ring.
+  sx := x; sy := y;
+  FOR pass IN 1..3 LOOP
+    cx := 0; cy := 0;
+    FOR j IN -h..h LOOP
+      cx := cx + sx[((j % n) + n) % n + 1]; cy := cy + sy[((j % n) + n) % n + 1];
+    END LOOP;
+    DECLARE ox float8[] := sx; oy float8[] := sy;
+    BEGIN
+      FOR i IN 1..n LOOP
+        sx[i] := cx / (2 * h + 1); sy[i] := cy / (2 * h + 1);
+        cx := cx + ox[((i + h) % n) + 1] - ox[((i - h - 1) % n + n) % n + 1];
+        cy := cy + oy[((i + h) % n) + 1] - oy[((i - h - 1) % n + n) % n + 1];
+      END LOOP;
+    END;
+  END LOOP;
+  -- How far each point may move: none where the kerb turns between 2h..4h
+  -- behind and 2h..4h ahead, nor past dmax.
+  w := array_fill(0::float8, ARRAY[n]);
+  FOR i IN 1..n LOOP
+    a := atan2(y[(i + 4 * h - 1) % n + 1] - y[(i + 2 * h - 1) % n + 1], x[(i + 4 * h - 1) % n + 1] - x[(i + 2 * h - 1) % n + 1])
+       - atan2(y[((i - 2 * h - 1) % n + n) % n + 1] - y[((i - 4 * h - 1) % n + n) % n + 1],
+               x[((i - 2 * h - 1) % n + n) % n + 1] - x[((i - 4 * h - 1) % n + n) % n + 1]);
+    d := degrees(abs(atan2(sin(a), cos(a))));
+    m := sqrt((sx[i] - x[i]) ^ 2 + (sy[i] - y[i]) ^ 2) / s;
+    w[i] := least(1, greatest(0, 1 - d / turn)) * least(1, greatest(0, (dmax - m) / (0.5 * dmax)));
+  END LOOP;
+  -- and that eased in and out over h either side.
+  k := w; cw := 0;
+  FOR j IN -h..h LOOP cw := cw + w[((j % n) + n) % n + 1]; END LOOP;
+  FOR i IN 1..n LOOP
+    k[i] := cw / (2 * h + 1);
+    cw := cw + w[((i + h) % n) + 1] - w[((i - h - 1) % n + n) % n + 1];
+  END LOOP;
+  RETURN (SELECT ST_MakeLine(array_agg(ST_SetSRID(ST_MakePoint(x[q] + (sx[q] - x[q]) * k[q], y[q] + (sy[q] - y[q]) * k[q]), ST_SRID(ring)) ORDER BY o))
+          FROM generate_series(1, n + 1) o, LATERAL (SELECT (o - 1) % n + 1 as q) e);
+END
+$$;
+
+-- Every kerb of a carriageway faired (see road_fair_ring).
+CREATE OR REPLACE FUNCTION road_fair(g geometry, s float8) RETURNS geometry
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT COALESCE(ST_CollectionExtract(ST_MakeValid(ST_Collect(poly)), 3), g)
+  FROM (
+    SELECT ST_MakePolygon(max(r.ring) FILTER (WHERE r.k = 0), array_remove(array_agg(r.ring ORDER BY r.k) FILTER (WHERE r.k > 0), NULL)) as poly
+    FROM ST_Dump(g) p,
+         LATERAL (SELECT d.path[1] as k, road_fair_ring(ST_ExteriorRing(d.geom), s) as ring FROM ST_DumpRings(p.geom) d) r
+    GROUP BY p.path
+  ) f
+$$;
+
 -- A band of road `from_offset`..`to_offset` to the left of the line.
 CREATE OR REPLACE FUNCTION road_strip(line geometry, from_offset float8, to_offset float8) RETURNS geometry
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
@@ -1828,11 +1899,17 @@ pieces AS (
 )
 -- Rounded kerbs carry far more vertices than a tile can show; 3 cm is well
 -- under a pixel at any zoom the tiles are drawn at.
+-- Off bridges the kerbs are faired first, out past the cell so its edge
+-- does not bend them; decks are fitted against a bridge's own.
 INSERT INTO _rm_surfaces (bridge, g)
 SELECT bridge, ST_CollectionExtract(ST_MakeValid(ST_Intersection(ST_CollectionExtract(ST_MakeValid(
-         ST_Simplify(ST_Union(g), 0.03 / cos(radians(ST_Y(ST_Transform(ST_Centroid(box), 4326)))))), 3), box)), 3)
-FROM pieces
-GROUP BY cx, cy, box, bridge;
+         ST_Simplify(CASE WHEN bridge THEN u ELSE road_fair(u, s) END, 0.03 * s)), 3), box)), 3)
+FROM (
+  SELECT bridge, box, ST_CollectionExtract(ST_MakeValid(ST_Union(g)), 3) as u,
+         1 / cos(radians(ST_Y(ST_Transform(ST_Centroid(box), 4326)))) as s
+  FROM pieces
+  GROUP BY cx, cy, box, bridge
+) cell;
 -- Indexed before the update below, so a one-transaction build can still use it.
 CREATE INDEX ON _rm_surfaces USING gist (g);
 -- Turning loops ring their islands.

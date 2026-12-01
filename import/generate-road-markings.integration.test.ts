@@ -1037,6 +1037,24 @@ run('generate-road-markings.sql', () => {
     })
   })
 
+  describe('road_fair_ring', () => {
+    // A 300 m by 20 m kerb with a bump 1 m out and 8 m long halfway along its north side.
+    const ring = `LINESTRING(0 0, 300 0, 300 20, 154 20, 153 21, 147 21, 146 20, 0 20, 0 0)`
+
+    test('irons out a bump a few metres long', async () => {
+      const [{ out }] = await sql.unsafe(`SELECT max(ST_Y(p.geom)) as out FROM ST_DumpPoints(road_fair_ring('${ring}'::geometry, 1)) p
+                                          WHERE ST_X(p.geom) BETWEEN 60 AND 240`)
+      expect(out - 20).toBeLessThan(0.5)
+    })
+
+    test('leaves the corners where they are', async () => {
+      for (const [x, y] of [[0, 0], [300, 0], [300, 20], [0, 20]]) {
+        const [{ d }] = await sql.unsafe(`SELECT ST_Distance(road_fair_ring('${ring}'::geometry, 1), ST_MakePoint(${x}, ${y})) as d`)
+        expect(d).toBeLessThan(0.01)
+      }
+    })
+  })
+
   test('keeps a street\'s kerbs down a block whose lanes are shared out differently from way to way', async () => {
     const ref = await kerbsAt(-74.465, north(40.7120, 30))
     for (const y of [north(40.7120, 15), north(40.71255, 20), north(40.71295, 15), north(40.71295, 25)]) {
