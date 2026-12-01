@@ -2965,6 +2965,12 @@ FROM (
   GROUP BY m2.fid, m2.geom
 ) clip
 WHERE m.fid = clip.fid;
+-- What the cuts leave of a line under a metre and a half long reads as a stray
+-- mark, not paint: a sliver of a dash at a crosswalk, a stub at a junction.
+UPDATE road_markings_next SET geom = COALESCE((
+    SELECT ST_Collect(d.geom) FROM ST_Dump(geom) d WHERE ST_Length(d.geom::geography) >= 1.5), 'GEOMETRYCOLLECTION EMPTY'::geometry)
+WHERE kind IN ('lane', 'centre', 'edge', 'bike') AND GeometryType(geom) LIKE '%LINESTRING'
+  AND EXISTS (SELECT 1 FROM ST_Dump(geom) d WHERE ST_Length(d.geom::geography) < 1.5);
 DELETE FROM road_markings_next m
 WHERE ST_IsEmpty(geom)
    OR NOT EXISTS (SELECT 1 FROM road_surfaces_next s WHERE s.geom && m.geom AND s.kind IS NULL AND (s.bridge = m.bridge OR m.kind = 'crosswalk'));

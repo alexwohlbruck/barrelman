@@ -1055,6 +1055,13 @@ run('generate-road-markings.sql', () => {
     })
   })
 
+  test('leaves no stub of a lane, centre, edge or bike line under 1.5 m', async () => {
+    const [{ n }] = await sql`
+      SELECT count(*)::int as n FROM road_markings m, ST_Dump(m.geom) d
+      WHERE m.kind IN ('lane', 'centre', 'edge', 'bike') AND GeometryType(d.geom) = 'LINESTRING' AND ST_Length(d.geom::geography) < 1.5`
+    expect(n).toBe(0)
+  })
+
   test('keeps a street\'s kerbs down a block whose lanes are shared out differently from way to way', async () => {
     const ref = await kerbsAt(-74.465, north(40.7120, 30))
     for (const y of [north(40.7120, 15), north(40.71255, 20), north(40.71295, 15), north(40.71295, 25)]) {
