@@ -300,7 +300,7 @@ class MeshBaker {
       }
     }
     paintMesh(mesh, bridgePaint, surfaces, p, this.origin, { ground: onward, past: pastEnds, parts: 'lines' })
-    paintMesh(mesh, beyond, surfaces, p, this.origin, { atGrade: true, parts: 'lines' })
+    paintMesh(mesh, beyond, surfaces, p, this.origin, { atGrade: true, ground, parts: 'lines' })
     ranges.railsFrom = mesh.position.length / 3
     layWays(mesh, ways.filter(w => w.kind === 'rail'), surfaces, p, this.origin, d => owned.has(d))
     ranges.routesFrom = mesh.position.length / 3

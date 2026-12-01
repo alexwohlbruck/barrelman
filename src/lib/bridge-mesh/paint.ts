@@ -18,6 +18,8 @@ const DASH = { on: 3, off: 9 }
 const ACROSS = new Set(['stop', 'yield'])
 /** Metres between height samples along paint. */
 const PAINT_SAMPLE = 3
+/** Finer for the road beyond a bridge, whose lines stop where the deck does and would otherwise run on to their next sample. */
+const AT_GRADE_SAMPLE = 0.5
 /** A walkway's width where the map gives none, a rail's, and the track gauge, in metres. */
 const WALKWAY = 2.5
 const RAIL = 0.12
@@ -146,16 +148,27 @@ function runsAlong(surfaces: DeckSurface[], hit: Hit | null, line: Point[], i: n
 /**
  * Every marking laid on the surfaces beneath it; what lies on none is left
  * out. Paint `atGrade` is the road's beyond a bridge, laid only where a deck
- * lies on the ground and so would hide it. Areas go only on the decks `on` accepts.
+ * lies on the ground and so would hide it, and raised to `ground` where that
+ * stands higher. Areas go only on the decks `on` accepts.
  */
 export function layPaint(mesh: Mesh, paint: Paint[], surfaces: DeckSurface[], colors: PaintColors, origin: Point, { atGrade = false, ground, past, parts = 'both', on }: { atGrade?: boolean; ground?: Ground; past?: PastEnd[]; parts?: 'areas' | 'lines' | 'both'; on?: (deck: DeckSurface) => boolean } = {}) {
   const grounded = (hit: Hit | null) => (hit && atGradeAt(surfaces[hit.deck], hit.segment, hit.t) ? hit : null)
+  // A deck holds a point near its end out to its half width all round, but the map draws the road beyond past the deck's drawn top.
+  // A line keeps one sample either side of the top, so it reaches the top's edge.
+  const withinTop = (hit: Hit | null, p: Point) => {
+    const quad = hit && hit.deck >= 0 ? quadOf(surfaces[hit.deck], hit.segment).quad : null
+    return !!hit && (!quad || inTriangle(p, [quad[0], quad[1], quad[2]]) || inTriangle(p, [quad[0], quad[2], quad[3]]))
+  }
+  const toTop = (hits: Array<Hit | null>, line: Point[]) => {
+    const on = hits.map((h, i) => withinTop(h, line[i]))
+    return hits.map((h, i) => (on[i] || on[i - 1] || on[i + 1] ? h : null))
+  }
   for (const { props, runs, areas } of paint) {
     // Kept only so replication can find it; no layer draws it.
     if (props.pattern === 'none' || (parts === 'areas' && !areas.length) || (parts === 'lines' && !runs.length)) continue
     const color = props.color === 'yellow' ? colors.yellow : props.color === 'red' ? colors.red : props.color === 'green' ? colors.green
       : props.color === 'asphalt' ? (colors.asphalt ?? colors.white) : colors.white
-    const lines = runs.map(run => densify(run, PAINT_SAMPLE))
+    const lines = runs.map(run => densify(run, atGrade ? AT_GRADE_SAMPLE : PAINT_SAMPLE))
     const flat = areas.flat()
     const laid = onOwnDeck(lines, flat, surfaces, { across: ACROSS.has(props.kind) }).under
     // A road's lines are laid on a deck's end only where they run with it: a road crossing at the end is the deck's to cover.
@@ -163,7 +176,7 @@ export function layPaint(mesh: Mesh, paint: Paint[], surfaces: DeckSurface[], co
     const beyond = (points: Point[]) => !!past?.length && points.every(q => past.some(e => isPast(e, q)))
     const own = (hits: Array<Hit | null>, points: Point[]) => (beyond(points) ? hits.map(h => (h && !atGradeAt(surfaces[h.deck], h.segment, h.t) ? null : h)) : hits)
     const under = atGrade
-      ? { lines: laid.lines.map((l, k) => l.map((h, i) => (runsAlong(surfaces, h, lines[k], i) ? grounded(h) : null))), rings: laid.rings.map(r => r.map(grounded)) }
+      ? { lines: laid.lines.map((l, k) => toTop(l.map((h, i) => (runsAlong(surfaces, h, lines[k], i) ? grounded(h) : null)), lines[k])), rings: laid.rings.map(r => r.map(grounded)) }
       : past?.length ? { lines: laid.lines.map((l, k) => own(l, lines[k])), rings: laid.rings.map((r, k) => own(r, flat[k])) }
       : laid
     if (on) {
@@ -179,7 +192,7 @@ export function layPaint(mesh: Mesh, paint: Paint[], surfaces: DeckSurface[], co
     const width = PAINT_WIDTH[props.kind] ?? 0.12
     if (parts !== 'areas') for (const [k, line] of lines.entries())
       for (const offset of props.pattern === 'double' ? [-0.15, 0.15] : [0])
-        strip(mesh, line, { under: under.lines[k].map((h, i) => (h && h.deck >= 0 ? { ...h, z: onTop(ground, surfaces[h.deck], h.segment, h.t, line[i], h.z) } : h)), surfaces, ground }, width, color, 0.04, offset, String(props.pattern).startsWith('dashed') ? DASH : null, origin)
+        strip(mesh, line, { under: under.lines[k].map((h, i) => (h && h.deck >= 0 ? { ...h, z: onTop(ground, surfaces[h.deck], h.segment, h.t, line[i], h.z) } : h)), surfaces, ground: atGrade ? undefined : ground }, width, color, 0.04, offset, String(props.pattern).startsWith('dashed') ? DASH : null, origin)
   }
 }
 
