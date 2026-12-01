@@ -1001,8 +1001,9 @@ export function deckMesh(
     // A side shared with a neighbour keeps its base under its own edge.
     const across = (k: number, side: 0 | 1, [o, v]: [number, number]) => {
       const edge = side ? rights[k] : lefts[k]
-      const out = bare[side][i] ? Math.min(0, o) : o
-      return at(inset(k, side ? 'right' : 'left', -out * rise[k]), edge.z + (v > 0 ? v * rise[k] : (v * girder[k]) / GIRDER))
+      // A shared side keeps its base inside its edge and under the road, where the neighbour's runs across.
+      const [out, up] = bare[side][i] ? [Math.min(0, o), Math.min(-BARE_DROP, v)] : [o, v]
+      return at(inset(k, side ? 'right' : 'left', -out * rise[k]), edge.z + (up > 0 ? up * rise[k] : (up * girder[k]) / GIRDER))
     }
     for (const side of [0, 1] as const) {
       const [s0, s1, o0, o1] = side ? [r0, r1, l0, l1] : [l0, l1, r0, r1]
@@ -1106,6 +1107,8 @@ export function bareSegments(shared: boolean[], d: number[]): boolean[] {
 export const PARAPET_RUN = 15
 
 /** Metres a deck reaches under a neighbour it is joined to, and how far below its surface that edge lies. */
+/** Metres a shared side's base stays below the road. */
+const BARE_DROP = 0.1
 export const SEAM = 0.3
 const SEAM_DIP = 0.03
 

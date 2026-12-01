@@ -322,6 +322,15 @@ describe('neighbouring decks', () => {
     const one = deckMesh(c, z, [100, 100, 100], c.points[0], colors, { position: [], normal: [], color: [] }, [[true, true, true], [false, false, false]])
     expect(rims(one)).toBe(rims(both) / 2)
   })
+
+  test('a shared side\'s base stays under the road its neighbour carries across', () => {
+    const c = chain(line(0, 40, 80), [false, false])
+    const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [0.5, 0.5, 0.5] }
+    const out = deckMesh(c, [106, 106, 106], [100, 100, 100], c.points[0], colors, deckMeshOut(), [[true, true, true], [false, false, false]])
+    const shared = out.position.flatMap((_, k) => (k % 3 === 0 && out.color[k] === 1 && out.position[k + 1] > 0 ? [out.position[k + 2] * metresPerUnit(y0)] : []))
+    expect(shared.length).toBeGreaterThan(0)
+    expect(Math.max(...shared)).toBeLessThan(106)
+  })
 })
 
 describe('dedupe', () => {
