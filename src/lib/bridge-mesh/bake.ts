@@ -175,7 +175,8 @@ class MeshBaker {
       Object.assign(s, made, { piers: s.piers.map(at => at + shift) })
     }
     // Joined and faired where they were solved: only the parapets between them come out here.
-    const open = joinNeighbours(solved.map(s => ({ ...s, fixed: true })))
+    const reach: Array<[number[], number[]]> = []
+    const open = joinNeighbours(solved.map(s => ({ ...s, fixed: true })), undefined, undefined, reach)
     const bridgeAreas = this.input.outlines.map(rings => ({ rings, bounds: boundsOf(rings[0]) }))
     const inner = innerSides(solved, bridgeAreas)
     const mouths = mouthSides(solved)
@@ -235,7 +236,7 @@ class MeshBaker {
       Math.hypot(q[0] - s.centre[0], q[1] - s.centre[1]) * metresPerUnit(q[1]) <= s.radius)
     const modelled = solved.map(({ chain }) => chain.points.map((q, i) => modelledAt(q, chain.kind === 'road' ? 0 : Math.max(sideAt(chain, 0, i), sideAt(chain, 1, i)))))
     for (const [k, { chain, groundAt, z, piers }] of solved.entries())
-      deckMesh(chain, z, groundAt, this.origin, { ...colors(chain), concrete: p.concrete, parapet: p.parapet }, own.has(k) ? mesh : deckMeshOut(), open[k], piers, tops[k], biasGround[k], onDecks[k], modelled[k])
+      deckMesh(chain, z, groundAt, this.origin, { ...colors(chain), concrete: p.concrete, parapet: p.parapet }, own.has(k) ? mesh : deckMeshOut(), open[k], piers, tops[k], biasGround[k], onDecks[k], modelled[k], reach[k])
 
     // A deck on a covered way runs under a roof the terrain takes for ground: the map carves that away down to the deck's own ground.
     const covered = new Set(this.input.roads.filter(r => r.properties.covered).map(r => Number(r.properties.id)))

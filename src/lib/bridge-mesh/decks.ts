@@ -696,9 +696,9 @@ export function smooth(z: number[], d: number[], ground: number[], span = VERTIC
  * Decks that run side by side as one: where a deck's edge meets another's
  * within `gap` metres and at about its height, both take the higher height
  * there and lose the parapet between them. Tracks join only tracks. Heights are updated in place,
- * except a `fixed` deck's, whose were joined where they were solved.
+ * except a `fixed` deck's, whose were joined where they were solved. `gaps` takes, per side point, the metres of gap to the neighbour.
  */
-export function joinNeighbours(decks: Array<{ chain: Chain; z: number[]; fixed?: boolean }>, gap = 1.5, step = 1.5): Sides[] {
+export function joinNeighbours(decks: Array<{ chain: Chain; z: number[]; fixed?: boolean }>, gap = 1.5, step = 1.5, gaps?: Array<[number[], number[]]>): Sides[] {
   const open: Sides[] = decks.map(({ chain }) => [chain.points.map(() => false), chain.points.map(() => false)])
   const bounds = decks.map(({ chain }) => boundsOf(chain.points, Math.max(...chain.edges) + gap))
   const indexes = decks.map(({ chain }) => segmentIndex(chain.points))
@@ -720,8 +720,10 @@ export function joinNeighbours(decks: Array<{ chain: Chain; z: number[]; fixed?:
           B.chain.points[j - 1][1] + (B.chain.points[j][1] - B.chain.points[j - 1][1]) * t,
         ]
         const facing = beside(A.chain.points, q, nearSegments(indexes[a], q, reach)).left ? 0 : 1
-        if (near.distance > sideAt(A.chain, facing, i) + sideAt(B.chain, near.left ? 0 : 1, j - 1, t) + gap) return
+        const apart = near.distance - sideAt(A.chain, facing, i) - sideAt(B.chain, near.left ? 0 : 1, j - 1, t)
+        if (apart > gap) return
         open[a][facing][i] = true
+        if (gaps) (gaps[a] ??= [[], []])[facing][i] = Math.max(gaps[a][facing][i] ?? 0, apart)
         if (!A.fixed) A.z[i] = Math.max(A.z[i], zb)
       })
     }
@@ -888,6 +890,7 @@ export function deckMesh(
   biasGround: number[] = groundAt,
   covered: Sides = [[], []],
   modelled: boolean[] = [],
+  reach: [number[], number[]] = [[], []],
 ): Mesh {
   const pts = chain.points
   const n = pts.length
@@ -914,7 +917,7 @@ export function deckMesh(
     }
     const at = (by: number): Point => [p[0] + nx * by * scale * m - origin[0], p[1] + ny * by * scale * m - origin[1]]
     const [l, r] = [sideAt(chain, 0, i), sideAt(chain, 1, i)]
-    return { left: at(l), right: at(-r), leftOut: at(l + SEAM), rightOut: at(-r - SEAM) }
+    return { left: at(l), right: at(-r), leftOut: at(l + (reach[0][i] ?? 0) + SEAM), rightOut: at(-r - (reach[1][i] ?? 0) - SEAM) }
   })
   const d = along(pts)
   const caps = chain.caps ?? [0, 0, 0, 0]
@@ -939,7 +942,7 @@ export function deckMesh(
   const bare = ([0, 1] as const).map(side => bareSegments(open[side].map((o, i) => o || !!covered[side][i]), d)) as [boolean[], boolean[]]
   const lefts = capped('left', caps[0], caps[2])
   const rights = capped('right', caps[1], caps[3])
-  // A side shared with a neighbour runs on under it, dipping, so the two leave no seam and neither shows through the other.
+  // A side shared with a neighbour runs on across the gap and under it, dipping, so the two leave no seam and neither shows through the other.
   const tongues = [capped('leftOut', caps[0], caps[2]), capped('rightOut', caps[1], caps[3])].map((outer, side) =>
     outer.map((v, i) => (open[side][i] ? { p: v.p, z: v.z - SEAM_DIP } : (side ? rights : lefts)[i])))
   const h = (m: number) => m * scale

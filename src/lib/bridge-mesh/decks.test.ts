@@ -286,6 +286,16 @@ describe('neighbouring decks', () => {
     expect(reach(ys([[true, true, true], [false, false, false]]))).toBeCloseTo(5 + SEAM, 3)
   })
 
+  test('a shared side runs across the gap to its neighbour', () => {
+    const gaps: Array<[number[], number[]]> = []
+    joinNeighbours([twin(0, 106), twin(11, 106)], undefined, undefined, gaps)
+    expect(gaps[0][0][1]).toBeCloseTo(11 * M * metresPerUnit(y0) - 10, 2)
+    const c = chain(line(0, 40, 80), [false, false])
+    const colors = { surface: [0, 0, 0], concrete: [1, 1, 1], parapet: [1, 1, 1] }
+    const out = deckMesh(c, [106, 106, 106], [100, 100, 100], c.points[0], colors, deckMeshOut(), [[true, true, true], [false, false, false]], undefined, undefined, undefined, undefined, undefined, [[1, 1, 1], []])
+    expect(Math.max(...out.position.filter((_, k) => k % 3 === 1)) * metresPerUnit(y0)).toBeCloseTo(5 + 1 + SEAM, 3)
+  })
+
   test('only the part under a neighbour dips, so the shared edge stays level with it', () => {
     const c = chain(line(0, 40, 80), [false, false])
     const out = deckMeshOut()
