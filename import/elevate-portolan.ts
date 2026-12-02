@@ -14,7 +14,7 @@ import { connection } from '../src/db'
 import { argValue } from '../src/lib/cli-args'
 import { cachedLineSources, readLineSources } from '../src/lib/line-elevation/lookup'
 import { elevatePyramid } from '../src/lib/line-elevation/pyramid'
-import { MERGED_DIR } from '../src/lib/portolan/merged-pyramid'
+import { TIER_DIRS } from '../src/lib/portolan/merged-pyramid'
 import { liveTilesDir, mergeLive } from './merge-portolan'
 
 const args = process.argv.slice(2)
@@ -23,7 +23,7 @@ const dir = argValue(args, 'dir')
 function livePyramids(): string[] {
   const tilesDir = liveTilesDir()
   const feeds = argValue(args, 'feeds')?.split(',').filter(Boolean)
-    ?? readdirSync(tilesDir, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.') && e.name !== MERGED_DIR).map(e => e.name).sort()
+    ?? readdirSync(tilesDir, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.') && !TIER_DIRS.includes(e.name)).map(e => e.name).sort()
   return feeds.map(f => join(tilesDir, f)).filter(existsSync)
 }
 

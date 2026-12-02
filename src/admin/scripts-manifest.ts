@@ -1456,7 +1456,7 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'portolan-merge',
     name: 'Merge Transit Tiles',
     description:
-      'Bring the `_merged` pyramid, every feed in one tile source, up to date with the live per-feed pyramids. Portolan Sync and Elevate Transit Tiles run it themselves; run it after editing pyramids or index.json by hand.',
+      'Bring the merged pyramids, `_local` for city systems and `_intercity` for rail that crosses countries, up to date with the live per-feed pyramids. Portolan Sync and Elevate Transit Tiles run it themselves; run it after editing pyramids or index.json by hand.',
     category: 'transit',
     danger: 'safe',
     longRunning: true,
@@ -1465,7 +1465,7 @@ export const SCRIPTS: ScriptDef[] = [
     exec: { kind: 'process', command: 'nice', args: ['-n', '10', 'bun', 'run', 'import/merge-portolan.ts'] },
     params: [],
     source: 'import/merge-portolan.ts',
-    notes: 'Rewrites only tiles whose inputs changed. Feeds with another max zoom or their own mode widths stay out and draw from their own pyramids.',
+    notes: 'Rewrites only tiles whose inputs changed. A feed whose max zoom or mode widths differ from the rest of its tier stays out and draws from its own pyramid; the run lists them.',
   },
   {
     id: 'search-intersections',
