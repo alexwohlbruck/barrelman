@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* A road carried from one bridge deck into the next no longer steps its parapets out or in where they meet, as where a deck shaped to its bridge outline runs on into one out of any outline on a freeway viaduct: both meet halfway and taper back to their own widths over 30 m. Takes effect as bridge decks are rebuilt.
+
 ### Added
 
 * The `fixtures` tile layer also carries shop, side, service, stairwell and exit doors, not only main entrances.
