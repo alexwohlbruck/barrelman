@@ -1,6 +1,7 @@
 /**
- * Merge the live portolan pyramids into `_merged`, the one pyramid a map
- * draws every feed from. Rewrites only tiles whose inputs changed.
+ * Merge the live portolan pyramids into `_local` and `_intercity`, the
+ * pyramids a map draws city systems and intercity rail from. Rewrites only
+ * tiles whose inputs changed.
  *
  *   bun run import/merge-portolan.ts [--dir <tiles dir>]
  *
@@ -18,12 +19,15 @@ export function liveTilesDir(): string {
 
 export function mergeLive(dir = liveTilesDir()): boolean {
   const started = Date.now()
-  const tally = mergePyramids(dir, line => console.log(`  ${line}`))
-  console.log(
-    `Merged ${tally.feeds} feeds (${tally.left} on their own): ${tally.tiles} tiles, ${tally.written} written, ${tally.removed} removed` +
-      `${tally.failed ? `, ${tally.failed} failed` : ''}, version ${tally.version} (${Math.round((Date.now() - started) / 1000)} s)`,
-  )
-  return tally.failed === 0
+  const tallies = mergePyramids(dir, line => console.log(`  ${line}`))
+  for (const t of tallies) {
+    console.log(
+      `${t.tier}: ${t.feeds} feeds, ${t.tiles} tiles, ${t.written} written, ${t.removed} removed` +
+        `${t.failed ? `, ${t.failed} failed` : ''}${t.version ? `, version ${t.version}` : ''}`,
+    )
+  }
+  console.log(`Merged in ${Math.round((Date.now() - started) / 1000)} s`)
+  return tallies.every(t => t.failed === 0)
 }
 
 if (import.meta.main) {
