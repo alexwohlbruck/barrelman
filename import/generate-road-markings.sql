@@ -1553,14 +1553,15 @@ UPDATE _rm_roads SET
 FROM (SELECT osm_id as id, least(150, CASE WHEN mph >= 45 THEN lane_w * mph ELSE lane_w * mph * mph / 60 END) as mutcd FROM _rm_roads) t
 WHERE osm_id = t.id AND prev_left IS NOT NULL;
 -- A branch starting at a fork eases in from its place in the stem, within
--- its own length.
+-- its own length; an ease at its far end adds to it where the two overlap.
 UPDATE _rm_roads SET prev_left = left_edge + fork_s, prev_right = right_edge + fork_s,
   prev_kerb_l = kerb_l + fork_s, prev_kerb_r = kerb_r + fork_s,
   prev_split_b = split_b + fork_s, prev_split_f = split_f + fork_s, prev_lane_w = lane_w,
-  ease = least(0.6 * len_m, greatest(10, least(fork_ease_s, CASE WHEN mph >= 45 THEN lane_w * mph ELSE lane_w * mph * mph / 60 END))),
+  ease = least(0.9 * len_m,
+               greatest(10, least(fork_ease_s, CASE WHEN mph >= 45 THEN lane_w * mph ELSE lane_w * mph * mph / 60 END))),
   opens_kerb_f = false, opens_kerb_b = false
 WHERE abs(fork_s) > 0.05 AND prev_left IS NULL;
-UPDATE _rm_roads SET ease_e = least(0.4 * len_m, greatest(10, least(fork_ease_e,
+UPDATE _rm_roads SET ease_e = least(0.9 * len_m, greatest(10, least(fork_ease_e,
            CASE WHEN mph >= 45 THEN lane_w * mph ELSE lane_w * mph * mph / 60 END)))
 WHERE abs(fork_e) > 0.05;
 -- A way easing into the layout of one drawn tail to tail with it, over the
@@ -3194,13 +3195,28 @@ JOIN _rm_roads rs ON rs.osm_id = f.stem
 WHERE c.g && o.g AND NOT EXISTS (SELECT 1 FROM through t WHERE t.x = c.x AND t.y = c.y AND t.k = c.k)
 GROUP BY c.osm_id;
 DELETE FROM _rm_fork_overlap WHERE g IS NULL OR ST_IsEmpty(g);
+-- A bike lane along the outer kerb of a branch that carries on the stem's
+-- along that kerb is the same lane, and keeps to the kerb through the overlap.
+DROP TABLE IF EXISTS _rm_bike_kerbs;
+CREATE TEMP TABLE _rm_bike_kerbs AS
+SELECT w.osm_id
+FROM _rm_fork_sides f
+JOIN _rm_roads rs ON rs.osm_id = f.stem
+JOIN _rm_roads rb ON rb.osm_id = f.osm_id
+JOIN _rm_fork_members sm ON sm.x = f.x AND sm.y = f.y AND sm.osm_id = f.stem
+JOIN _rm_fork_branch w ON w.x = f.x AND w.y = f.y AND w.k = f.k
+WHERE f.n >= 2 AND f.k IN (1, f.n)
+  -- the bike lane on the stem's and on the branch's side of the kerb they share, right of `u` for the last branch
+  AND CASE WHEN (f.k = f.n) = NOT sm.at_start THEN rs.bike_r ELSE rs.bike_l END > 0
+  AND CASE WHEN (f.k = f.n) = f.at_start THEN rb.bike_r ELSE rb.bike_l END > 0;
 UPDATE road_markings_next m
 SET geom = COALESCE(ST_CollectionExtract(ST_Difference(m.geom, o.g), CASE WHEN ST_Dimension(m.geom) = 2 THEN 3 ELSE 2 END),
                     'GEOMETRYCOLLECTION EMPTY'::geometry)
 FROM _rm_fork_overlap o
-WHERE m.way = o.osm_id AND m.kind IN ('lane', 'centre', 'edge', 'bike', 'bike_lane', 'bus_lane', 'parking') AND m.geom && o.g;
+WHERE m.way = o.osm_id AND m.kind IN ('lane', 'centre', 'edge', 'bike', 'bike_lane', 'bus_lane', 'parking') AND m.geom && o.g
+  AND NOT (m.kind IN ('bike', 'bike_lane') AND m.way IN (SELECT osm_id FROM _rm_bike_kerbs));
 DELETE FROM road_glyphs_next g USING _rm_fork_overlap o
-WHERE g.glyph IN ('road-bike', 'road-sharrow', 'oneway') AND g.geom && o.g AND ST_Intersects(g.geom, o.g);
+WHERE g.glyph IN ('road-sharrow', 'oneway') AND g.geom && o.g AND ST_Intersects(g.geom, o.g);
 -- A bike lane along the outer kerb of a branch that leaves a stem without
 -- one begins 15 m out from the node, clear of the stem's traffic it has to
 -- cross, rather than curling in from the stem's carriageway.

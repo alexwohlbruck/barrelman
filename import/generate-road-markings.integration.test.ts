@@ -310,6 +310,10 @@ const ways: [number, string, Record<string, string>][] = [
   [980, line([-74.710, 40.7110], [-74.710, 40.7120]), { highway: 'secondary', oneway: 'yes', lanes: '3' }],
   [981, line([-74.710, 40.7120], [-74.710, 40.7140]), { highway: 'secondary', oneway: 'yes', lanes: '3' }],
   [982, line([-74.710, 40.7120], [-74.710 + 30 / 84300, 40.7140]), { highway: 'secondary', oneway: 'yes', lanes: '2', 'cycleway:right': 'lane' }],
+  // The same, the stem with a kerbside bike lane the branch carries on.
+  [995, line([-74.720, 40.7110], [-74.720, 40.7120]), { highway: 'secondary', oneway: 'yes', lanes: '3', 'cycleway:right': 'lane' }],
+  [996, line([-74.720, 40.7120], [-74.720, 40.7140]), { highway: 'secondary', oneway: 'yes', lanes: '3' }],
+  [997, line([-74.720, 40.7120], [-74.720 + 30 / 84300, 40.7140]), { highway: 'secondary', oneway: 'yes', lanes: '2', 'cycleway:right': 'lane' }],
   // A one-way street with two right-turn bays and no room beside its lanes.
   [990, line([-74.715, 40.7120], [-74.715, 40.7129]), { highway: 'secondary', oneway: 'yes', lanes: '3', 'turn:lanes': 'through|right|right' }],
 ]
@@ -1120,6 +1124,17 @@ run('generate-road-markings.sql', () => {
     expect(through).toBeGreaterThan(0)
     expect(branch).toBe(0)
     expect(bike).toBeGreaterThan(14.5)
+  })
+
+  test('carries a stem\'s kerbside bike lane on along the kerb of the branch that keeps it', async () => {
+    const node = 'ST_SetSRID(ST_MakePoint(-74.720, 40.7120), 4326)'
+    const [{ near, gap }] = await sql.unsafe(`
+      SELECT min(ST_Distance(geom::geography, ${node}::geography)) as near,
+             ST_Distance((SELECT ST_Union(geom) FROM road_markings WHERE way = 995 AND kind = 'bike_lane')::geography,
+                         (SELECT ST_Union(geom) FROM road_markings WHERE way = 997 AND kind = 'bike_lane')::geography) as gap
+      FROM road_markings WHERE way = 997 AND kind = 'bike_lane'`)
+    expect(near).toBeLessThan(8)
+    expect(gap).toBeLessThan(1)
   })
 
   test('moves a one-way street\'s lanes with its kerbs when turn bays shift them', async () => {
