@@ -5,7 +5,7 @@
  * scraps. The generator's tests hold a study area to none of these.
  */
 import type { Deck } from './build'
-import { along, beside, box, covers, grow, heightAt, lngLat, meet, nearSegments, sideAt, type Box, type Point } from './profile'
+import { along, beside, box, covers, grow, heightAt, lngLat, meet, metresPerUnit, nearSegments, sideAt, type Box, type Point } from './profile'
 
 export type Defect = {
   kind: 'dangling' | 'step' | 'floating' | 'width' | 'bulge' | 'overlap' | 'orphan'
@@ -42,6 +42,17 @@ function onto(o: Indexed, p: Point): { outside: number; z: number; segment: numb
   return { outside: near.distance - side, z: heightAt(o.d, o.deck.heights, s), segment: near.segment }
 }
 
+/** Least cosine between two decks' directions at an end for one to carry the other's road on. */
+const CARRIED_ON = 0.9
+
+/** Unit direction out of a line's end. */
+function dir(points: Point[], end: 0 | 1): Point {
+  const n = points.length
+  const [p, q] = end ? [points[n - 2], points[n - 1]] : [points[1], points[0]]
+  const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1
+  return [(q[0] - p[0]) / len, (q[1] - p[1]) / len]
+}
+
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1]
 
 export function deckDefects(decks: Deck[]): Defect[] {
@@ -73,6 +84,22 @@ export function deckDefects(decks: Deck[]): Defect[] {
       meets.push(!!best && best.dz <= MEET.step)
       if (!best) report('dangling', deck, p, 0)
       else if (best.dz > MEET.step) report('step', deck, p, best.dz, best.on)
+      // Carried on by a deck starting where this one ends: its parapets run on without stepping out or in.
+      for (const o of indexed) {
+        if (o === a || o.deck.kind !== 'road' || deck.kind !== 'road' || !covers(o.bounds, p)) continue
+        const m = o.deck.points.length
+        for (const oe of [0, 1] as const) {
+          const q = o.deck.points[oe ? m - 1 : 0]
+          if (Math.hypot(q[0] - p[0], q[1] - p[1]) * metresPerUnit(p[1]) > MEET.reach) continue
+          const [u, v] = [dir(deck.points, end), dir(o.deck.points, oe)]
+          if (u[0] * v[0] + u[1] * v[1] > -CARRIED_ON || Math.abs(o.deck.heights[oe ? m - 1 : 0] - deck.heights[i]) > MEET.step) continue
+          for (const side of [0, 1] as const) {
+            const other = (end === oe ? 1 - side : side) as 0 | 1
+            const jump = Math.abs(sideAt({ edges: deck.edges, sides: deck.sides ?? undefined }, side, i) - sideAt({ edges: o.deck.edges, sides: o.deck.sides ?? undefined }, other, oe ? m - 1 : 0))
+            if (jump > WIDTH.jump && a.deck.id < o.deck.id) report('width', deck, p, jump, o.deck)
+          }
+        }
+      }
     }
     if (!meets[0] && !meets[1] && deck.length < SCRAP) report('orphan', deck, deck.points[n >> 1], deck.length)
     if (deck.sides)
