@@ -14,6 +14,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * The `fixtures` tile layer also carries shop, side, service, stairwell and exit doors, not only main entrances.
 
+### Fixed
+
+* A detail tile's piece of a 3D bridge deck no longer claims to meet the ground where the tile cut it mid-span.
+
 ## [0.10.68] - 2026-11-30
 
 ### Changed

@@ -142,7 +142,7 @@ export function cutPiece(mesh: Streams, z: number, x: number, y: number): Uint8A
 
 type Box = { minX: number; minY: number; maxX: number; maxY: number }
 type Pt = [number, number]
-type Stand = { chain: { points: Pt[]; sides?: [number[], number[]]; [k: string]: unknown }; surface: { points: Pt[]; width: number; bounds?: Box; tops?: unknown[]; edges?: [Pt[], Pt[]]; [k: string]: unknown } }
+type Stand = { chain: { points: Pt[]; sides?: [number[], number[]]; grounded?: [boolean, boolean]; [k: string]: unknown }; surface: { points: Pt[]; width: number; bounds?: Box; tops?: unknown[]; edges?: [Pt[], Pt[]]; [k: string]: unknown } }
 /** Metres past a tile's edge whose ground ways and deck surface it carries, beyond each deck's half width: what a point in the tile may look at. */
 const REACH = 20
 const metres = (y: number) => 40075016.686 * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - 2 * y))))
@@ -182,7 +182,7 @@ export function cutStand(stand: Stand, area: Box): Stand[] {
     // As the bake bounds a surface: its points grown by its width.
     cut.bounds = grow(box, surface.width / metres((cut.points as Pt[])[0][1]))
   }
-  const cutChain = { ...chain, points: chain.points.slice(i0, i1 + 1), ...(chain.sides ? { sides: chain.sides.map(s => s.slice(i0, i1 + 1)) as [number[], number[]] } : {}) }
+  const cutChain = { ...chain, points: chain.points.slice(i0, i1 + 1), ...(chain.sides ? { sides: chain.sides.map(s => s.slice(i0, i1 + 1)) as [number[], number[]] } : {}), ...(chain.grounded ? { grounded: [chain.grounded[0] && i0 === 0, chain.grounded[1] && i1 === n - 1] as [boolean, boolean] } : {}) }
   return [{ chain: cutChain, surface: cut as Stand['surface'] }]
 }
 
