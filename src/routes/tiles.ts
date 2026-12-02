@@ -165,7 +165,7 @@ export function createTileRoutes(
           tags: ['Tiles'],
           summary: 'Portolan tile index',
           description:
-            'Lists every feed with a corrected-geometry tile pyramid, with its bounds and max zoom.',
+            'Lists every feed with a corrected-geometry tile pyramid, with its bounds and max zoom.\n\nMost feeds are also served together as the pseudo-feed `_merged`: its tiles carry every merged feed, each feature tagged `_feed` with its feed key, and its `tiles.json` lists those feeds under `feeds`, with a `version` that changes whenever any merged tile does. Feeds left out of it (another max zoom, or their own mode widths) are drawn from their own pyramids. Its `style.json` holds the mode widths the merged feeds share.',
         },
       },
     )
