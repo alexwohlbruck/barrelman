@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.69] - 2026-12-02
+
 ### Added
 
 * The `fixtures` tile layer also carries shop, side, service, stairwell and exit doors, not only main entrances.
