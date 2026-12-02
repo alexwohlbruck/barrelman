@@ -1468,6 +1468,22 @@ side AS (
   WINDOW w AS (PARTITION BY f.x, f.y ORDER BY f.ux * b.uy - f.uy * b.ux DESC)
 )
 SELECT * FROM side;
+-- Each branch and the ways it carries on into, out to 60 m from the node.
+DROP TABLE IF EXISTS _rm_fork_branch;
+CREATE TEMP TABLE _rm_fork_branch AS
+WITH RECURSIVE branch AS (
+  SELECT f.x, f.y, f.k, f.osm_id as head, f.osm_id, 0::float8 as dist, ARRAY[f.osm_id] as seen
+  FROM _rm_fork_sides f JOIN _rm_roads stem ON stem.osm_id = f.stem AND stem.oneway
+  UNION ALL
+  SELECT b.x, b.y, b.k, b.head, n.osm_id, b.dist + c.len_m, b.seen || n.osm_id
+  FROM branch b
+  JOIN _rm_roads c ON c.osm_id = b.osm_id
+  JOIN _rm_joins j ON (j.a_id = b.osm_id OR j.b_id = b.osm_id) AND NOT j.junction
+  JOIN _rm_roads n ON n.osm_id = CASE WHEN j.a_id = b.osm_id THEN j.b_id ELSE j.a_id END
+  WHERE NOT n.osm_id = ANY (b.seen) AND n.oneway AND b.dist + c.len_m < 60 AND cardinality(b.seen) < 5
+    AND NOT EXISTS (SELECT 1 FROM _rm_fork_sides o WHERE o.x = b.x AND o.y = b.y AND (o.osm_id = n.osm_id OR o.stem = n.osm_id))
+)
+SELECT DISTINCT x, y, k, osm_id FROM branch;
 WITH place AS (
   -- Where each branch's middle belongs across `u`, left positive; branches
   -- side by side only (no two at one bearing).
@@ -1918,6 +1934,22 @@ CROSS JOIN LATERAL (
                  WHERE a.osm_type = m.osm_type AND a.osm_id = m.osm_id AND a.oneway AND b.oneway
                    AND a.u[1] * b.u[1] + a.u[2] * b.u[2] < -0.5) as opposed
 ) o;
+-- A branch of a fork run on through the ways it carries on into, from the
+-- node; NULL where they do not make one line.
+CREATE OR REPLACE FUNCTION pg_temp.road_chain(x float8, y float8, k bigint, pt geometry) RETURNS geometry
+LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN GeometryType(m) <> 'LINESTRING' THEN NULL
+              WHEN ST_Distance(ST_StartPoint(m), pt) <= ST_Distance(ST_EndPoint(m), pt) THEN m ELSE ST_Reverse(m) END
+  FROM (SELECT ST_LineMerge(ST_Union(r.g)) as m FROM _rm_fork_branch w JOIN _rm_roads r USING (osm_id)
+        WHERE w.x = road_chain.x AND w.y = road_chain.y AND w.k = road_chain.k) c
+$$;
+-- Its carriageway, eased where it tapers.
+CREATE OR REPLACE FUNCTION pg_temp.road_chain_carriage(x float8, y float8, k bigint) RETURNS geometry
+LANGUAGE sql STABLE AS $$
+  SELECT ST_Union(COALESCE(r.body, ST_Buffer(ST_OffsetCurve(r.g, r.kshift * r.s), r.width / 2 * r.s, 'endcap=flat')))
+  FROM _rm_fork_branch w JOIN _rm_roads r USING (osm_id)
+  WHERE w.x = road_chain_carriage.x AND w.y = road_chain_carriage.y AND w.k = road_chain_carriage.k
+$$;
 -- Gores: between two branches side by side where a fork divides or joins,
 -- the wedge their carriageways leave until they stand 4 m apart (the nose,
 -- as a bridge deck paves it) is paved and hatched with chevrons pointing back
@@ -1926,10 +1958,10 @@ INSERT INTO _rm_paint_areas (g, s, stroke, bridge, pattern, color, ux, uy, step)
 SELECT ST_CollectionExtract(w.g, 3), b.s, 'none', b.bridge, 'chevron', 'white', b.ux, b.uy, 4
 FROM (
   SELECT ra.s, ra.bridge AND rb.bridge as bridge, n.pt,
-         CASE WHEN a.at_start THEN ra.g ELSE ST_Reverse(ra.g) END as la,
-         CASE WHEN b.at_start THEN rb.g ELSE ST_Reverse(rb.g) END as lb,
-         ST_Buffer(ST_OffsetCurve(ra.g, ra.kshift * ra.s), ra.width / 2 * ra.s, 'endcap=flat') as ca,
-         ST_Buffer(ST_OffsetCurve(rb.g, rb.kshift * rb.s), rb.width / 2 * rb.s, 'endcap=flat') as cb,
+         COALESCE(pg_temp.road_chain(a.x, a.y, a.k, n.pt), CASE WHEN a.at_start THEN ra.g ELSE ST_Reverse(ra.g) END) as la,
+         COALESCE(pg_temp.road_chain(b.x, b.y, b.k, n.pt), CASE WHEN b.at_start THEN rb.g ELSE ST_Reverse(rb.g) END) as lb,
+         COALESCE(pg_temp.road_chain_carriage(a.x, a.y, a.k), ST_Buffer(ST_OffsetCurve(ra.g, ra.kshift * ra.s), ra.width / 2 * ra.s, 'endcap=flat')) as ca,
+         COALESCE(pg_temp.road_chain_carriage(b.x, b.y, b.k), ST_Buffer(ST_OffsetCurve(rb.g, rb.kshift * rb.s), rb.width / 2 * rb.s, 'endcap=flat')) as cb,
          ra.width as wa,
          -- The traffic's direction: away from the node where the branches divide, toward it where they join.
          (a.ux + b.ux) / 2 * CASE WHEN a.at_start THEN 1 ELSE -1 END as ux,
@@ -3148,22 +3180,6 @@ WHERE m.fid = clip.fid;
 -- the node until they part. Only the through branch's lines run on in the
 -- overlap; the others' lines, bike lanes and symbols start where they part
 -- from it, so two sets of lanes never cross.
-DROP TABLE IF EXISTS _rm_fork_branch;
-CREATE TEMP TABLE _rm_fork_branch AS
-WITH RECURSIVE branch AS (
-  -- Each branch and the ways it carries on into, out to 60 m from the node.
-  SELECT f.x, f.y, f.k, f.osm_id as head, f.osm_id, 0::float8 as dist, ARRAY[f.osm_id] as seen
-  FROM _rm_fork_sides f JOIN _rm_roads stem ON stem.osm_id = f.stem AND stem.oneway
-  UNION ALL
-  SELECT b.x, b.y, b.k, b.head, n.osm_id, b.dist + c.len_m, b.seen || n.osm_id
-  FROM branch b
-  JOIN _rm_roads c ON c.osm_id = b.osm_id
-  JOIN _rm_joins j ON (j.a_id = b.osm_id OR j.b_id = b.osm_id) AND NOT j.junction
-  JOIN _rm_roads n ON n.osm_id = CASE WHEN j.a_id = b.osm_id THEN j.b_id ELSE j.a_id END
-  WHERE NOT n.osm_id = ANY (b.seen) AND n.oneway AND b.dist + c.len_m < 60 AND cardinality(b.seen) < 5
-    AND NOT EXISTS (SELECT 1 FROM _rm_fork_sides o WHERE o.x = b.x AND o.y = b.y AND (o.osm_id = n.osm_id OR o.stem = n.osm_id))
-)
-SELECT DISTINCT x, y, k, osm_id FROM branch;
 DROP TABLE IF EXISTS _rm_fork_overlap;
 CREATE TEMP TABLE _rm_fork_overlap AS
 WITH carriage AS (
