@@ -1,0 +1,220 @@
+/**
+ * Builds `_merged`, one pyramid holding every feed a map can draw from a
+ * single source, next to the per-feed pyramids it is made from. Rebuilds
+ * only the tiles whose inputs changed since the last run.
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { basename, dirname, join } from 'path'
+import { mergeTiles } from './merge-tiles'
+
+export const MERGED_DIR = '_merged'
+
+/** Per column of the merged pyramid: each tile's inputs, as of the run that wrote it. */
+const INPUTS_FILE = '.inputs.json'
+
+export type IndexEntry = { feed: string; bounds?: number[]; maxzoom: number }
+
+export type MergePlan = {
+  maxzoom: number
+  feeds: string[]
+  modes: unknown
+  /** Feeds left to their own pyramids, with why. */
+  left: Array<{ feed: string; reason: string }>
+}
+
+/** JSON with object keys sorted, so two equal documents compare equal as text. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+function mostCommon<T>(values: T[], key: (v: T) => string): T | undefined {
+  const counts = new Map<string, { value: T; n: number }>()
+  for (const v of values) {
+    const k = key(v)
+    const c = counts.get(k) ?? { value: v, n: 0 }
+    c.n++
+    counts.set(k, c)
+  }
+  let best: { value: T; n: number } | undefined
+  for (const c of counts.values()) if (!best || c.n > best.n) best = c
+  return best?.value
+}
+
+/**
+ * Which feeds go into the merged pyramid. A source has one max zoom and its
+ * layers one width per mode, so only feeds that share both can draw from it:
+ * the commonest max zoom, and the commonest `modes` of the feeds' style
+ * manifests. The rest keep drawing from their own pyramids.
+ */
+export function planMerge(index: IndexEntry[], modesOf: (feed: string) => unknown | undefined): MergePlan {
+  const maxzoom = mostCommon(index.map(e => e.maxzoom), String) ?? 0
+  const candidates = index.filter(e => e.maxzoom === maxzoom)
+  const styled = candidates.map(e => ({ feed: e.feed, modes: modesOf(e.feed) })).filter(s => s.modes !== undefined)
+  const modes = mostCommon(styled.map(s => s.modes), canonicalJson)
+  const target = modes === undefined ? null : canonicalJson(modes)
+  const feeds: string[] = []
+  const left: MergePlan['left'] = []
+  for (const e of index) {
+    if (e.maxzoom !== maxzoom) left.push({ feed: e.feed, reason: `max zoom ${e.maxzoom}, not ${maxzoom}` })
+    else {
+      const own = modesOf(e.feed)
+      if (own === undefined) left.push({ feed: e.feed, reason: 'no style manifest' })
+      else if (canonicalJson(own) !== target) left.push({ feed: e.feed, reason: 'its own mode widths' })
+      else feeds.push(e.feed)
+    }
+  }
+  return { maxzoom, feeds: feeds.sort(), modes, left }
+}
+
+export function unionBounds(boxes: Array<number[] | undefined>): number[] | undefined {
+  const real = boxes.filter((b): b is number[] => Array.isArray(b) && b.length === 4)
+  if (!real.length) return undefined
+  return [
+    Math.min(...real.map(b => b[0])),
+    Math.min(...real.map(b => b[1])),
+    Math.max(...real.map(b => b[2])),
+    Math.max(...real.map(b => b[3])),
+  ]
+}
+
+const numbered = (dir: string) => {
+  try {
+    return readdirSync(dir).filter(n => /^\d+$/.test(n)).map(Number)
+  } catch {
+    return []
+  }
+}
+
+const tileFiles = (dir: string) => {
+  try {
+    return readdirSync(dir).flatMap(n => {
+      const m = /^(\d+)\.mvt$/.exec(n)
+      return m ? [Number(m[1])] : []
+    })
+  } catch {
+    return []
+  }
+}
+
+function readJson<T>(path: string): T | undefined {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T
+  } catch {
+    return undefined
+  }
+}
+
+/** Replaces a file whole, never writing through it: the tile server may be reading the old one. */
+function replace(path: string, bytes: Uint8Array | string) {
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}`)
+  writeFileSync(tmp, bytes)
+  renameSync(tmp, path)
+}
+
+const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
+
+/** A tile file's identity: a pyramid rebuild hard-links unchanged tiles and renames new ones in. */
+const signature = (path: string) => {
+  const s = statSync(path)
+  return `${s.ino}:${s.size}:${Math.floor(s.mtimeMs)}`
+}
+
+export type MergeTally = { feeds: number; left: number; tiles: number; written: number; removed: number; failed: number; version: string }
+
+/** Brings `<tilesDir>/_merged` up to date with the live pyramids that `index.json` lists. */
+export function mergePyramids(tilesDir: string, log: (line: string) => void = () => {}): MergeTally {
+  const index = readJson<IndexEntry[]>(join(tilesDir, 'index.json')) ?? []
+  const plan = planMerge(index, feed => readJson<{ modes?: unknown }>(join(tilesDir, feed, 'style.json'))?.modes)
+  for (const { feed, reason } of plan.left) log(`${feed}: own pyramid (${reason})`)
+  const out = join(tilesDir, MERGED_DIR)
+  mkdirSync(out, { recursive: true })
+  const tally: MergeTally = { feeds: plan.feeds.length, left: plan.left.length, tiles: 0, written: 0, removed: 0, failed: 0, version: '' }
+
+  for (let z = 0; z <= plan.maxzoom; z++) {
+    const columns = new Map<number, string[]>()
+    for (const feed of plan.feeds) {
+      for (const x of numbered(join(tilesDir, feed, String(z)))) {
+        const list = columns.get(x) ?? []
+        list.push(feed)
+        columns.set(x, list)
+      }
+    }
+    for (const x of numbered(join(out, String(z)))) if (!columns.has(x)) columns.set(x, [])
+    for (const [x, feeds] of [...columns].sort((a, b) => a[0] - b[0])) {
+      mergeColumn(join(out, String(z), String(x)), feeds.map(feed => ({ feed, dir: join(tilesDir, feed, String(z), String(x)) })), tally, log)
+    }
+  }
+
+  const tilesPath = join(out, 'tiles.json')
+  const previous = readJson<{ version?: string; feeds?: string[] }>(tilesPath)
+  const changed = tally.written > 0 || tally.removed > 0 || canonicalJson(previous?.feeds ?? []) !== canonicalJson(plan.feeds)
+  tally.version = !changed && previous?.version ? previous.version : Date.now().toString(36)
+  const first = plan.feeds.length ? readJson<{ vector_layers?: unknown }>(join(tilesDir, plan.feeds[0], 'tiles.json')) : undefined
+  const tileJson = {
+    tilejson: '3.0.0',
+    name: 'All feeds',
+    minzoom: 0,
+    maxzoom: plan.maxzoom,
+    bounds: unionBounds(index.filter(e => plan.feeds.includes(e.feed)).map(e => e.bounds)),
+    tiles: ['{z}/{x}/{y}.mvt'],
+    ...(first?.vector_layers ? { vector_layers: first.vector_layers } : {}),
+    feeds: plan.feeds,
+    version: tally.version,
+  }
+  replace(join(out, 'style.json'), JSON.stringify({ modes: plan.modes ?? {} }))
+  replace(tilesPath, JSON.stringify(tileJson))
+  return tally
+}
+
+function mergeColumn(column: string, inputs: Array<{ feed: string; dir: string }>, tally: MergeTally, log: (line: string) => void) {
+  const wanted = new Map<number, Array<{ feed: string; path: string }>>()
+  for (const { feed, dir } of inputs) {
+    for (const y of tileFiles(dir)) {
+      const list = wanted.get(y) ?? []
+      list.push({ feed, path: join(dir, `${y}.mvt`) })
+      wanted.set(y, list)
+    }
+  }
+  const recordPath = join(column, INPUTS_FILE)
+  const before = readJson<Record<string, string>>(recordPath) ?? {}
+  if (!wanted.size) {
+    if (existsSync(column)) {
+      tally.removed += tileFiles(column).length
+      rmSync(column, { recursive: true, force: true })
+    }
+    return
+  }
+  mkdirSync(column, { recursive: true })
+  const after: Record<string, string> = {}
+  for (const [y, tiles] of wanted) {
+    tally.tiles++
+    const target = join(column, `${y}.mvt`)
+    try {
+      const sig = tiles.map(t => `${t.feed}@${signature(t.path)}`).join('|')
+      if (before[y] === sig && existsSync(target)) {
+        after[y] = sig
+        continue
+      }
+      const merged = mergeTiles(tiles.map(t => ({ feed: t.feed, bytes: new Uint8Array(readFileSync(t.path)) })))
+      const current = existsSync(target) ? new Uint8Array(readFileSync(target)) : null
+      if (!current || !same(current, merged)) {
+        replace(target, merged)
+        tally.written++
+      }
+      after[y] = sig
+    } catch (error) {
+      tally.failed++
+      log(`${target}: ${error}`)
+    }
+  }
+  for (const y of tileFiles(column)) {
+    if (wanted.has(y)) continue
+    unlinkSync(join(column, `${y}.mvt`))
+    tally.removed++
+  }
+  if (canonicalJson(after) !== canonicalJson(before)) replace(recordPath, JSON.stringify(after))
+}
