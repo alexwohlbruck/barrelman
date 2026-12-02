@@ -58,6 +58,11 @@ test('a stand away from a tile is left out, and one wholly inside is kept whole'
   expect(cutStand(stand, { minX: 0, minY: 0, maxX: 1, maxY: 1 })).toEqual([stand])
 })
 
+test('a piece is grounded only at the deck ends it holds, not where its tile cut it', () => {
+  const grounded = tiles.map(p => decodeBridge(p).header.stands[0].chain.grounded)
+  expect(grounded).toEqual([[true, false], [false, true]])
+})
+
 test('the deck tile rides in an MVT field that readers skip', () => {
   const payload = encodeDeckTile([{ file: `${'a'.repeat(64)}.brm`, bytes: tiles[0] }])
   const layer = Uint8Array.of(0x1a, 2, 0x78, 2)

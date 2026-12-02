@@ -10,6 +10,17 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.69] - 2026-12-02
+
+### Added
+
+* The `fixtures` tile layer also carries shop, side, service, stairwell and exit doors, not only main entrances.
+
+### Fixed
+
+* 3D footbridges a landmark model draws no longer poke their own deck end and railings up through the model's landing on the shore.
+* A detail tile's piece of a 3D bridge deck no longer claims to meet the ground where the tile cut it mid-span.
+
 ## [0.10.68] - 2026-11-30
 
 ### Changed
@@ -23,6 +34,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 * Places carry open reviews from [Mangrove](https://mangrove.reviews): `/place/{osmType}/{osmId}` returns their rating, text, photos and author, and search finds a place by the words its reviews use. A schedule imports the day's changes every night and ships enabled; set `MANGROVE_DUMP_URL=off` to opt out.
 * Places can store the listing they match at an external provider, such as a Google or Foursquare id, through `/place/{osmType}/{osmId}/matches`, with an optional display name for listings that can't be looked up for free. Matches survive full and partial OSM re-imports and are included in backups. Only the service credential can write them.
 * The basemap names buildings that aren't otherwise a place, such as the halls of a school or college campus.
+* A new `campus_labels` tile layer in the `detail` bundle names campuses, parks, hospitals, airports, shopping centres and residential communities at the middle of their grounds, with the zoom from which each reads as an area. A `campus_areas` layer carries their grounds.
 
 ### Fixed
 

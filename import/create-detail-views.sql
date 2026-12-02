@@ -330,12 +330,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS street_furniture_fid_idx ON street_furniture (
 CREATE INDEX IF NOT EXISTS street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
--- square signs. A building's entrances, a station's stairs down, a lift up to
--- the street. Indoor ones belong to floor plans (indoor_features).
+-- square signs. A building's entrances and exits, a station's stairs down, a
+-- lift up to the street. Indoor ones belong to floor plans (indoor_features).
+-- A house's own front door (`entrance=home`) is not a way into a public place.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'fixtures' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('fixtures'), 'pg_class'), '') <> 'v1' THEN
+    AND COALESCE(obj_description(to_regclass('fixtures'), 'pg_class'), '') <> 'v2' THEN
     DROP MATERIALIZED VIEW fixtures;
   END IF;
 END $$;
@@ -353,15 +354,83 @@ FROM geo_places
 WHERE geom_type = 'point'
   AND (tags->>'railway' IN ('subway_entrance', 'train_station_entrance')
        OR tags->>'highway' = 'elevator'
-       OR tags->>'entrance' IN ('main', 'yes'))
+       OR tags->>'entrance' IN ('main', 'yes', 'shop', 'secondary', 'service', 'staircase', 'exit'))
   AND COALESCE(tags->>'indoor', 'no') = 'no'
   AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground')
   AND COALESCE(tags->>'access', '') NOT IN ('private', 'no')
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW fixtures IS 'v1';
+COMMENT ON MATERIALIZED VIEW fixtures IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
+
+-- Campus labels: the name of a place whose grounds are big enough to read as an
+-- area, centred on them. `fid`, served again as `poi_id` for clients that
+-- promote a property to the feature id, is the id the basemap gives the same
+-- place's POI (osm_id * 10 + 1 node, 2 way, 3 relation), so a client can hide
+-- that POI and open the same place on a click. `label_zoom` is the first zoom at which the
+-- grounds are about 250 px across on a 512 px tile.
+--
+-- Named landuse areas have no POI but are places all the same: a gated
+-- community, a shopping centre, a cemetery. Residential, commercial and
+-- industrial ones over 1 km² are whole districts, which neighbourhood labels
+-- already name. `class` takes the POI class whose colour the area should wear.
+-- The grounds themselves are served too, as `campus_areas`, for a client to tint.
+-- PARALLEL UNSAFE: the EXCEPTION block opens a subtransaction, which a parallel query refuses.
+CREATE OR REPLACE FUNCTION campus_label_point(g geometry) RETURNS geometry
+LANGUAGE plpgsql IMMUTABLE PARALLEL UNSAFE SET search_path = public AS $$
+BEGIN
+  RETURN (ST_MaximumInscribedCircle(ST_SimplifyPreserveTopology(g, sqrt(ST_Area(g)) / 100))).center;
+EXCEPTION WHEN OTHERS THEN
+  RETURN ST_PointOnSurface(g);
+END $$;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
+    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v4' THEN
+    DROP MATERIALIZED VIEW campus_labels;
+  END IF;
+END $$;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
+SELECT fid, fid AS poi_id, id, name, class, label_zoom, campus_label_point(geom) AS label_point, geom
+FROM (
+  SELECT (osm_id * 10 + CASE osm_type WHEN 'W' THEN 2 ELSE 3 END) AS fid,
+         id, name, geom,
+         CASE
+           WHEN tags->>'aeroway' = 'aerodrome' THEN 'airport'
+           WHEN tags ? 'shop' THEN 'shop'
+           WHEN tags ? 'amenity' OR tags ? 'leisure' OR tags ? 'tourism' THEN COALESCE(tags->>'amenity', tags->>'leisure', tags->>'tourism')
+           ELSE CASE tags->>'landuse'
+             WHEN 'retail' THEN 'shop'
+             WHEN 'education' THEN 'school'
+             WHEN 'religious' THEN 'place_of_worship'
+             WHEN 'recreation_ground' THEN 'sport'
+             WHEN 'village_green' THEN 'park'
+             ELSE tags->>'landuse'
+           END
+         END AS class,
+         GREATEST(13, ceil(ln(250 * 78271.517 * cos(radians(ST_Y(centroid))) / sqrt(area_m2)) / ln(2)))::int AS label_zoom
+  FROM geo_places
+  WHERE geom_type = 'area'
+    AND name IS NOT NULL
+    AND admin_level IS NULL
+    AND area_m2 > 0
+    AND NOT tags ? 'building'
+    AND (tags ? 'amenity' OR tags ? 'leisure' OR tags ? 'tourism' OR tags ? 'shop' OR tags->>'aeroway' = 'aerodrome'
+         OR tags->>'landuse' IN ('retail', 'cemetery', 'religious', 'education', 'recreation_ground', 'military', 'village_green')
+         OR (tags->>'landuse' IN ('residential', 'commercial', 'industrial') AND area_m2 < 1000000))
+    AND COALESCE(tags->>'amenity', '') NOT IN ('parking', 'parking_space', 'bicycle_parking', 'motorcycle_parking')
+    AND COALESCE(tags->>'leisure', '') NOT IN ('pitch', 'track', 'swimming_pool')
+) areas
+WHERE label_zoom <= 18
+WITH NO DATA;
+
+COMMENT ON MATERIALIZED VIEW campus_labels IS 'v4';
+CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
+CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
+CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (geom);
 
 -- Lines a client draws as standing objects: fences, walls, hedges and guard
 -- rails, power lines on their towers and poles, and the overhead wire over

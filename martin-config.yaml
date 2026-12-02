@@ -744,6 +744,36 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    campus_labels:
+      schema: public
+      table: campus_labels
+      srid: 4326
+      geometry_column: label_point
+      geometry_type: POINT
+      id_column: fid
+      minzoom: 13
+      maxzoom: 16
+      properties:
+        poi_id: poi_id
+        name: name
+        class: class
+        label_zoom: label_zoom
+      buffer: 64
+      clip_geom: true
+
+    campus_areas:
+      schema: public
+      table: campus_labels
+      srid: 4326
+      geometry_column: geom
+      id_column: fid
+      minzoom: 13
+      maxzoom: 16
+      properties:
+        class: class
+      buffer: 4
+      clip_geom: true
+
     street_furniture:
       schema: public
       table: street_furniture

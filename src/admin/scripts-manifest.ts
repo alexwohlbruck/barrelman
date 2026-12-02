@@ -452,6 +452,19 @@ export const SCRIPTS: ScriptDef[] = [
     notes: 'Runs after every OSM update.',
   },
   {
+    id: 'osm-campus-labels',
+    name: 'Refresh Campus Labels',
+    description: 'Rebuild the campus_labels view: the name of each campus, park, hospital or airport big enough to label as an area, with its label point and the zoom it takes over from the POI.',
+    category: 'osm',
+    danger: 'safe',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bash', args: ['scripts/refresh-view.sh', 'campus_labels'] },
+    source: 'scripts/refresh-view.sh',
+    notes: 'Runs after every OSM update.',
+  },
+  {
     id: 'osm-basemap',
     name: 'Rebuild Basemap',
     description:
@@ -1437,7 +1450,22 @@ export const SCRIPTS: ScriptDef[] = [
     exec: { kind: 'process', command: 'nice', args: ['-n', '10', 'bun', 'run', 'import/elevate-portolan.ts'] },
     params: [{ name: 'feeds', label: 'Feeds', type: 'string', format: 'identifiers', apply: 'flag', flag: '--feeds', placeholder: 'blank = every pyramid' }],
     source: 'import/elevate-portolan.ts',
-    notes: 'Replaces each tile whole, so the map keeps serving throughout. Tiles at zoom 13 and above only.',
+    notes: 'Replaces each tile whole, so the map keeps serving throughout. Tiles at zoom 13 and above only. Refreshes the merged pyramid afterwards.',
+  },
+  {
+    id: 'portolan-merge',
+    name: 'Merge Transit Tiles',
+    description:
+      'Bring the `_merged` pyramid, every feed in one tile source, up to date with the live per-feed pyramids. Portolan Sync and Elevate Transit Tiles run it themselves; run it after editing pyramids or index.json by hand.',
+    category: 'transit',
+    danger: 'safe',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'nice', args: ['-n', '10', 'bun', 'run', 'import/merge-portolan.ts'] },
+    params: [],
+    source: 'import/merge-portolan.ts',
+    notes: 'Rewrites only tiles whose inputs changed. Feeds with another max zoom or their own mode widths stay out and draw from their own pyramids.',
   },
   {
     id: 'search-intersections',

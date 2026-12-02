@@ -3,7 +3,7 @@
  * of one layer. Everything else in the tile is copied through byte for byte.
  */
 
-type Field = { field: number; wire: number; start: number; end: number; value: number; body?: Uint8Array }
+export type Field = { field: number; wire: number; start: number; end: number; value: number; body?: Uint8Array }
 
 function readVarint(bytes: Uint8Array, at: number): [number, number] {
   let value = 0
@@ -17,7 +17,7 @@ function readVarint(bytes: Uint8Array, at: number): [number, number] {
   }
 }
 
-function* fields(bytes: Uint8Array): Generator<Field> {
+export function* fields(bytes: Uint8Array): Generator<Field> {
   let at = 0
   while (at < bytes.length) {
     const start = at
@@ -39,7 +39,7 @@ function* fields(bytes: Uint8Array): Generator<Field> {
   }
 }
 
-const packed = (body: Uint8Array) => {
+export const packed = (body: Uint8Array) => {
   const out: number[] = []
   for (let at = 0; at < body.length;) {
     const [v, next] = readVarint(body, at)
@@ -49,7 +49,7 @@ const packed = (body: Uint8Array) => {
   return out
 }
 
-class Writer {
+export class Writer {
   private chunks: Uint8Array[] = []
   private pending: number[] = []
   private size = 0
