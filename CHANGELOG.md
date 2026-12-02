@@ -16,6 +16,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* 3D footbridges a landmark model draws no longer poke their own deck end and railings up through the model's landing on the shore.
 * A detail tile's piece of a 3D bridge deck no longer claims to meet the ground where the tile cut it mid-span.
 
 ## [0.10.68] - 2026-11-30
