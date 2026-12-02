@@ -305,6 +305,13 @@ const ways: [number, string, Record<string, string>][] = [
     { highway: 'secondary', oneway: 'yes', lanes: '2' }],
   [973, line([-74.705, 40.7125], [-74.705, 40.7135]), { highway: 'secondary', lanes: '5', 'lanes:forward': '2', 'lanes:backward': '2',
     'lanes:both_ways': '1' }],
+  // Central Park South leaving Columbus Circle: three lanes carrying on, two
+  // with a kerbside bike lane peeling off at a shallow angle.
+  [980, line([-74.710, 40.7110], [-74.710, 40.7120]), { highway: 'secondary', oneway: 'yes', lanes: '3' }],
+  [981, line([-74.710, 40.7120], [-74.710, 40.7140]), { highway: 'secondary', oneway: 'yes', lanes: '3' }],
+  [982, line([-74.710, 40.7120], [-74.710 + 30 / 84300, 40.7140]), { highway: 'secondary', oneway: 'yes', lanes: '2', 'cycleway:right': 'lane' }],
+  // A one-way street with two right-turn bays and no room beside its lanes.
+  [990, line([-74.715, 40.7120], [-74.715, 40.7129]), { highway: 'secondary', oneway: 'yes', lanes: '3', 'turn:lanes': 'through|right|right' }],
 ]
 
 // Painted areas, nodes on roads, and the roads they lie on (OSM wiki schemes).
@@ -1082,6 +1089,12 @@ run('generate-road-markings.sql', () => {
       expect(out - 20).toBeLessThan(0.6)
     })
 
+    test('keeps every piece of a surface, with holes or without', async () => {
+      const [{ n }] = await sql.unsafe(`SELECT ST_NumGeometries(road_fair('MULTIPOLYGON(((0 0, 300 0, 300 20, 0 20, 0 0), (100 5, 200 5, 200 15, 100 15, 100 5)),
+                                                                          ((0 100, 300 100, 300 120, 0 120, 0 100)))'::geometry, 1)) as n`)
+      expect(n).toBe(2)
+    })
+
     test('leaves the corners where they are', async () => {
       for (const [x, y] of [[0, 0], [300, 0], [300, 20], [0, 20]]) {
         const [{ d }] = await sql.unsafe(`SELECT ST_Distance(road_fair_ring('${ring}'::geometry, 1), ST_MakePoint(${x}, ${y})) as d`)
@@ -1095,6 +1108,41 @@ run('generate-road-markings.sql', () => {
       SELECT count(*)::int as n FROM road_markings m, ST_Dump(m.geom) d
       WHERE m.kind IN ('lane', 'centre', 'edge', 'bike') AND GeometryType(d.geom) = 'LINESTRING' AND ST_Length(d.geom::geography) < 1.5`
     expect(n).toBe(0)
+  })
+
+  test('runs only the through branch\'s lanes where a one-way divides, until the branches part', async () => {
+    const node = 'ST_SetSRID(ST_MakePoint(-74.710, 40.7120), 4326)'
+    const [{ through, branch, bike }] = await sql.unsafe(`
+      SELECT count(*) FILTER (WHERE way = 981 AND kind = 'lane' AND ST_DWithin(geom::geography, ${node}::geography, 20))::int as through,
+             count(*) FILTER (WHERE way = 982 AND kind IN ('lane', 'edge') AND ST_DWithin(geom::geography, ${node}::geography, 20))::int as branch,
+             min(ST_Distance(geom::geography, ${node}::geography)) FILTER (WHERE way = 982 AND kind IN ('bike', 'bike_lane')) as bike
+      FROM road_markings`)
+    expect(through).toBeGreaterThan(0)
+    expect(branch).toBe(0)
+    expect(bike).toBeGreaterThan(14.5)
+  })
+
+  test('moves a one-way street\'s lanes with its kerbs when turn bays shift them', async () => {
+    const y = north(40.7120, 50)
+    const k = await kerbsAt(-74.715, y)
+    const [{ l, r }] = await sql`
+      SELECT (min(ST_X(p)) - ${-74.715}) * 84300 as l, (max(ST_X(p)) - ${-74.715}) * 84300 as r
+      FROM road_markings m, LATERAL (SELECT ST_ClosestPoint(m.geom, ST_SetSRID(ST_MakePoint(${-74.715}, ${y}), 4326)) as p) c
+      WHERE m.way = 990 AND m.kind = 'lane' AND ST_DWithin(m.geom, ST_SetSRID(ST_MakePoint(${-74.715}, ${y}), 4326), ${10 / 84300})`
+    expect(Math.abs((l + r) / 2 - (k.l + k.r) / 2)).toBeLessThan(0.2)
+  })
+
+  test('points one-way arrows down the middle of a one-way\'s lanes, and none on a two-way street', async () => {
+    const [{ arrows, dir, off, twoWay }] = await sql`
+      SELECT count(*) FILTER (WHERE ST_DWithin(geom, ST_SetSRID(ST_MakePoint(-74.010, 40.713), 4326), 0.0004))::int as arrows,
+             max(direction) FILTER (WHERE ST_DWithin(geom, ST_SetSRID(ST_MakePoint(-74.010, 40.713), 4326), 0.0004)) as dir,
+             max(abs(ST_X(geom) + 74.010) * 84300) FILTER (WHERE ST_DWithin(geom, ST_SetSRID(ST_MakePoint(-74.010, 40.713), 4326), 0.0004)) as off,
+             count(*) FILTER (WHERE ST_DWithin(geom, ST_SetSRID(ST_MakePoint(-74.0795, 40.7145), 4326), 0.0004))::int as "twoWay"
+      FROM road_glyphs WHERE glyph = 'oneway'`
+    expect(arrows).toBe(1)
+    expect(dir).toBe(0)
+    expect(off).toBeLessThan(0.5)
+    expect(twoWay).toBe(0)
   })
 
   test('runs a block\'s kerbs straight past turn bays on either side, as wide as its widest stretch', async () => {
@@ -1312,7 +1360,7 @@ run('generate-road-markings.sql', () => {
   describe('signals and level crossings', () => {
     const near = (x: number, y: number) =>
       sql`SELECT glyph, direction, ST_X(geom) as x, ST_Y(geom) as y FROM road_glyphs
-          WHERE glyph NOT LIKE 'road-%' AND glyph <> 'traffic-signals' AND ST_DWithin(geom, ST_SetSRID(ST_MakePoint(${x}, ${y}), 4326), 0.0003)
+          WHERE glyph NOT LIKE 'road-%' AND glyph NOT IN ('traffic-signals', 'oneway') AND ST_DWithin(geom, ST_SetSRID(ST_MakePoint(${x}, ${y}), 4326), 0.0003)
           ORDER BY glyph, direction`
 
     test('stands a mast on the far right corner of each approach to a signalled junction', async () => {

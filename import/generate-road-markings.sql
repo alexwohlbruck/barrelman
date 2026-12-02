@@ -527,7 +527,8 @@ CREATE OR REPLACE FUNCTION road_fair(g geometry, s float8) RETURNS geometry
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT COALESCE(ST_CollectionExtract(ST_MakeValid(ST_Collect(poly)), 3), g)
   FROM (
-    SELECT ST_MakePolygon(max(r.ring) FILTER (WHERE r.k = 0), array_remove(array_agg(r.ring ORDER BY r.k) FILTER (WHERE r.k > 0), NULL)) as poly
+    SELECT ST_MakePolygon(max(r.ring) FILTER (WHERE r.k = 0),
+                          COALESCE(array_remove(array_agg(r.ring ORDER BY r.k) FILTER (WHERE r.k > 0), NULL), '{}'::geometry[])) as poly
     FROM ST_Dump(g) p,
          LATERAL (SELECT d.path[1] as k, road_fair_ring(ST_ExteriorRing(d.geom), s, 10, 40, 3) as ring FROM ST_DumpRings(p.geom) d) r
     GROUP BY p.path
@@ -1400,7 +1401,9 @@ UPDATE _rm_roads SET kshift = CASE WHEN placed OR class IN ('motorway', 'motorwa
 -- offset stays on its way.
 UPDATE _rm_roads SET axis = road_offset(g, kshift * s) WHERE abs(kshift) >= 0.05;
 UPDATE _rm_roads SET shift = 0, kshift = 0, axis = NULL WHERE abs(kshift) >= 0.05 AND COALESCE(GeometryType(axis), '') <> 'LINESTRING';
--- A track keeps to its kerb.
+-- On a one-way street the lanes move with the kerbs as well as within them; a track
+-- keeps to its kerb.
+UPDATE _rm_roads SET shift = shift + kshift WHERE oneway AND NOT placed AND class NOT IN ('motorway', 'motorway_link', 'trunk', 'trunk_link');
 UPDATE _rm_roads SET left_edge = left_edge + shift, right_edge = right_edge + shift,
   split_b = split_b + shift, split_f = split_f + shift,
   br_a = br_a + CASE WHEN track_r THEN kshift ELSE shift END, br_b = br_b + CASE WHEN track_r THEN kshift ELSE shift END,
@@ -2956,6 +2959,22 @@ WITH placed AS (
 )
 DELETE FROM road_glyphs_next g USING moved m WHERE g.fid = m.fid AND m.m IS NULL;
 
+-- One-way arrows, about every 80 m down the middle of a one-way's lanes,
+-- clear of the paint already there. Not paint: a client draws them as map
+-- symbols in place of arrows on the centreline, which the carriageway no
+-- longer follows at forks, placements and tapers.
+INSERT INTO road_glyphs_next (glyph, direction, bridge, geom)
+SELECT 'oneway', ((round(degrees(atan2(d.u[1], d.u[2])))::int + CASE WHEN r.fwd > 0 THEN 0 ELSE 180 END) % 360 + 360) % 360,
+       r.bridge, ST_Transform(ST_SetSRID(ST_MakePoint(ST_X(d.p) - d.u[2] * m.mid * r.s, ST_Y(d.p) + d.u[1] * m.mid * r.s), 3857), 4326)
+FROM _rm_roads r
+CROSS JOIN LATERAL (SELECT ST_Length(r.g) / r.s as len, (r.left_edge + r.right_edge) / 2 as mid) m
+CROSS JOIN LATERAL generate_series(1, greatest(1, round(m.len / 80))::int) k
+CROSS JOIN LATERAL (SELECT ST_LineInterpolatePoint(r.g, (k - 0.5) / greatest(1, round(m.len / 80))) as p,
+                           road_dir(r.g, (k - 0.5) / greatest(1, round(m.len / 80)), 2 * r.s) as u) d
+WHERE r.oneway AND NOT road_car_free(r.class) AND m.len >= 25 AND d.u IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM road_glyphs_next g WHERE g.glyph LIKE 'road-%'
+                  AND ST_DWithin(ST_Transform(g.geom, 3857), d.p, (8 + abs(m.mid)) * r.s));
+
 -- ─── Painted areas: paint ────────────────────────────────────────────────────
 -- Each painted area's outline, as its `stroke` says, and the bars across it.
 INSERT INTO road_markings_next (kind, pattern, color, bridge, geom)
@@ -3124,6 +3143,86 @@ FROM (
   GROUP BY m2.fid, m2.geom
 ) clip
 WHERE m.fid = clip.fid;
+-- Where a one-way divides or two join, the branches' carriageways overlap near
+-- the node until they part. Only the through branch's lines run on in the
+-- overlap; the others' lines, bike lanes and symbols start where they part
+-- from it, so two sets of lanes never cross.
+DROP TABLE IF EXISTS _rm_fork_branch;
+CREATE TEMP TABLE _rm_fork_branch AS
+WITH RECURSIVE branch AS (
+  -- Each branch and the ways it carries on into, out to 60 m from the node.
+  SELECT f.x, f.y, f.k, f.osm_id as head, f.osm_id, 0::float8 as dist, ARRAY[f.osm_id] as seen
+  FROM _rm_fork_sides f JOIN _rm_roads stem ON stem.osm_id = f.stem AND stem.oneway
+  UNION ALL
+  SELECT b.x, b.y, b.k, b.head, n.osm_id, b.dist + c.len_m, b.seen || n.osm_id
+  FROM branch b
+  JOIN _rm_roads c ON c.osm_id = b.osm_id
+  JOIN _rm_joins j ON (j.a_id = b.osm_id OR j.b_id = b.osm_id) AND NOT j.junction
+  JOIN _rm_roads n ON n.osm_id = CASE WHEN j.a_id = b.osm_id THEN j.b_id ELSE j.a_id END
+  WHERE NOT n.osm_id = ANY (b.seen) AND n.oneway AND b.dist + c.len_m < 60 AND cardinality(b.seen) < 5
+    AND NOT EXISTS (SELECT 1 FROM _rm_fork_sides o WHERE o.x = b.x AND o.y = b.y AND (o.osm_id = n.osm_id OR o.stem = n.osm_id))
+)
+SELECT DISTINCT x, y, k, osm_id FROM branch;
+DROP TABLE IF EXISTS _rm_fork_overlap;
+CREATE TEMP TABLE _rm_fork_overlap AS
+WITH carriage AS (
+  -- Each way's carriageway: its eased one where it tapers.
+  SELECT DISTINCT b.x, b.y, b.k, b.osm_id,
+         COALESCE(r.body, ST_Buffer(ST_OffsetCurve(r.g, r.kshift * r.s), r.width / 2 * r.s, 'endcap=flat')) as g
+  FROM _rm_fork_branch b JOIN _rm_roads r USING (osm_id)
+  WHERE NOT r.bridge
+), side AS (
+  SELECT x, y, k, ST_Union(g) as g FROM carriage GROUP BY x, y, k
+), through AS (
+  -- The branch the stem carries on as (its name and class, round a roundabout
+  -- the ring), then the widest, then the most nearly in line: its lanes run on
+  -- through the overlap as the stem's, and the others' start where they part.
+  SELECT DISTINCT ON (f.x, f.y) f.x, f.y, f.k
+  FROM _rm_fork_sides f JOIN _rm_roads b ON b.osm_id = f.osm_id JOIN _rm_roads st ON st.osm_id = f.stem
+  ORDER BY f.x, f.y,
+           (b.tags->>'junction' IS NOT DISTINCT FROM st.tags->>'junction') DESC,
+           (b.tags->>'name' IS NOT DISTINCT FROM st.tags->>'name' AND b.class = st.class) DESC,
+           f.width DESC, f.sine
+)
+-- and the stem's width about the node, where the branches have yet to part
+SELECT c.osm_id, ST_Transform(ST_SetSRID(ST_Union(ST_Union(ST_CollectionExtract(ST_Intersection(c.g, o.g), 3),
+         ST_Buffer(ST_SetSRID(ST_MakePoint(c.x, c.y), 3857), f.stem_w / 2 * rs.s, 16))), 3857), 4326) as g
+FROM carriage c
+JOIN side o ON o.x = c.x AND o.y = c.y AND o.k <> c.k
+JOIN (SELECT DISTINCT ON (x, y) x, y, stem, stem_w FROM _rm_fork_sides) f ON f.x = c.x AND f.y = c.y
+JOIN _rm_roads rs ON rs.osm_id = f.stem
+WHERE c.g && o.g AND NOT EXISTS (SELECT 1 FROM through t WHERE t.x = c.x AND t.y = c.y AND t.k = c.k)
+GROUP BY c.osm_id;
+DELETE FROM _rm_fork_overlap WHERE g IS NULL OR ST_IsEmpty(g);
+UPDATE road_markings_next m
+SET geom = COALESCE(ST_CollectionExtract(ST_Difference(m.geom, o.g), CASE WHEN ST_Dimension(m.geom) = 2 THEN 3 ELSE 2 END),
+                    'GEOMETRYCOLLECTION EMPTY'::geometry)
+FROM _rm_fork_overlap o
+WHERE m.way = o.osm_id AND m.kind IN ('lane', 'centre', 'edge', 'bike', 'bike_lane', 'bus_lane', 'parking') AND m.geom && o.g;
+DELETE FROM road_glyphs_next g USING _rm_fork_overlap o
+WHERE g.glyph IN ('road-bike', 'road-sharrow', 'oneway') AND g.geom && o.g AND ST_Intersects(g.geom, o.g);
+-- A bike lane along the outer kerb of a branch that leaves a stem without
+-- one begins 15 m out from the node, clear of the stem's traffic it has to
+-- cross, rather than curling in from the stem's carriageway.
+DROP TABLE IF EXISTS _rm_bike_starts;
+CREATE TEMP TABLE _rm_bike_starts AS
+SELECT f.x, f.y, f.k, ST_Transform(ST_SetSRID(ST_Intersection(ST_Buffer(m.pt, 15 * rs.s, 16),
+         ST_Buffer(ST_MakeLine(ST_Translate(m.pt, -f.ux * 50 * rs.s, -f.uy * 50 * rs.s), ST_Translate(m.pt, f.ux * 50 * rs.s, f.uy * 50 * rs.s)),
+                   50 * rs.s, CASE WHEN f.k = f.n THEN 'side=right' ELSE 'side=left' END)), 3857), 4326) as g
+FROM _rm_fork_sides f
+JOIN _rm_roads rs ON rs.osm_id = f.stem AND rs.oneway
+JOIN _rm_fork_members sm ON sm.x = f.x AND sm.y = f.y AND sm.osm_id = f.stem
+CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint(f.x, f.y), 3857) as pt) m
+WHERE f.at_start AND f.n >= 2 AND f.k IN (1, f.n)
+  -- the stem's bike lane on that side of the traffic, which a stem ending at the node runs with
+  AND CASE WHEN (f.k = f.n) = NOT sm.at_start THEN rs.bike_r ELSE rs.bike_l END = 0;
+UPDATE road_markings_next m
+SET geom = COALESCE(ST_CollectionExtract(ST_Difference(m.geom, b.g), CASE WHEN ST_Dimension(m.geom) = 2 THEN 3 ELSE 2 END),
+                    'GEOMETRYCOLLECTION EMPTY'::geometry)
+FROM _rm_bike_starts b JOIN _rm_fork_branch w ON w.x = b.x AND w.y = b.y AND w.k = b.k
+WHERE m.way = w.osm_id AND m.kind IN ('bike', 'bike_lane') AND m.geom && b.g;
+DELETE FROM road_glyphs_next g USING _rm_bike_starts b
+WHERE g.glyph IN ('road-bike', 'road-sharrow') AND g.geom && b.g AND ST_Intersects(g.geom, b.g);
 -- What the cuts leave of a line under a metre and a half long reads as a stray
 -- mark, not paint: a sliver of a dash at a crosswalk, a stub at a junction.
 UPDATE road_markings_next SET geom = COALESCE((
@@ -3135,7 +3234,7 @@ WHERE ST_IsEmpty(geom)
    OR NOT EXISTS (SELECT 1 FROM road_surfaces_next s WHERE s.geom && m.geom AND s.kind IS NULL AND (s.bridge = m.bridge OR m.kind = 'crosswalk'));
 -- Paint only: what stands beside the road (see Signals and level crossings) is off it.
 DELETE FROM road_glyphs_next g
-WHERE g.glyph LIKE 'road-%'
+WHERE (g.glyph LIKE 'road-%' OR g.glyph = 'oneway')
   AND (EXISTS (SELECT 1 FROM _rm_turns t WHERE t.g && ST_Transform(g.geom, 3857) AND ST_DWithin(t.p, ST_Transform(g.geom, 3857), t.radius * t.s))
        OR NOT EXISTS (SELECT 1 FROM road_surfaces_next s WHERE s.bridge = g.bridge AND s.kind IS NULL AND ST_Intersects(s.geom, g.geom)));
 
