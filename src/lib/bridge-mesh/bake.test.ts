@@ -128,6 +128,18 @@ test('a walkway under a landmark that models its bridge is left to the model ent
   expect(modelled).toBe(0)
 })
 
+test('a walkway carried on past the end of a bridge a landmark models is left to the model there too', () => {
+  // The outline ends where the walkway does; the deck runs on 6 m past each end to meet the ground.
+  const north = (m: number) => m / 30_400_000
+  const [x0, x1] = [points[0][0], points[2][0]], [y0, y1] = [points[1][1] + north(5), points[1][1] - north(5)]
+  const outline: Array<[number, number]> = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+  const walkway: Deck = { ...deck, kind: 'path', edges: [1.5, 1.5], caps: [-6, -6, -6, -6] }
+  const plain = bakeBridges({ ...input, decks: [walkway] }, MATERIAL_PALETTE).mesh.position.length
+  const modelled = bakeBridges({ ...input, decks: [walkway], structures: [{ ring: outline, centre: points[1], radius: 200 }] }, MATERIAL_PALETTE).mesh.position.length
+  expect(plain).toBeGreaterThan(0)
+  expect(modelled).toBe(0)
+})
+
 test('a walkway OSM draws just outside the outline of a bridge a landmark models is left to it too', () => {
   const north = (m: number) => m / 30_400_000
   const walkway: Deck = { ...deck, kind: 'path', edges: [1.5, 1.5] }

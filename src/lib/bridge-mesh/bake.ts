@@ -144,6 +144,8 @@ class MeshBaker {
       chain: { points: d.points, edges: d.edges, sides: d.sides ?? undefined, caps: d.caps ?? undefined,
         grounded: d.grounded, kind: d.kind, layer: d.layer, width: d.edges[0] + d.edges[1], road: this.input.roads.find(r => d.ways.includes(Number(r.properties.id)))?.properties.class } as Chain,
       z: [...d.heights], groundAt: [...d.ground], piers: [...d.piers], wayEnds: undefined as [Point, Point] | undefined,
+      /** Whether `endsMade` carried the deck on past its start and its end. */
+      tips: [false, false] as [boolean, boolean],
     }))
     const own = new Set(this.input.decks.flatMap((d, i) => !this.input.own || this.input.own.includes(d.id) ? [i] : []))
     const roads = this.input.roads.filter(r => r.properties.brunnel === 'bridge' && !['path', 'rail', 'transit', 'bridge'].includes(r.properties.class)).flatMap(r =>
@@ -171,8 +173,10 @@ class MeshBaker {
       Object.assign(s, rounded(s.chain, s.z, s.groundAt))
       s.z = landedOn(s.chain, s.z, this.input.ground)
       s.wayEnds = [s.chain.points[0], s.chain.points[s.chain.points.length - 1]]
+      const before = s.chain.points.length
       const { shift, ...made } = endsMade(s.chain, s.z, s.groundAt, this.input.ground)
-      Object.assign(s, made, { piers: s.piers.map(at => at + shift) })
+      const added = made.chain.points.length - before
+      Object.assign(s, made, { piers: s.piers.map(at => at + shift), tips: [shift > 0, added - (shift > 0 ? 1 : 0) > 0] })
     }
     // Joined and faired where they were solved: only the parapets between them come out here.
     const reach: Array<[number[], number[]]> = []
@@ -234,7 +238,17 @@ class MeshBaker {
     // A walkway or track counts by its surface, not its centre line: OSM often draws a cantilevered walkway just outside the outline.
     const modelledAt = (q: Point, half: number) => structures.some(s => holds(s.bounds, q) && (inside(q, [s.ring]) || (half > 0 && beside(s.ring, q).distance <= half)) &&
       Math.hypot(q[0] - s.centre[0], q[1] - s.centre[1]) * metresPerUnit(q[1]) <= s.radius)
-    const modelled = solved.map(({ chain }) => chain.points.map((q, i) => modelledAt(q, chain.kind === 'road' ? 0 : Math.max(sideAt(chain, 0, i), sideAt(chain, 1, i)))))
+    const modelled = solved.map(({ chain, tips }) => {
+      const at = chain.points.map((q, i) => modelledAt(q, chain.kind === 'road' ? 0 : Math.max(sideAt(chain, 0, i), sideAt(chain, 1, i))))
+      // A walkway or track carried on past an end the model draws is the model's too: the model lands it, and
+      // the run-on would stand its own surface and parapets up through that landing.
+      const n = at.length
+      if (chain.kind !== 'road' && n > 1) {
+        if (tips[0] && at[1]) at[0] = true
+        if (tips[1] && at[n - 2]) at[n - 1] = true
+      }
+      return at
+    })
     for (const [k, { chain, groundAt, z, piers }] of solved.entries())
       deckMesh(chain, z, groundAt, this.origin, { ...colors(chain), concrete: p.concrete, parapet: p.parapet }, own.has(k) ? mesh : deckMeshOut(), open[k], piers, tops[k], biasGround[k], onDecks[k], modelled[k], reach[k])
 
