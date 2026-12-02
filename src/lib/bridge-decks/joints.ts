@@ -19,7 +19,7 @@ export const JOINT_EASE = 30
 /** Least difference in a side worth easing, in metres. */
 const MATCHED = 0.05
 
-type Deck = Pick<Chain, 'points' | 'edges' | 'sides' | 'kind' | 'layer'> & { lanes?: [number, number] }
+type Deck = Pick<Chain, 'points' | 'edges' | 'sides' | 'kind'> & { lanes?: [number, number] }
 type End = { k: number; end: 0 | 1; p: Point; out: Point }
 
 /** Unit direction out of a line's end, in mercator. */
@@ -37,6 +37,8 @@ const smooth = (x: number) => x * x * (3 - 2 * x)
  * joint halfway between the two, easing back over JOINT_EASE metres (half a
  * deck at most, so a short one's two joints do not overlap). Never below the
  * deck's lanes. An end meeting more than one other, as at a fork, is left be.
+ * Layers are not compared: a road is split into decks where its ways' `layer`
+ * tags change, which is where most joints are.
  */
 export function easeJoints<C extends Deck>(decks: C[]): C[] {
   const ends: End[] = decks.flatMap((c, k) =>
@@ -53,7 +55,7 @@ export function easeJoints<C extends Deck>(decks: C[]): C[] {
   }
   const metres = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) * metresPerUnit(a[1])
   const partners = (e: End) =>
-    near(e).filter(o => o.k !== e.k && decks[o.k].layer === decks[e.k].layer && metres(e.p, o.p) < JOINT_GAP && e.out[0] * o.out[0] + e.out[1] * o.out[1] <= -STRAIGHT_ON)
+    near(e).filter(o => o.k !== e.k && metres(e.p, o.p) < JOINT_GAP && e.out[0] * o.out[0] + e.out[1] * o.out[1] <= -STRAIGHT_ON)
 
   const sides = decks.map(c => ([0, 1] as const).map(side => c.sides?.[side].slice() ?? c.points.map(() => c.edges[side])) as [number[], number[]])
   const d = decks.map(c => along(c.points))

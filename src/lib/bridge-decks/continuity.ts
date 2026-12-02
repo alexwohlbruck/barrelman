@@ -86,13 +86,13 @@ export function deckDefects(decks: Deck[]): Defect[] {
       else if (best.dz > MEET.step) report('step', deck, p, best.dz, best.on)
       // Carried on by a deck starting where this one ends: its parapets run on without stepping out or in.
       for (const o of indexed) {
-        if (o === a || o.deck.kind !== 'road' || deck.kind !== 'road' || o.deck.layer !== deck.layer || !covers(o.bounds, p)) continue
+        if (o === a || o.deck.kind !== 'road' || deck.kind !== 'road' || !covers(o.bounds, p)) continue
         const m = o.deck.points.length
         for (const oe of [0, 1] as const) {
           const q = o.deck.points[oe ? m - 1 : 0]
           if (Math.hypot(q[0] - p[0], q[1] - p[1]) * metresPerUnit(p[1]) > MEET.reach) continue
           const [u, v] = [dir(deck.points, end), dir(o.deck.points, oe)]
-          if (u[0] * v[0] + u[1] * v[1] > -CARRIED_ON) continue
+          if (u[0] * v[0] + u[1] * v[1] > -CARRIED_ON || Math.abs(o.deck.heights[oe ? m - 1 : 0] - deck.heights[i]) > MEET.step) continue
           for (const side of [0, 1] as const) {
             const other = (end === oe ? 1 - side : side) as 0 | 1
             const jump = Math.abs(sideAt({ edges: deck.edges, sides: deck.sides ?? undefined }, side, i) - sideAt({ edges: o.deck.edges, sides: o.deck.sides ?? undefined }, other, oe ? m - 1 : 0))
