@@ -487,6 +487,14 @@ if (import.meta.main) {
       console.error(`✗ stop-link reload failed: ${err instanceof Error ? err.message : err}`)
     }
 
+    console.log('\n=== Merging pyramids ===')
+    try {
+      const { mergeLive } = await import('./merge-portolan')
+      if (!mergeLive(join(workspace, 'build/tiles'))) console.error('✗ some merged tiles failed; their feeds keep the previous merged tiles')
+    } catch (err) {
+      console.error(`✗ merge failed: ${err instanceof Error ? err.message : err}`)
+    }
+
     // ── 3. MOTIS ────────────────────────────────────────────────────
     let motisFailed = false
     if (imported > 0) {
