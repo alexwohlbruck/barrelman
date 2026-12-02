@@ -279,6 +279,51 @@ EXCEPTION WHEN OTHERS THEN
 END
 $$;
 
+-- The line halfway between two drawn the same way, point for point by
+-- fraction along each, in `n` pieces.
+CREATE OR REPLACE FUNCTION road_mean(a geometry, b geometry, n int) RETURNS geometry
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT ST_SetSRID(ST_MakeLine(array_agg(ST_MakePoint((ST_X(pa) + ST_X(pb)) / 2, (ST_Y(pa) + ST_Y(pb)) / 2) ORDER BY i)), ST_SRID(a))
+  FROM generate_series(0, n) i,
+       LATERAL (SELECT ST_LineInterpolatePoint(a, i::float8 / n) as pa, ST_LineInterpolatePoint(b, i::float8 / n) as pb) p
+$$;
+
+-- A line drawn in to within `reach` of `spine` wherever it strays further, in
+-- pieces of at most `step`. How far each point moves is the most any point
+-- within `ease` either side has to, averaged over the same span, so the line
+-- bends in smoothly and never ends up further out than `reach`. Its ends stay
+-- put.
+CREATE OR REPLACE FUNCTION road_pull(line geometry, spine geometry, reach float8, step float8, ease int DEFAULT 6) RETURNS geometry
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE
+  g geometry := ST_Segmentize(line, step);
+  n int := ST_NPoints(g);
+  x float8[]; y float8[]; ux float8[]; uy float8[]; d float8[]; m float8[]; wide float8[]; mv float8[];
+  q geometry; t float8;
+  i int; k int;
+BEGIN
+  IF n < 3 THEN RETURN line; END IF;
+  SELECT array_agg(ST_X(p.geom) ORDER BY p.path[1]), array_agg(ST_Y(p.geom) ORDER BY p.path[1]) INTO x, y FROM ST_DumpPoints(g) p;
+  ux := array_fill(0::float8, ARRAY[n]); uy := ux; d := ux; m := ux; wide := ux; mv := ux;
+  FOR i IN 2..n - 1 LOOP
+    q := ST_ClosestPoint(spine, ST_SetSRID(ST_MakePoint(x[i], y[i]), ST_SRID(line)));
+    d[i] := sqrt((x[i] - ST_X(q)) ^ 2 + (y[i] - ST_Y(q)) ^ 2);
+    IF d[i] > 0 THEN ux[i] := (ST_X(q) - x[i]) / d[i]; uy[i] := (ST_Y(q) - y[i]) / d[i]; END IF;
+    m[i] := greatest(0, d[i] - reach);
+  END LOOP;
+  FOR i IN 1..n LOOP
+    FOR k IN greatest(1, i - ease)..least(n, i + ease) LOOP wide[i] := greatest(wide[i], m[k]); END LOOP;
+  END LOOP;
+  FOR i IN 2..n - 1 LOOP
+    t := 0;
+    FOR k IN i - ease..i + ease LOOP t := t + wide[greatest(1, least(n, k))]; END LOOP;
+    -- held to nothing at the ends, which stay where the way meets its street
+    mv[i] := least(d[i], t / (2 * ease + 1)) * least(1, (i - 1)::float8 / ease, (n - i)::float8 / ease);
+  END LOOP;
+  RETURN ST_SetSRID(ST_MakeLine(ARRAY(SELECT ST_MakePoint(x[o] + ux[o] * mv[o], y[o] + uy[o] * mv[o]) FROM generate_series(1, n) o ORDER BY o)), ST_SRID(line));
+END
+$$;
+
 -- The area between two lines drawn the same way; NULL if they do not make a
 -- polygon.
 CREATE OR REPLACE FUNCTION road_between(l geometry, r geometry) RETURNS geometry
@@ -484,7 +529,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   FROM (
     SELECT ST_MakePolygon(max(r.ring) FILTER (WHERE r.k = 0), array_remove(array_agg(r.ring ORDER BY r.k) FILTER (WHERE r.k > 0), NULL)) as poly
     FROM ST_Dump(g) p,
-         LATERAL (SELECT d.path[1] as k, road_fair_ring(ST_ExteriorRing(d.geom), s) as ring FROM ST_DumpRings(p.geom) d) r
+         LATERAL (SELECT d.path[1] as k, road_fair_ring(ST_ExteriorRing(d.geom), s, 10, 40, 3) as ring FROM ST_DumpRings(p.geom) d) r
     GROUP BY p.path
   ) f
 $$;
@@ -1174,6 +1219,54 @@ WHERE w.len_m < 100 AND NOT w.bridge AND h.w > w.width + 0.2 AND h.w <= w.width 
 UPDATE _rm_roads r SET sh = r.sh + (h.w - h.width) / 2, width = h.w, held = true FROM _rm_held h WHERE r.osm_id = h.osm_id;
 UPDATE _rm_roads r SET held = true FROM _rm_held h JOIN _rm_links l ON l.prev_id = h.osm_id WHERE r.osm_id = l.next_id;
 UPDATE _rm_roads r SET held = true FROM _rm_held h JOIN _rm_links l ON l.next_id = h.osm_id WHERE r.osm_id = l.prev_id;
+-- A kerb runs straight along a block while the lanes inside it are shared
+-- out differently. A way under 100 m that carries on into others has its
+-- kerbs `held`, centred on it, as do the ways either side of it, so a turn
+-- bay shifts its lanes within the room it has rather than moving the kerbs;
+-- with wider ways on both sides, within 60 m along the ways it carries on
+-- into, it takes the narrower side's width, and the extra is unmarked `sh`
+-- either side. A junction ends the reach, except round a roundabout, whose
+-- ways only merge with the roads joining it. Read from the widths before
+-- this, so every box agrees.
+DROP TABLE IF EXISTS _rm_block;
+CREATE TEMP TABLE _rm_block AS
+WITH RECURSIVE link1 AS (
+  SELECT j.a_id as a, j.b_id as b
+  FROM _rm_joins j JOIN _rm_roads ra ON ra.osm_id = j.a_id JOIN _rm_roads rb ON rb.osm_id = j.b_id
+  WHERE ra.oneway = rb.oneway
+    -- round a roundabout the ways joining it merge rather than cross
+    AND (NOT j.junction OR (ra.tags->>'junction' IN ('roundabout', 'circular') AND rb.tags->>'junction' IN ('roundabout', 'circular')))
+), link AS (
+  SELECT a, b FROM link1 UNION SELECT b, a FROM link1
+), walk AS (
+  SELECT osm_id as origin, osm_id as cur, NULL::bigint as via, 0::float8 as dist, ARRAY[osm_id] as seen
+  FROM _rm_roads WHERE NOT bridge AND NOT road_minor(class) AND class NOT IN ('motorway', 'trunk') AND class NOT LIKE '%\_link'
+  UNION ALL
+  SELECT w.origin, l.b, COALESCE(w.via, l.b), w.dist + CASE WHEN w.cur = w.origin THEN 0 ELSE c.len_m END, w.seen || l.b
+  FROM walk w
+  JOIN link l ON l.a = w.cur
+  JOIN _rm_roads c ON c.osm_id = w.cur
+  JOIN _rm_roads n ON n.osm_id = l.b
+  WHERE NOT l.b = ANY (w.seen) AND NOT n.bridge AND NOT road_minor(n.class) AND n.class NOT IN ('motorway', 'trunk')
+    AND n.class NOT LIKE '%\_link' AND cardinality(w.seen) < 6
+    AND w.dist + CASE WHEN w.cur = w.origin THEN 0 ELSE c.len_m END < 60
+)
+-- The widest each way it carries on into reaches, and the narrower of the
+-- two widest of those: what it is hemmed in by on both sides.
+SELECT origin as osm_id, COALESCE((array_agg(w ORDER BY w DESC))[2], 0) as w
+FROM (SELECT w.origin, w.via, max(n.width) as w FROM walk w JOIN _rm_roads n ON n.osm_id = w.cur WHERE w.via IS NOT NULL GROUP BY w.origin, w.via) b
+GROUP BY origin;
+DELETE FROM _rm_block b USING _rm_roads r
+WHERE r.osm_id = b.osm_id AND NOT (r.len_m < 100
+  AND COALESCE(road_metres(r.tags->>'width:carriageway'), road_metres(r.tags->>'width')) IS NULL
+  AND NOT r.tags ?| ARRAY['placement', 'placement:forward', 'placement:backward']);
+UPDATE _rm_roads r SET sh = r.sh + greatest(0, least(b.w, r.width + 8) - r.width) / 2,
+  width = greatest(r.width, least(b.w, r.width + 8)), held = true
+FROM _rm_block b WHERE r.osm_id = b.osm_id;
+UPDATE _rm_roads r SET held = true
+FROM _rm_joins j JOIN _rm_block w ON w.osm_id IN (j.a_id, j.b_id)
+WHERE r.osm_id IN (j.a_id, j.b_id) AND r.osm_id <> w.osm_id AND NOT j.junction AND NOT r.held
+  AND r.oneway = (SELECT o.oneway FROM _rm_roads o WHERE o.osm_id = w.osm_id);
 -- Curves drawn smooth. A vertex another road shares, or a crossing, signal,
 -- stop sign or turning circle stands on, is where junctions and paint are
 -- matched up, so it stays where it was mapped. Bridges keep their mapped line:
@@ -1200,6 +1293,32 @@ FROM (
   GROUP BY r2.osm_id
 ) p
 WHERE r.osm_id = p.osm_id;
+-- A street split for a few dozen metres round a refuge island, mapped as two
+-- one-way ways between the same two nodes, keeps the kerbs of the street on
+-- either side: each half is drawn in toward the line between them until its
+-- outer kerb is no further out than the street's, which leaves the island
+-- between. Only where the halves stray less than a street's width apart; a
+-- boulevard's median is as wide as mapped.
+DROP TABLE IF EXISTS _rm_splits;
+CREATE TEMP TABLE _rm_splits AS
+SELECT a.osm_id as a_id, b.osm_id as b_id, a.s, road_mean(a.g, ST_Reverse(b.g), 40) as spine,
+       st.w as stem_w, a.width as a_w, b.width as b_w
+FROM _rm_roads a
+JOIN _rm_roads b ON b.oneway AND b.osm_id <> a.osm_id AND b.g && ST_Expand(a.g, 1)
+ AND ST_DWithin(ST_StartPoint(b.g), ST_EndPoint(a.g), 0.05) AND ST_DWithin(ST_EndPoint(b.g), ST_StartPoint(a.g), 0.05)
+CROSS JOIN LATERAL (
+  SELECT max(o.width) as w FROM _rm_roads o
+  WHERE NOT o.oneway AND NOT road_minor(o.class) AND o.osm_id NOT IN (a.osm_id, b.osm_id)
+    AND (o.g && ST_Expand(ST_StartPoint(a.g), 0.05) OR o.g && ST_Expand(ST_EndPoint(a.g), 0.05))
+    AND (ST_DWithin(ST_StartPoint(o.g), ST_StartPoint(a.g), 0.05) OR ST_DWithin(ST_EndPoint(o.g), ST_StartPoint(a.g), 0.05)
+         OR ST_DWithin(ST_StartPoint(o.g), ST_EndPoint(a.g), 0.05) OR ST_DWithin(ST_EndPoint(o.g), ST_EndPoint(a.g), 0.05))
+) st
+WHERE a.oneway AND NOT a.bridge AND NOT b.bridge AND NOT road_minor(a.class) AND a.len_m < 150 AND b.len_m < 150
+  AND greatest(a.len_m, b.len_m) < 1.5 * least(a.len_m, b.len_m) AND a.osm_id < b.osm_id AND a.width + b.width <= st.w + 0.5
+  AND ST_HausdorffDistance(a.g, b.g) / a.s < st.w + 2;
+UPDATE _rm_roads r SET g = road_pull(r.g, sp.spine, greatest(sp.w / 2 + 0.25, sp.stem_w / 2 - sp.w / 2) * r.s, r.s)
+FROM (SELECT a_id as id, spine, stem_w, a_w as w FROM _rm_splits UNION ALL SELECT b_id, spine, stem_w, b_w FROM _rm_splits) sp
+WHERE r.osm_id = sp.id;
 -- A tagged width too narrow for its lanes beside parking counts the parking out.
 UPDATE _rm_roads SET park_r = 0, park_l = 0
 WHERE park_r + park_l > 0 AND (width - 2 * sh - bike_r - bike_l - park_r - park_l) / greatest(fwd + bwd + both_ways, 1) < 2.6;
@@ -1231,6 +1350,8 @@ WITH j AS (
        LATERAL (SELECT road_dir(a.g, CASE WHEN j.a_start THEN 0 ELSE 1 END, 2 * a.s) as ua, CASE WHEN j.a_start THEN -1 ELSE 1 END as sa,
                        road_dir(b.g, CASE WHEN j.b_start THEN 0 ELSE 1 END, 2 * b.s) as ub, CASE WHEN j.b_start THEN 1 ELSE -1 END as sb) d
   WHERE ua IS NOT NULL AND ub IS NOT NULL
+    -- a split's halves leave their street square to it
+    AND NOT EXISTS (SELECT 1 FROM _rm_splits sp WHERE j.a_id IN (sp.a_id, sp.b_id) OR j.b_id IN (sp.a_id, sp.b_id))
 ), u AS (
   -- each way's end, turned to run with the way
   SELECT DISTINCT ON (id, at_start) id, at_start, ARRAY[sg * x / n, sg * y / n] as u
@@ -1511,6 +1632,37 @@ FROM (SELECT osm_id as id, COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(r
                           res_at, res_len, COALESCE(nxt_kerb_r - kerb_r, fork_e), ease_e, dir_s, dir_e) as r
       FROM _rm_roads WHERE (prev_left IS NOT NULL OR ease_e IS NOT NULL OR res_len IS NOT NULL) AND local) e
 WHERE osm_id = e.id AND e.l IS NOT NULL AND e.r IS NOT NULL;
+
+-- Each half of a street split round a refuge island is paved as its side of
+-- the street, kerb to kerb at the street's width along the line between the
+-- halves, less the island: the ground the two halves run round, kept a lane's
+-- half-width clear of each and rounded off, and cut from the surface once
+-- the street's own ends have been paved over it (see Surfaces).
+DROP TABLE IF EXISTS _rm_refuges;
+CREATE TEMP TABLE _rm_refuges AS
+SELECT sp.a_id, sp.b_id, sp.spine, a.s, greatest(st.w, a.width + b.width) as stem_w,
+       ST_CollectionExtract(ST_MakeValid(ST_Buffer(ST_Buffer(road_between(a.g, ST_Reverse(b.g)), -((a.width + b.width) / 4 + 1) * a.s),
+                                                   a.s, 'quad_segs=4')), 3) as island
+FROM _rm_splits sp
+JOIN _rm_roads a ON a.osm_id = sp.a_id
+JOIN _rm_roads b ON b.osm_id = sp.b_id
+CROSS JOIN LATERAL (
+  SELECT max(o.width) as w FROM _rm_roads o
+  WHERE NOT o.oneway AND NOT road_minor(o.class) AND o.osm_id NOT IN (a.osm_id, b.osm_id)
+    AND (o.g && ST_Expand(ST_StartPoint(a.g), 0.05) OR o.g && ST_Expand(ST_EndPoint(a.g), 0.05))
+    AND (ST_DWithin(ST_StartPoint(o.g), ST_StartPoint(a.g), 0.05) OR ST_DWithin(ST_EndPoint(o.g), ST_StartPoint(a.g), 0.05)
+         OR ST_DWithin(ST_StartPoint(o.g), ST_EndPoint(a.g), 0.05) OR ST_DWithin(ST_EndPoint(o.g), ST_EndPoint(a.g), 0.05))
+) st
+WHERE a.local AND b.local;
+UPDATE _rm_refuges SET island = NULL WHERE island IS NOT NULL AND (ST_IsEmpty(island) OR ST_Area(island) < 4 * s * s);
+UPDATE _rm_roads r SET body = COALESCE(ST_CollectionExtract(ST_MakeValid(ST_Difference(h.half, h.island)), 3), h.half)
+FROM (
+  SELECT x.osm_id as id, COALESCE(f.island, ST_SetSRID('POLYGON EMPTY'::geometry, 3857)) as island,
+         ST_Buffer(f.spine, f.stem_w / 2 * f.s,
+                   CASE WHEN ST_Contains(ST_Buffer(f.spine, 50 * f.s, 'side=left'), ST_LineInterpolatePoint(x.g, 0.5)) THEN 'side=left' ELSE 'side=right' END) as half
+  FROM _rm_refuges f JOIN _rm_roads x ON x.osm_id IN (f.a_id, f.b_id)
+) h
+WHERE r.osm_id = h.id;
 
 -- Ways read only to place the ones in the area have done their part.
 DELETE FROM _rm_roads WHERE NOT local;
@@ -1900,10 +2052,13 @@ pieces AS (
 -- Rounded kerbs carry far more vertices than a tile can show; 3 cm is well
 -- under a pixel at any zoom the tiles are drawn at.
 -- Off bridges the kerbs are faired first, out past the cell so its edge
--- does not bend them; decks are fitted against a bridge's own.
+-- does not bend them, and closed over 0.5 m: a median's nose that thins to a
+-- sliver or curls into a hook ends blunt and round instead. Decks are fitted
+-- against a bridge's own.
 INSERT INTO _rm_surfaces (bridge, g)
 SELECT bridge, ST_CollectionExtract(ST_MakeValid(ST_Intersection(ST_CollectionExtract(ST_MakeValid(
-         ST_Simplify(CASE WHEN bridge THEN u ELSE road_fair(u, s) END, 0.03 * s)), 3), box)), 3)
+         ST_Simplify(CASE WHEN bridge THEN u
+                          ELSE road_fair(ST_Buffer(ST_Buffer(u, 0.5 * s, 'quad_segs=2'), -0.5 * s, 'quad_segs=2'), s) END, 0.03 * s)), 3), box)), 3)
 FROM (
   SELECT bridge, box, ST_CollectionExtract(ST_MakeValid(ST_Union(g)), 3) as u,
          1 / cos(radians(ST_Y(ST_Transform(ST_Centroid(box), 4326)))) as s
@@ -1912,10 +2067,11 @@ FROM (
 ) cell;
 -- Indexed before the update below, so a one-transaction build can still use it.
 CREATE INDEX ON _rm_surfaces USING gist (g);
--- Turning loops ring their islands.
+-- Turning loops ring their islands, and split streets their refuges.
 UPDATE _rm_surfaces su SET g = ST_CollectionExtract(ST_Difference(su.g, i.g), 3)
 FROM (SELECT su2.ctid as row, ST_Union(t.island) as g
-      FROM _rm_turns t JOIN _rm_surfaces su2 ON su2.g && t.island AND NOT su2.bridge
+      FROM (SELECT island FROM _rm_turns UNION ALL SELECT island FROM _rm_refuges) t
+      JOIN _rm_surfaces su2 ON su2.g && t.island AND NOT su2.bridge
       WHERE t.island IS NOT NULL
       GROUP BY su2.ctid) i
 WHERE su.ctid = i.row;
@@ -1925,7 +2081,7 @@ CREATE TABLE road_surfaces_next (fid bigserial CONSTRAINT road_surfaces_next_pk 
 INSERT INTO road_surfaces_next (bridge, geom) SELECT bridge, ST_Multi(ST_Transform(g, 4326)) FROM _rm_surfaces;
 -- An island is drawn over whatever the basemap runs into it.
 INSERT INTO road_surfaces_next (bridge, kind, geom)
-SELECT false, 'island', ST_Multi(ST_Transform(island, 4326)) FROM _rm_turns WHERE island IS NOT NULL;
+SELECT false, 'island', ST_Multi(ST_Transform(island, 4326)) FROM (SELECT island FROM _rm_turns UNION ALL SELECT island FROM _rm_refuges) t WHERE island IS NOT NULL;
 CREATE INDEX road_surfaces_next_geom_idx ON road_surfaces_next USING gist (geom);
 
 -- What lane lines break for besides crossing roads: the crosswalks over them,
@@ -2240,6 +2396,9 @@ SELECT osm_id, g, s, bridge, ease, 'bike', 'solid', 'white', o, road_side_start(
 FROM _rm_roads, LATERAL (VALUES (bl_b), (CASE WHEN buf_l > 0 THEN bl_b - buf_l END),
                                 (CASE WHEN park_l > 0 AND NOT track_l THEN bl_a END)) v(o)
 WHERE bike_l > 0 AND o IS NOT NULL;
+-- Round a refuge the traffic keeps to its side unmarked: its lanes would only
+-- be scraps between the crossings at either end.
+DELETE FROM _rm_lines l USING _rm_refuges f WHERE l.osm_id IN (f.a_id, f.b_id) AND l.kind IN ('lane', 'centre', 'edge');
 
 -- Paint along the kerb sides drawn as bars across a band, `hatch` either side
 -- of its middle, one every `step`, leaning `lean` (see road_hatch): a bike

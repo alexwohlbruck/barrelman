@@ -288,6 +288,23 @@ const ways: [number, string, Record<string, string>][] = [
   // The same tail to tail, 22 m short of the cell boundary at 40.718.
   [840, line([-74.012, 40.7155], [-74.012, 40.7178]), { highway: 'secondary', lanes: '3', 'lanes:forward': '1', 'lanes:backward': '2' }],
   [841, line([-74.012, 40.7205], [-74.012, 40.7178]), { highway: 'secondary', lanes: '2' }],
+  // South Mint St: five lanes with a left bay one way, four, then five with
+  // the other way's bay, all short.
+  [960, line([-74.700, 40.7120], [-74.700, 40.7124]), { highway: 'secondary', lanes: '5', 'lanes:forward': '2', 'lanes:backward': '3',
+    'turn:lanes:backward': 'left||' }],
+  [961, line([-74.700, 40.7124], [-74.700, 40.7128]), { highway: 'secondary', lanes: '4', 'lanes:forward': '2', 'lanes:backward': '2' }],
+  [962, line([-74.700, 40.7128], [-74.700, 40.7132]), { highway: 'secondary', lanes: '5', 'lanes:forward': '3', 'lanes:backward': '2',
+    'turn:lanes:forward': 'left||' }],
+  // A street with a centre turn lane split round a refuge island: two
+  // one-ways 30 m long bowing 6 m out either side.
+  [970, line([-74.705, 40.7110], [-74.705, 40.7120]), { highway: 'secondary', lanes: '5', 'lanes:forward': '2', 'lanes:backward': '2',
+    'lanes:both_ways': '1' }],
+  [971, line([-74.705, 40.7120], [-74.705 + 6 / 84300, 40.71215], [-74.705 + 6 / 84300, 40.71235], [-74.705, 40.7125]),
+    { highway: 'secondary', oneway: 'yes', lanes: '2' }],
+  [972, line([-74.705, 40.7125], [-74.705 - 6 / 84300, 40.71235], [-74.705 - 6 / 84300, 40.71215], [-74.705, 40.7120]),
+    { highway: 'secondary', oneway: 'yes', lanes: '2' }],
+  [973, line([-74.705, 40.7125], [-74.705, 40.7135]), { highway: 'secondary', lanes: '5', 'lanes:forward': '2', 'lanes:backward': '2',
+    'lanes:both_ways': '1' }],
 ]
 
 // Painted areas, nodes on roads, and the roads they lie on (OSM wiki schemes).
@@ -1037,6 +1054,24 @@ run('generate-road-markings.sql', () => {
     })
   })
 
+  describe('road_pull', () => {
+    // A line bowing 10 m off a straight spine between the same two ends.
+    const bow = `LINESTRING(0 0, 20 10, 40 10, 60 0)`
+    const spine = `LINESTRING(0 0, 60 0)`
+
+    test('draws a line in to within reach of its spine, and keeps its ends', async () => {
+      const [{ far, a, b }] = await sql.unsafe(`
+        WITH p AS (SELECT road_pull('${bow}'::geometry, '${spine}'::geometry, 4, 1) as g)
+        SELECT (SELECT max(ST_Y(d.geom)) FROM ST_DumpPoints(g) d) as far,
+               ST_Distance(ST_StartPoint(g), 'POINT(0 0)'::geometry) as a, ST_Distance(ST_EndPoint(g), 'POINT(60 0)'::geometry) as b
+        FROM p`)
+      expect(far).toBeLessThan(4.3)
+      expect(far).toBeGreaterThan(3.5)
+      expect(a).toBe(0)
+      expect(b).toBe(0)
+    })
+  })
+
   describe('road_fair_ring', () => {
     // A 300 m by 20 m kerb with a bump 1 m out and 8 m long halfway along its north side.
     const ring = `LINESTRING(0 0, 300 0, 300 20, 154 20, 153 21, 147 21, 146 20, 0 20, 0 0)`
@@ -1059,6 +1094,34 @@ run('generate-road-markings.sql', () => {
     const [{ n }] = await sql`
       SELECT count(*)::int as n FROM road_markings m, ST_Dump(m.geom) d
       WHERE m.kind IN ('lane', 'centre', 'edge', 'bike') AND GeometryType(d.geom) = 'LINESTRING' AND ST_Length(d.geom::geography) < 1.5`
+    expect(n).toBe(0)
+  })
+
+  test('runs a block\'s kerbs straight past turn bays on either side, as wide as its widest stretch', async () => {
+    const ref = await kerbsAt(-74.700, north(40.7120, 22))
+    expect(ref.r - ref.l).toBeGreaterThan(16)
+    for (const y of [north(40.7124, 22), north(40.7128, 22)]) {
+      const k = await kerbsAt(-74.700, y)
+      expect(Math.abs(k.l - ref.l)).toBeLessThan(0.1)
+      expect(Math.abs(k.r - ref.r)).toBeLessThan(0.1)
+    }
+  })
+
+  test('keeps a split street\'s kerbs round its refuge island, and leaves the island unpaved', async () => {
+    const stem = await kerbsAt(-74.705, 40.7115)
+    const split = await kerbsAt(-74.705, 40.71225)
+    expect(Math.abs(split.l - stem.l)).toBeLessThan(0.3)
+    expect(Math.abs(split.r - stem.r)).toBeLessThan(0.3)
+    expect(await covered(-74.705, 40.71225)).toBe(false)
+    const [{ island }] = await sql`
+      SELECT EXISTS (SELECT 1 FROM road_surfaces WHERE kind = 'island' AND ST_Intersects(geom, ST_SetSRID(ST_MakePoint(-74.705, 40.71225), 4326))) as island`
+    expect(island).toBe(true)
+  })
+
+  test('leaves the lanes round a refuge island unpainted', async () => {
+    const [{ n }] = await sql`
+      SELECT count(*)::int as n FROM road_markings
+      WHERE kind IN ('lane', 'centre') AND way IN (971, 972)`
     expect(n).toBe(0)
   })
 
