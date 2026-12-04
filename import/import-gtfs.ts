@@ -17,6 +17,7 @@ import { injectBikesAllowed } from './inject-bikes-allowed'
 import { injectTripShapesAll } from './inject-trip-shapes'
 import { dedupeFeedTrips } from './dedupe-feed-trips'
 import { importFeedFile, injectTransfersTxt, NoFixedRouteService } from './feed-import'
+import { refreshDirectionLabels } from '../src/services/station-labels.service'
 import { ensureGtfsSchema } from '../src/db'
 import { stationTransferTimes, type StationTransfer } from '../src/services/station-paths.service'
 import type { GtfsRtUrl } from '../src/services/gtfs.service'
@@ -29,6 +30,7 @@ import {
   generateMotisConfig,
   sanitizeGtfsZip,
   loadFeedIdentities,
+  recordFeedVersion,
   withholdFeed,
   type GtfsFeedInfo,
 } from '../src/services/gtfs.service'
@@ -165,6 +167,7 @@ async function downloadStatic(feed: { url: string; onestopId?: string }): Promis
   if (!feed.onestopId) return null
   const archived = await fetch(
     `https://transit.land/api/v2/rest/feeds/${encodeURIComponent(feed.onestopId)}/download_latest_feed_version?apikey=${apiKey}`,
+    { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) },
   ).catch(() => null)
   if (!archived?.ok) return null
   console.log("  ↻ Using Transitland's copy of the latest version")
@@ -177,7 +180,7 @@ const alternateDownloads = new Map<string, Promise<ArrayBuffer | null>>()
 function downloadAlternate(url: string): Promise<ArrayBuffer | null> {
   let pending = alternateDownloads.get(url)
   if (!pending) {
-    pending = fetch(url)
+    pending = fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
       .then(async response => (response.ok ? (await sanitizeGtfsZip(await response.arrayBuffer())).buffer : null))
       .catch(() => null)
     alternateDownloads.set(url, pending)
@@ -279,6 +282,8 @@ async function main() {
   // The feed id each file holds. A downloaded file's name is a sanitized copy
   // of the id, so the name alone does not always match gtfs_stops.feed_id.
   const feedIdOf = new Map<string, string>()
+  // The feeds whose import committed, with the upstream version each came from.
+  const imported: GtfsFeedInfo[] = []
   // How many feeds we tried, so a run where every one failed can be told apart
   // from a region that legitimately has none.
   let attemptedFeeds = 0
@@ -304,15 +309,15 @@ async function main() {
   if (!skipDownload) {
     // Step 1: Fetch feed list from Transitland
     console.log(`\nFetching feed list from Transitland (region: ${region})...`)
-    let feeds = await fetchFeedList(region, apiKey)
-    console.log(`Found ${feeds.length} GTFS feeds`)
+    let feeds = await fetchFeedList(region, apiKey, globalThis.fetch, onlyFeedIds)
+    console.log(`Found ${feeds.length} GTFS feeds${onlyFeedIds ? ' named by --feed-ids' : ''}`)
 
     const rtCount = feeds.filter(f => f.rtUrls?.length).length
     console.log(`  ${rtCount} feeds have GTFS-RT URLs`)
 
     if (onlyFeedIds) {
-      feeds = feeds.filter(f => onlyFeedIds.has(f.feedId) || onlyFeedIds.has(f.onestopId ?? ''))
-      console.log(`Limited to ${feeds.length} feed(s) named by --feed-ids`)
+      const unlisted = [...onlyFeedIds].filter(id => !feeds.some(f => f.feedId === id || f.onestopId === id))
+      if (unlisted.length) console.error(`  ⚠ Not listed by Transitland for this region, so not imported: ${unlisted.join(', ')}`)
     }
 
     if (maxFeeds) {
@@ -383,7 +388,7 @@ async function main() {
         const staged = `${filepath}.part`
         writeFileSync(staged, Buffer.from(chosen.buffer))
         try {
-          await importFeedFile(staged, merged)
+          await importFeedFile(staged, merged, { deferLabels: true })
         } catch (err) {
           rmSync(staged, { force: true })
           throw err
@@ -391,6 +396,7 @@ async function main() {
         renameSync(staged, filepath)
         feedFiles.push(filepath)
         feedIdOf.set(filepath, merged.feedId)
+        imported.push(merged)
       } catch (err) {
         recordFailure(feed.feedId, err)
       }
@@ -450,7 +456,8 @@ async function main() {
       }
 
       try {
-        await importFeedFile(filepath, feed)
+        await importFeedFile(filepath, feed, { deferLabels: true })
+        imported.push(feed)
       } catch (err) {
         recordFailure(feedId, err)
       }
@@ -459,16 +466,21 @@ async function main() {
     attemptedFeeds -= withheld.size
   }
 
+  if (imported.length) {
+    await refreshDirectionLabels({ feedIds: imported.map(f => f.feedId), log: (line) => console.log(line) })
+      .catch((err) => console.warn(`  ! direction labels: ${(err as Error).message}`))
+  }
+
   // Step 4: Compute walking transfers
-  // A run that downloaded nothing is a failure, not an empty success. It used
-  // to print "Processed 0 feeds" and exit 0, which let scripts/gtfs-watch.sh
-  // record the upstream shas as imported and stop retrying the drift.
+  // A run that downloaded nothing is a failure, not an empty success.
   if (feedFiles.length === 0 && attemptedFeeds > 0) {
-    console.error(
-      `\n✗ Import failed: 0 of ${attemptedFeeds} feeds were written to ${outputDir}. ` +
-        'See the per-feed errors above.',
-    )
-    process.exit(1)
+    const notWritten = `0 of ${attemptedFeeds} feeds were written to ${outputDir}. See the per-feed errors above.`
+    if (!onlyFeedIds || attemptedFeeds - skippedFeeds >= SUBSET_FAILURE_FLOOR) {
+      console.error(`\n✗ Import failed: ${notWritten}`)
+      process.exit(1)
+    }
+    console.error(`\n${notWritten} Each keeps its previous contents.`)
+    process.exit(0)
   }
 
   if (!skipTransfers && feedFiles.length > 0) {
@@ -567,6 +579,12 @@ async function main() {
     }
   }
 
+  // Only now is a feed's zip finished, so a run that dies earlier leaves the
+  // old sha in place and the next drift check imports the feed again.
+  for (const feed of imported) {
+    if (feed.version) await recordFeedVersion(feed.feedId, feed.version)
+  }
+
   // Step 5: Generate MOTIS config with GTFS-RT feeds
   console.log('\n=== Generating MOTIS Config ===')
   try {
@@ -602,9 +620,9 @@ async function main() {
 
   // Out of a region's worth of upstream feeds, some are always broken: a dead
   // URL, a malformed CSV. Each keeps its previous contents, and failing the
-  // run for one of them stops every other feed reaching riders, since
-  // gtfs-watch only rebuilds MOTIS after a clean import. So only a failure
-  // rate that looks like our bug rather than theirs fails the run. A parser
+  // run for one of them hides real faults behind a job that is always red.
+  // So only a failure rate that looks like our bug rather than theirs fails
+  // the run. A parser
   // that misread every BOM-prefixed file failed a quarter of the US.
   const attempted = skipDownload ? feedFiles.length : attemptedFeeds
   if (failedFeeds.length > 0) {
@@ -613,11 +631,11 @@ async function main() {
       `${failedFeeds.length} of ${attempted} feed(s) failed and kept their previous contents: ` +
         failedFeeds.join(', '),
     )
-    if (share > MAX_FAILED_FEED_SHARE) {
+    if (share > MAX_FAILED_FEED_SHARE && (!onlyFeedIds || failedFeeds.length >= SUBSET_FAILURE_FLOOR)) {
       console.error(
         `✗ More than ${MAX_FAILED_FEED_SHARE * 100}% of feeds failed — that looks systemic, not upstream.`,
       )
-      process.exit(1)
+      process.exit(EXIT_TOO_MANY_FAILED)
     }
   }
 
@@ -626,6 +644,19 @@ async function main() {
 
 /** Above this share of failed feeds, the import fails the run (see the end of main). */
 const MAX_FAILED_FEED_SHARE = 0.15
+
+/**
+ * Its own status, because the feeds that did import are complete: gtfs-watch.sh
+ * still publishes them, and fails the job afterwards.
+ */
+const EXIT_TOO_MANY_FAILED = 3
+
+/**
+ * With --feed-ids the share is of a handful of feeds, where one broken upstream
+ * is most of them. A fault of ours leaves every feed it fails marked as changed,
+ * so the next run's list grows until it passes this.
+ */
+const SUBSET_FAILURE_FLOOR = 5
 
 main().catch((err) => {
   console.error('Fatal error:', err)

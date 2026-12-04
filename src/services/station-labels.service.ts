@@ -72,10 +72,13 @@ interface FeedRef {
   onestopId: string | null
 }
 
-async function feedsToLabel(q: Db, feedId?: string): Promise<FeedRef[]> {
+const feedIdIn = (column: SQL, feedIds: string[]) =>
+  sql`${column} IN (${sql.join(feedIds.map((id) => sql`${id}`), sql`, `)})`
+
+async function feedsToLabel(q: Db, feedIds?: string[]): Promise<FeedRef[]> {
   const rows = (await q.execute(sql`
     SELECT feed_id, onestop_id FROM gtfs_feeds
-    ${feedId ? sql`WHERE feed_id = ${feedId}` : sql.empty()}
+    ${feedIds ? sql`WHERE ${feedIdIn(sql`feed_id`, feedIds)}` : sql.empty()}
   `)) as Array<{ feed_id: string; onestop_id: string | null }>
   return rows.map((r) => ({ feedId: r.feed_id, onestopId: r.onestop_id }))
 }
@@ -105,7 +108,7 @@ async function replaceLabels(q: Db, feedId: string, sources: string[], rows: Arr
  * `gtfs:stop_id`. A platform tagged for several stops serves both directions,
  * so it says nothing about either.
  */
-async function osmLabels(q: Db, feedId?: string): Promise<Map<string, Array<StopLabel & { source: string }>>> {
+async function osmLabels(q: Db, feedIds?: string[]): Promise<Map<string, Array<StopLabel & { source: string }>>> {
   const rows = (await q.execute(sql`
     WITH p AS (
       SELECT tags->>'gtfs:stop_id' AS stop_id, tags->>'destination' AS destination,
@@ -121,7 +124,7 @@ async function osmLabels(q: Db, feedId?: string): Promise<Map<string, Array<Stop
     FROM p
     JOIN gtfs_stops s ON s.stop_id = p.stop_id
     WHERE COALESCE(s.parent_station, '') <> ''
-      ${feedId ? sql`AND s.feed_id = ${feedId}` : sql.empty()}
+      ${feedIds ? sql`AND ${feedIdIn(sql`s.feed_id`, feedIds)}` : sql.empty()}
       AND ST_DWithin(p.centroid::geography,
                      ST_SetSRID(ST_MakePoint(s.stop_lon, s.stop_lat), 4326)::geography, 300)
     ORDER BY s.feed_id, s.stop_id, (p.destination IS NOT NULL) DESC,
@@ -141,18 +144,23 @@ async function osmLabels(q: Db, feedId?: string): Promise<Map<string, Array<Stop
   return byFeed
 }
 
-/**
- * Rebuild direction labels for one feed, or every feed. Run after a feed is
- * imported and after each OSM update.
- */
-export function refreshDirectionLabels(opts: { feedId?: string; fetchFn?: FetchFn; log?: Log } = {}) {
+interface DirectionLabelOptions {
+  /** Only these feeds; every feed when absent. */
+  feedIds?: string[]
+  fetchFn?: FetchFn
+  log?: Log
+}
+
+/** Rebuild direction labels. Run after feeds are imported and after each OSM update. */
+export async function refreshDirectionLabels(opts: DirectionLabelOptions = {}): Promise<Record<string, number>> {
+  if (opts.feedIds && !opts.feedIds.length) return {}
   return withMaintenance((q) => directionLabelsRefresh(q, opts))
 }
 
-async function directionLabelsRefresh(q: Db, opts: { feedId?: string; fetchFn?: FetchFn; log?: Log }) {
+async function directionLabelsRefresh(q: Db, opts: DirectionLabelOptions) {
   const log = opts.log ?? (() => {})
   const fetchFn = opts.fetchFn ?? fetch
-  const feeds = await feedsToLabel(q, opts.feedId)
+  const feeds = await feedsToLabel(q, opts.feedIds)
   const counts: Record<string, number> = {}
 
   for (const source of DIRECTION_LABEL_SOURCES) {
@@ -171,7 +179,7 @@ async function directionLabelsRefresh(q: Db, opts: { feedId?: string; fetchFn?: 
     counts[source.id] = labels.length
   }
 
-  const osm = await osmLabels(q, opts.feedId)
+  const osm = await osmLabels(q, opts.feedIds)
   for (const feed of feeds) {
     const rows = osm.get(feed.feedId) ?? []
     await replaceLabels(q, feed.feedId, ['osm-destination', 'osm-direction'], rows)
