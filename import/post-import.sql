@@ -239,11 +239,12 @@ DECLARE
     bike_ways_count BIGINT;
     bike_routes_count BIGINT;
 BEGIN
-    SELECT count(*) INTO total_count FROM geo_places;
-    SELECT count(*) INTO named_count FROM geo_places WHERE name IS NOT NULL;
-    SELECT count(*) INTO point_count FROM geo_places WHERE geom_type = 'point';
-    SELECT count(*) INTO line_count FROM geo_places WHERE geom_type = 'line';
-    SELECT count(*) INTO area_count FROM geo_places WHERE geom_type = 'area';
+    SELECT count(*), count(name),
+           count(*) FILTER (WHERE geom_type = 'point'),
+           count(*) FILTER (WHERE geom_type = 'line'),
+           count(*) FILTER (WHERE geom_type = 'area')
+    INTO total_count, named_count, point_count, line_count, area_count
+    FROM geo_places;
     SELECT count(*) INTO bike_ways_count FROM bicycle_ways;
     SELECT count(*) INTO bike_routes_count FROM bicycle_routes;
 
