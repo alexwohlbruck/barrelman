@@ -299,6 +299,10 @@ On a country-sized import, three of the things an update triggers take hours:
 - **Refresh 3D buildings.** The `buildings_3d` view is rebuilt from every
   building in the database.
 
+The map's stored views refresh three at a time after an update. Set
+`VIEW_REFRESH_JOBS` (**Views refreshed at once**) lower if the database server
+has few cores to spare, or higher if it has many.
+
 Turn all three off on the OSM Update schedule so the nightly run only updates
 the database. Then enable the weekly **Rebuild Basemap** and **Refresh 3D
 Buildings** schedules, and run **Rebuild GraphHopper** at a quiet time, away
@@ -343,8 +347,10 @@ It needs memory and disk beyond a normal update:
   with Postgres. The update refuses to start below 4 GB
   (`BARRELMAN_DB_MEM_LIMIT`, 2 GB by default). For a country, allow 4 GB on top
   of what Postgres uses.
-- **Disk.** A second copy of `region.osm.pbf` while it is patched, and a small
-  staging database.
+- **Disk.** A second copy of `region.osm.pbf` while it is patched, a small
+  staging database, and the extract's relations on their own
+  (`replication/relations.osm.pbf` beside the extract, a few percent of its
+  size), which each run reads in place of the whole extract where it can.
 
 A transaction that would remove at least 1,000 rows and put back fewer than half
 as many is rolled back. A normal diff mostly modifies objects, so a swap that

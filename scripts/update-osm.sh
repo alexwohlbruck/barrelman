@@ -54,6 +54,8 @@ set -euo pipefail
 #   REBUILD_BASEMAP             the same for the PMTiles basemap
 #   REFRESH_BUILDINGS_3D        1 (default) refreshes buildings_3d after the
 #                               update; 0 leaves it for refresh-view.sh
+#   VIEW_REFRESH_JOBS           how many of the map's materialized views are
+#                               refreshed at once (default 3)
 #   ROAD_MARKINGS_INCREMENTAL   1 queues the roads each replication cycle
 #                               touches and rebuilds road markings there
 #                               (update-road-markings.sh); 0 (default) leaves
@@ -97,6 +99,9 @@ DB_URL="postgresql://barrelman@localhost:5432/barrelman"
 # as `docker exec`, container name included.
 db_exec() { docker exec -e PGPASSWORD="$DB_PASS" "$@"; }
 
+# shellcheck source=bounded-jobs-lib.sh
+. "$SCRIPT_DIR/bounded-jobs-lib.sh"
+
 # What a replicated change still owes, kept in the database until it is done:
 # a run that dies after applying diffs leaves its views and rebuilds to the next
 # run, which would otherwise find nothing new and skip them. Holds the extract's
@@ -139,14 +144,17 @@ run_incremental() {
 }
 
 refresh_views() {
+  local views=(street_furniture sport_pitches indoor_features fixtures aboriginal_lands campus_labels)
   if [ "${REFRESH_BUILDINGS_3D:-1}" = "1" ]; then
-    "$SCRIPT_DIR/refresh-view.sh" buildings_3d || derived_failed "the buildings_3d refresh"
+    views=(buildings_3d "${views[@]}")
   else
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] 3D buildings refresh disabled (REFRESH_BUILDINGS_3D=0) — skipping."
   fi
+  # No view reads another, so they refresh side by side.
+  run_bounded "${VIEW_REFRESH_JOBS:-3}" "$SCRIPT_DIR/refresh-view.sh" "${views[@]}"
   local view
-  for view in street_furniture sport_pitches indoor_features fixtures aboriginal_lands campus_labels; do
-    "$SCRIPT_DIR/refresh-view.sh" "$view" || derived_failed "the $view refresh"
+  for view in ${BOUNDED_FAILED[@]+"${BOUNDED_FAILED[@]}"}; do
+    derived_failed "the $view refresh"
   done
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] Refreshing station labels..."
   (cd "$PROJECT_DIR" && nice -n 10 bun run import/refresh-station-labels.ts) \

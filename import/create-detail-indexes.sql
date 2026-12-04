@@ -144,3 +144,22 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_indoor_geom_idx ON geo_places
 -- Jet bridges join the indoor venue at their gate; most carry no indoor tags.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_jet_bridge_geom_idx ON geo_places USING GIST (geom)
   WHERE tags->>'aeroway' = 'jet_bridge';
+
+-- fixtures and campus_labels (create-detail-views.sql) are stored views, so
+-- nothing looks these rows up by place: the indexes exist for the refresh to
+-- read instead of the whole table, and a btree is the cheapest to keep. Each
+-- WHERE repeats part of its view's, which must go on implying it.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_fixtures_idx ON geo_places (osm_id)
+  WHERE geom_type = 'point'
+    AND (tags->>'railway' IN ('subway_entrance', 'train_station_entrance')
+         OR tags->>'highway' = 'elevator'
+         OR tags->>'entrance' IN ('main', 'yes', 'shop', 'secondary', 'service', 'staircase', 'exit'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_campus_idx ON geo_places (osm_id)
+  WHERE geom_type = 'area'
+    AND name IS NOT NULL
+    AND admin_level IS NULL
+    AND NOT tags ? 'building'
+    AND (tags ? 'amenity' OR tags ? 'leisure' OR tags ? 'tourism' OR tags ? 'shop' OR tags->>'aeroway' = 'aerodrome'
+         OR tags->>'landuse' IN ('retail', 'cemetery', 'religious', 'education', 'recreation_ground', 'military', 'village_green')
+         OR (tags->>'landuse' IN ('residential', 'commercial', 'industrial') AND area_m2 < 1000000));
