@@ -10,8 +10,21 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+
+### Added
+
+* The database records per-statement timing in `pg_stat_statements`, with block I/O time. Recreate `barrelman-db` to load it; the API creates the extension at its next start.
+* `BARRELMAN_DB_MAX_WORKER_PROCESSES`, `BARRELMAN_DB_MAX_PARALLEL_WORKERS` and `BARRELMAN_DB_TOAST_COMPRESSION` set the Postgres worker pool and TOAST compression.
+* Rollback copies of the routing graph, the MOTIS dataset and the basemap are deleted after `GRAPHHOPPER_PREV_KEEP_DAYS` (7), `MOTIS_PREV_KEEP_DAYS` (2) and `BASEMAP_PREV_KEEP_DAYS` (2) days, while the live copy is serving. `--expire-prev` on each rebuild script runs the check alone.
+* `scripts/deploy.sh` removes barrelman images built over 14 days ago after a successful deploy, keeping the ones `rollback.sh` restores. `--prune-days` changes or disables it.
+* Transit tiles under `/tiles/portolan` carry an `ETag` and answer `If-None-Match` with `304`.
+
 ### Changed
 
+* WAL and new TOAST values are compressed with lz4 by default. Set `BARRELMAN_DB_WAL_COMPRESSION=on` and `BARRELMAN_DB_TOAST_COMPRESSION=pglz` for the old behaviour.
+* A MOTIS rebuild remembers the feeds MOTIS could not load and leaves them out from the start until a feed's zip changes, instead of failing one import per feed every run.
+* A MOTIS rebuild with `MOTIS_STREET_ROUTING=gbfs` deletes its clipped extract once the build has read the repaired copy of it.
+* The bundled `Caddyfile` compresses API responses.
 * Build Road Beds, Build Tunnel Cuts and Build Sidewalk Street Names work out several cells at once (`GENERATOR_WORKERS`, 4 unless set) and skip the cells of an area with nothing in them, so a wide area builds faster. What they store is unchanged.
 * Eleven detail tile layers are read from their own spatially ordered tables instead of being worked out from `geo_places` on every tile: `street_trees`, `parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`, `golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks` and `buildings_3d`. Tiles are unchanged. OSM Update rebuilds them after each update, and a database from an earlier release keeps serving its views until the first rebuild replaces them.
 * Refreshing `buildings_3d` builds a new table and swaps it in rather than refreshing a materialized view concurrently, so it needs one spare copy on disk instead of a copy plus a diff, and no longer keeps a unique index nothing read. "Store in spatial order" on Refresh 3D Buildings (`STORED_LAYER_SORT=0`) skips the sort where the disk cannot hold its spill.
@@ -26,6 +39,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* Tiles, TileJSON, styles, glyphs, sprites and brand logos no longer answer `Vary: *`, which stopped browsers and CDNs from caching them.
 * Console tasks that run SQL in the API (Post-import, Generate Codes, Generate Abbreviations, Rebuild Tsvectors, parent context, and the SQL-file tasks) no longer stop at the 10-second query timeout.
 * An index task interrupted mid-build no longer leaves an invalid index that later runs skip. Run **Build Map Detail Tile Indexes** again and it is rebuilt.
 * Refreshing `fixtures` and `campus_labels` no longer reads the whole of `geo_places`. Run **Build Map Detail Tile Indexes** once to build their indexes.

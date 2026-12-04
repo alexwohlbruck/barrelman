@@ -38,6 +38,8 @@ set -euo pipefail
 #
 # Flags:
 #   --rollback          swap data and data.prev and restart; no build
+#   --expire-prev       delete data.prev if it is past MOTIS_PREV_KEEP_DAYS and
+#                       the live dataset is serving; no build
 #   --verify-server     load the new dataset in a trial server before the swap
 #   --no-verify-server  never start the trial server
 #   --stop-server       stop the server during the import, whatever
@@ -53,6 +55,12 @@ set -euo pipefail
 #   MOTIS_VERIFY_SERVER   auto (default) | 1 | 0. auto starts the trial server
 #                         when available memory exceeds the dataset's size
 #                         plus 1 GB
+#   MOTIS_PREV_KEEP_DAYS  days data.prev is kept after it is set aside (default
+#                         2; a fraction such as 0.5 works; 0 keeps it until the
+#                         next rebuild replaces it). Checked at the start of a
+#                         rebuild and by --expire-prev, and only acted on while
+#                         the live dataset is serving
+#   MOTIS_MAX_FEED_DROPS  malformed feeds a run may newly exclude (default 50)
 #
 # Disk: the new dataset sits beside the current one until the swap, so the
 # volume needs about 1.2x the current dataset free (data.prev is released if
@@ -80,13 +88,16 @@ log() { echo "[$(date '+%H:%M:%S')] [motis] $*"; }
 . "$(dirname "$0")/staged-rebuild-lib.sh"
 
 ROLLBACK=0
+EXPIRE_ONLY=0
 FORCE_STOP=0
+PREV_KEEP_DAYS="${MOTIS_PREV_KEEP_DAYS:-2}"
 ALONGSIDE="${MOTIS_BUILD_ALONGSIDE:-false}"
 VERIFY="${MOTIS_VERIFY_SERVER:-auto}"
 IMPORT="barrelman-motis-import"
 for arg in "$@"; do
   case "$arg" in
     --rollback) ROLLBACK=1 ;;
+    --expire-prev) EXPIRE_ONLY=1 ;;
     --verify-server) VERIFY=1 ;;
     --no-verify-server) VERIFY=0 ;;
     --stop-server) FORCE_STOP=1 ;;
@@ -136,6 +147,24 @@ restart_serving() {
   wait_answers "$CONTAINER" "$START_TIMEOUT"
 }
 
+# data.prev's mtime is when it was set aside (the swap touches it).
+expire_prev() {
+  local since now healthy=0
+  since="$(vol_sh 'stat -c %Y data.prev 2>/dev/null || true' | tr -cd '0-9')"
+  [ -n "$since" ] || return 0
+  now="$(date +%s)"
+  if has_tt data && answers "$CONTAINER"; then healthy=1; fi
+  if [ "$(staged_prev_expiry "$PREV_KEEP_DAYS" "$since" "$now" "$healthy")" = expire ]; then
+    log "removing data.prev: set aside $(( (now - since) / 3600 ))h ago, past MOTIS_PREV_KEEP_DAYS=$PREV_KEEP_DAYS, and the live dataset is serving"
+    vol_sh 'rm -rf data.prev'
+  fi
+}
+
+if [ "$EXPIRE_ONLY" = 1 ]; then
+  expire_prev
+  exit 0
+fi
+
 if [ "$ROLLBACK" = 1 ]; then
   if ! has_tt data.prev; then
     log "ERROR: no complete dataset at /data/data.prev to roll back to" >&2
@@ -150,7 +179,7 @@ if [ "$ROLLBACK" = 1 ]; then
     if [ -d data.swap ]; then if [ -d data ]; then rm -rf data.swap; else mv data.swap data; fi; fi
     if [ -d data ]; then mv data data.swap; fi
     mv data.prev data
-    if [ -d data.swap ]; then mv data.swap data.prev; fi'
+    if [ -d data.swap ]; then mv data.swap data.prev; touch data.prev; fi'
   if restart_serving; then
     log "Serving the previous dataset. Run --rollback again to return to the one it replaced."
     exit 0
@@ -300,14 +329,6 @@ prepare_street_extract() { # $1 = --recount to redo the over-full node count
   fi
 }
 
-gen_config() { # $1 = street|timetable
-  if [ "$1" = street ]; then
-    docker exec barrelman sh -lc "cd /app && bun run import/generate-motis-config.ts --street-routing --osm-path $STREET_OSM --output /gtfs-data/config.yml"
-  else
-    docker exec barrelman sh -lc 'cd /app && bun run import/generate-motis-config.ts --output /gtfs-data/config.yml'
-  fi
-}
-
 # Remove one dataset (by feed id) from the generated config, in place.
 drop_feed() {
   docker run --rm -v "${GTFS_VOL}:/d" alpine sh -c '
@@ -315,6 +336,50 @@ drop_feed() {
       /^    "[^"]+":[[:space:]]*$/ { k=$0; sub(/^    "/,"",k); sub(/":[[:space:]]*$/,"",k); skip=(k==bad) }
       { if (!skip) print }
     '"'"' /d/config.yml > /d/config.yml.tmp && mv /d/config.yml.tmp /d/config.yml'
+}
+
+# Feeds MOTIS could not load, kept on the gtfs-data volume as
+# "<feed id> <zip bytes> <zip mtime>" so later runs leave them out without
+# failing a whole import on each. A feed comes back when its ZIP changes; the
+# whole list is dropped when the MOTIS image does, since a newer engine may
+# load what an older one could not.
+BAD_FEEDS=motis-bad-feeds.list
+ZIP_STATS=/tmp/motis-zip-stats.txt
+KNOWN_BAD=/tmp/motis-known-bad.txt
+load_known_bad() {
+  docker run --rm -v "${GTFS_VOL}:/data" ${GTFS_ZIPS:+-v "${GTFS_ZIPS}:/data/gtfs:ro"} alpine sh -c \
+    'cd /data/gtfs && for f in *.zip; do [ -f "$f" ] && echo "${f%.zip} $(stat -c "%s %Y" "$f")"; done' > "$ZIP_STATS" || true
+  vol_sh "cat $BAD_FEEDS 2>/dev/null || true" > /tmp/motis-bad-feeds.saved
+  if [ "$(head -1 /tmp/motis-bad-feeds.saved)" = "# image $MOTIS_IMAGE" ]; then
+    motis_known_bad_feeds /tmp/motis-bad-feeds.saved "$ZIP_STATS" > "$KNOWN_BAD"
+  else
+    : > "$KNOWN_BAD"
+  fi
+  save_known_bad
+}
+save_known_bad() {
+  local body
+  body="$(printf '# image %s\n' "$MOTIS_IMAGE"; cat "$KNOWN_BAD")"
+  vol_sh "printf '%s\n' '$(printf '%s' "$body" | tr -cd 'A-Za-z0-9_.:# \n-')' > $BAD_FEEDS.tmp && mv $BAD_FEEDS.tmp $BAD_FEEDS"
+}
+remember_bad_feed() { # $1 = feed id
+  local line
+  line="$(awk -v id="$1" '$1 == id' "$ZIP_STATS")"
+  [ -n "$line" ] || return 0
+  echo "$line" >> "$KNOWN_BAD"
+  save_known_bad
+}
+
+gen_config() { # $1 = street|timetable
+  if [ "$1" = street ]; then
+    docker exec barrelman sh -lc "cd /app && bun run import/generate-motis-config.ts --street-routing --osm-path $STREET_OSM --output /gtfs-data/config.yml"
+  else
+    docker exec barrelman sh -lc 'cd /app && bun run import/generate-motis-config.ts --output /gtfs-data/config.yml'
+  fi
+  local id
+  while read -r id _; do
+    if [ -n "$id" ]; then drop_feed "$id" </dev/null; fi
+  done < "$KNOWN_BAD"
 }
 
 run_import() { # returns 0 on success; writes /tmp/motis-import.log
@@ -335,9 +400,15 @@ WANTED_MODE="$MODE"
 RECOUNTED=0
 FALLBACK_REASON=""
 if [ "$MODE" = street ]; then prepare_street_extract; fi
+load_known_bad
+KNOWN_COUNT="$(grep -c . "$KNOWN_BAD" || true)"
+if [ "${KNOWN_COUNT:-0}" -gt 0 ]; then
+  log "  leaving out ${KNOWN_COUNT} feed(s) MOTIS could not load before, unchanged since: $(cut -d' ' -f1 "$KNOWN_BAD" | tr '\n' ' ')"
+fi
 gen_config "$MODE"
 
 echo "[$(date '+%H:%M:%S')] [2/3] [motis] Clean-building a new dataset into data.next (motis import)..."
+expire_prev
 
 # Room for a second dataset beside the live one. "Serving" decides whether
 # data.prev may be released to make room: if the live server is down, data.prev
@@ -435,7 +506,7 @@ while : ; do
       log "ERROR: dropped $dropped malformed feeds and still failing — giving up"; break
     fi
     log "  malformed feed '$bad' — excluding it and retrying"
-    drop_feed "$bad"; dropped=$((dropped + 1)); continue
+    drop_feed "$bad"; remember_bad_feed "$bad"; dropped=$((dropped + 1)); continue
   fi
 
   # Not a feed. If we were attempting street routing, keep transit up with a
@@ -463,7 +534,7 @@ while : ; do
     log "  street routing failed: $FALLBACK_REASON"
     log "  → falling back to timetable-only (stop-to-stop over precomputed transfers)"
     rm -f "$REPAIRED" "$CLIPPED"
-    MODE=timetable; gen_config timetable; dropped=0; continue
+    MODE=timetable; gen_config timetable; continue
   fi
 
   log "ERROR: motis import failed for a non-feed reason:"
@@ -475,7 +546,8 @@ if [ "$import_ok" != 1 ]; then
   log "the live dataset is untouched; the partial data.next is deleted"
   exit 1
 fi
-[ "$dropped" -gt 0 ] && log "imported with $dropped malformed feed(s) excluded (mode: $MODE)"
+EXCLUDED="$(grep -c . "$KNOWN_BAD" || true)"
+[ "${EXCLUDED:-0}" -gt 0 ] && log "imported with $EXCLUDED malformed feed(s) excluded, $dropped of them found in this run (mode: $MODE)"
 
 echo "[$(date '+%H:%M:%S')] [3/3] [motis] Verifying data.next and swapping it in..."
 # The import's exit status is not enough on its own: an import that ran out of
@@ -536,11 +608,13 @@ fi
 # partial one is deleted, so it never overwrites a good data.prev.
 docker stop "$CONTAINER" >/dev/null 2>&1 || true
 vol_sh 'set -e
-  if [ -s data/tt.bin ]; then rm -rf data.prev; mv data data.prev; else rm -rf data; fi
+  if [ -s data/tt.bin ]; then rm -rf data.prev; mv data data.prev; touch data.prev; else rm -rf data; fi
   mv data.next data'
 SWAPPED=1
 if restart_serving; then
   log "server answering on the new dataset; the previous one is kept at /data/data.prev (--rollback to return to it)"
+  # Only an input to the repaired extract the build read; cut again every run.
+  if [ "$STREET_OSM" = /data/region-motis-repaired.osm.pbf ]; then rm -f "$CLIPPED"; fi
   # What scripts/gtfs-watch.sh reads to retry a rebuild that did not get this far.
   if [ -n "$BUILD_STARTED" ]; then
     docker exec "${DB_CONTAINER:-barrelman-db}" psql -U barrelman -d barrelman -qc \

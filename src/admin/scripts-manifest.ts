@@ -580,6 +580,15 @@ export const SCRIPTS: ScriptDef[] = [
         description:
           'Hard memory cap for the render container. The heap above does not bound direct buffers or mmapped features, so an uncapped render can push the whole host out of memory — on a 16 GB box that killed MOTIS. Set a little above the heap (heap 4g, cap 5g) on any host that also serves traffic.',
       },
+      {
+        name: 'expire-prev',
+        label: 'Only release the old rollback copy',
+        type: 'boolean',
+        apply: 'flag',
+        flag: '--expire-prev',
+        default: false,
+        description: 'Render nothing: delete basemap.pmtiles.prev if it is older than BASEMAP_PREV_KEEP_DAYS days and Martin is answering.',
+      },
     ],
     source: 'scripts/rebuild-basemap.sh',
     notes:
@@ -1689,6 +1698,15 @@ export const SCRIPTS: ScriptDef[] = [
         default: false,
         description: 'Build nothing: swap the live graph with graph-cache.prev and restart. Run again to undo.',
       },
+      {
+        name: 'expire-prev',
+        label: 'Only release the old rollback copy',
+        type: 'boolean',
+        apply: 'flag',
+        flag: '--expire-prev',
+        default: false,
+        description: 'Build nothing: delete graph-cache.prev if it is older than GRAPHHOPPER_PREV_KEEP_DAYS days and the live copy is serving.',
+      },
     ],
     source: 'scripts/rebuild-graphhopper.sh',
     notes:
@@ -1779,6 +1797,15 @@ export const SCRIPTS: ScriptDef[] = [
         flag: '--rollback',
         default: false,
         description: 'Build nothing: swap the live dataset with data.prev and restart. Run again to undo.',
+      },
+      {
+        name: 'expire-prev',
+        label: 'Only release the old rollback copy',
+        type: 'boolean',
+        apply: 'flag',
+        flag: '--expire-prev',
+        default: false,
+        description: 'Build nothing: delete data.prev if it is older than MOTIS_PREV_KEEP_DAYS days and the live copy is serving.',
       },
     ],
     source: 'scripts/rebuild-motis.sh',

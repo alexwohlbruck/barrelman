@@ -85,6 +85,9 @@ api.barrelman.dev {
 	# and callers spoof past the per-address limits; too low and everyone lands
 	# in one bucket, throttled as a single client. Both fail quietly.
 	import api_upstream
+	# A response that already carries Content-Encoding passes through as it
+	# is, so the tiles the API gzips itself are not compressed twice.
+	encode zstd gzip
 	import security_headers
 }
 

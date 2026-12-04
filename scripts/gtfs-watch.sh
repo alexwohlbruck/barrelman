@@ -42,6 +42,10 @@ if ! docker ps --format '{{.Names}}' | grep -q '^barrelman$'; then
   log "barrelman container not found — skipping"
   exit 0
 fi
+# Most nights no feed changed and nothing below rebuilds MOTIS, so the old
+# rollback dataset is released here once it is past its keep period.
+bash "$SCRIPT_DIR/rebuild-motis.sh" --expire-prev || true
+
 if [ -z "${TRANSITLAND_API_KEY:-}" ]; then
   log "TRANSITLAND_API_KEY not set — skipping"
   exit 0

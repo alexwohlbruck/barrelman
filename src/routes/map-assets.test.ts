@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test'
 import Elysia from 'elysia'
+import { cors } from '@elysiajs/cors'
 import { createMapAssetRoutes } from './map-assets'
 import { getGlyphs, parseGlyphRange, pickFont, VENDORED_FONTS } from '../services/map-assets.service'
 import { groupForPath } from '../billing/plans'
@@ -80,4 +81,20 @@ test('fonts, sprites and logos are not metered', () => {
   for (const path of ['/fonts/Noto Sans Regular/0-255.pbf', '/sprites/osm-bright.json', '/brand-logos/Q38076']) {
     expect(groupForPath(path)).toBeNull()
   }
+})
+
+describe('behind the CORS plugin', () => {
+  // The plugin stamps `Vary: *` on every request, which no cache will store.
+  const corsApp = new Elysia().use(cors({ credentials: false })).use(createMapAssetRoutes())
+
+  test('glyphs and sprites vary by encoding only, on a 200 and on a 304', async () => {
+    for (const path of ['/fonts/Noto%20Sans%20Bold/0-255.pbf', '/sprites/osm-bright.json']) {
+      const res = await corsApp.handle(new Request(`http://localhost${path}`, { headers: { origin: 'https://maps.example' } }))
+      expect([path, res.status, res.headers.get('vary')]).toEqual([path, 200, 'Accept-Encoding'])
+      const again = await corsApp.handle(
+        new Request(`http://localhost${path}`, { headers: { 'if-none-match': res.headers.get('etag')! } }),
+      )
+      expect([path, again.status, again.headers.get('vary')]).toEqual([path, 304, 'Accept-Encoding'])
+    }
+  })
 })

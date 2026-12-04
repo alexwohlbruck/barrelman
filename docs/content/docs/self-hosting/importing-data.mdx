@@ -187,6 +187,13 @@ early.
 `rebuild-motis.sh` regenerates the config from the `gtfs_feeds` table, clean-rebuilds the timetable *and* street graph together — an in-place incremental import can leave the stop-to-street match index stale, which silently breaks routing to every stop — and restarts the server. The previous dataset is kept at `/data/data.prev` and restored automatically if the import fails.
 </Callout>
 
+MOTIS aborts a whole import on one feed it cannot load. The rebuild leaves
+that feed out and tries again, and records it in `motis-bad-feeds.list` on the
+gtfs-data volume with its zip's size and modification time. Later rebuilds
+leave recorded feeds out from the start and say which. A feed is tried again
+when its zip changes or the MOTIS image does; delete the file to retry them
+all.
+
 Put `TRANSITLAND_API_KEY` in `.env` if you will refresh feeds regularly; it is already forwarded to `barrelman-ops` and to the API.
 
 #### Feed licences

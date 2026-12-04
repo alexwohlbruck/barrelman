@@ -141,6 +141,21 @@ async function runDdl(statements: string): Promise<void> {
   }
 }
 
+/** Guarded: the view only works where the server preloads the library, and an image without the extension must still start. */
+export const STAT_STATEMENTS_DDL = `
+  DO $stat$
+  BEGIN
+    IF position('pg_stat_statements' in current_setting('shared_preload_libraries')) > 0 THEN
+      CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_stat_statements not created: %', SQLERRM;
+  END $stat$;`
+
+export async function ensureStatStatements() {
+  await runDdl(STAT_STATEMENTS_DDL)
+}
+
 /**
  * Ensure the script_runs history table exists. Records one row per completed
  * console job so we can estimate runtime (ETA / progress bar) for future runs.

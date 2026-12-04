@@ -120,6 +120,13 @@ host it:
    the refs it moved from and to. If any of those checks fails, it puts the
    recorded refs back, restarts again and logs that too.
 
+7. After a deploy that passed, removes images from barrelman's own three
+   repositories that were built more than 14 days ago. It keeps the refs
+   `rollback.sh` restores, whatever Compose resolves the services to, and any
+   image a container still uses, whatever their age. `--prune-days` changes the
+   age and `--prune-days 0` turns it off. Images of the engines and other
+   services are left alone.
+
 `--services` takes any of `api`, `ops` and `db`. The default is `api,ops`,
 because `db` restarts Postgres. `--path` points at a deployment that isn't in
 `/opt/barrelman`.
@@ -470,6 +477,25 @@ Between rebuilds the volume holds two copies, the live one and `.prev`. During
 a rebuild it holds three. Keeping `.prev` costs a whole extra graph, 29 GB for
 a United States build, and the same again during the next rebuild. Budget for
 that when sizing the volume.
+
+A rollback copy is only useful for as long as it takes to notice a bad build,
+so each is deleted once it has been set aside for a number of days:
+`GRAPHHOPPER_PREV_KEEP_DAYS` (7), `MOTIS_PREV_KEEP_DAYS` (2) and
+`BASEMAP_PREV_KEEP_DAYS` (2, for `basemap.pmtiles.prev`). The check runs at the
+start of that engine's next rebuild, in the nightly OSM update and, for MOTIS,
+in the nightly GTFS check. It deletes nothing unless the live copy is complete
+and its server is answering, and never the copy a run has just set aside. Set a
+variable to `0` to keep that copy until the next rebuild replaces it. Run the
+check by hand with `--expire-prev`:
+
+```bash
+docker compose exec barrelman-ops bash scripts/rebuild-motis.sh --expire-prev
+```
+
+A dataset that is rebuilt every night always has a rollback copy younger than a
+day, so a keep period of a day or more never frees it. Use a fraction there:
+`MOTIS_PREV_KEEP_DAYS=0.5` lets the next OSM update or GTFS check release a
+copy that has served without trouble for 12 hours.
 
 On a small box, where the OSM volume shares one disk with Postgres and the
 extracts, or whenever the extra graph is not worth a rollback, delete `.prev`

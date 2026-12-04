@@ -211,3 +211,61 @@ describe('gh_route_candidates', () => {
     }
   })
 })
+
+describe('staged_prev_expiry', () => {
+  const DAY = 86400
+  const now = 1_800_000_000
+
+  it('expires a rollback copy past its keep period while the live dataset is healthy', () => {
+    expect(call('staged_prev_expiry', 2, now - 2 * DAY, now, 1)).toBe('expire')
+    expect(call('staged_prev_expiry', 7, now - 30 * DAY, now, 1)).toBe('expire')
+  })
+
+  it('keeps one still inside the period, including the one a run has just set aside', () => {
+    expect(call('staged_prev_expiry', 2, now - 2 * DAY + 1, now, 1)).toBe('keep')
+    expect(call('staged_prev_expiry', 2, now, now, 1)).toBe('keep')
+  })
+
+  it('keeps an old one when the live dataset is not healthy, since it may be the only good copy', () => {
+    expect(call('staged_prev_expiry', 2, now - 30 * DAY, now, 0)).toBe('keep')
+  })
+
+  it('is off at 0, unset or anything that is not a number', () => {
+    for (const days of [0, '', '0.0', 'never', '-1', '1.2.3']) {
+      expect(call('staged_prev_expiry', days, now - 30 * DAY, now, 1)).toBe('keep')
+    }
+  })
+
+  it('takes a fraction of a day', () => {
+    expect(call('staged_prev_expiry', 0.5, now - 13 * 3600, now, 1)).toBe('expire')
+    expect(call('staged_prev_expiry', 0.5, now - 11 * 3600, now, 1)).toBe('keep')
+  })
+
+  it('keeps when there is no rollback copy', () => {
+    expect(call('staged_prev_expiry', 2, 0, now, 1)).toBe('keep')
+  })
+})
+
+describe('motis_known_bad_feeds', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'motis-bad-feeds-'))
+  const saved = join(dir, 'saved')
+  const zips = join(dir, 'zips')
+  writeFileSync(saved, '# image sha256:abc\nf-broken 1200 1700000000\nf-fixed 800 1700000000\nf-gone 5 1700000000\n')
+
+  it('leaves out a feed whose zip is the one that failed, and retries one whose zip changed or is gone', () => {
+    writeFileSync(zips, 'f-ok 10 1700000000\nf-broken 1200 1700000000\nf-fixed 800 1700009999\n')
+    expect(call('motis_known_bad_feeds', saved, zips)).toBe('f-broken 1200 1700000000')
+  })
+
+  it('retries a feed whose zip changed size at the same mtime', () => {
+    writeFileSync(zips, 'f-broken 1201 1700000000\n')
+    expect(call('motis_known_bad_feeds', saved, zips)).toBe('')
+  })
+
+  it('is empty with no saved list', () => {
+    const none = join(dir, 'none')
+    writeFileSync(none, '')
+    writeFileSync(zips, 'f-broken 1200 1700000000\n')
+    expect(call('motis_known_bad_feeds', none, zips)).toBe('')
+  })
+})
