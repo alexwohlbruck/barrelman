@@ -168,8 +168,8 @@ refresh_views() {
   db_exec -i barrelman-db psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "SET client_min_messages = warning" -f - \
     < "$PROJECT_DIR/import/build-state-parts.sql" \
     || echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: state_parts rebuild failed; /route keeps the previous states. Run \"Build Route State Parts\"." >&2
-  # Road markings are off by default: a country's are built over days, and an
-  # update rebuilding cells meanwhile would compete with that build. Bridge
+  # Road markings are off by default: a country's take most of a day to build,
+  # and an update steps aside for that build until it is done. Bridge
   # decks are on: their queue only holds what was built, so this is minutes,
   # niced since it runs here beside the jobs ops serves.
   run_incremental ROAD_MARKINGS_INCREMENTAL 0 "road markings" "Update Road Markings" \

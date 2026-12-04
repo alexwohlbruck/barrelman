@@ -11,16 +11,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ## [Unreleased]
 
 
-### Added
-
-* The database records per-statement timing in `pg_stat_statements`, with block I/O time. Recreate `barrelman-db` to load it; the API creates the extension at its next start.
-* `BARRELMAN_DB_MAX_WORKER_PROCESSES`, `BARRELMAN_DB_MAX_PARALLEL_WORKERS` and `BARRELMAN_DB_TOAST_COMPRESSION` set the Postgres worker pool and TOAST compression.
-* Rollback copies of the routing graph, the MOTIS dataset and the basemap are deleted after `GRAPHHOPPER_PREV_KEEP_DAYS` (7), `MOTIS_PREV_KEEP_DAYS` (2) and `BASEMAP_PREV_KEEP_DAYS` (2) days, while the live copy is serving. `--expire-prev` on each rebuild script runs the check alone.
-* `scripts/deploy.sh` removes barrelman images built over 14 days ago after a successful deploy, keeping the ones `rollback.sh` restores. `--prune-days` changes or disables it.
-* Transit tiles under `/tiles/portolan` carry an `ETag` and answer `If-None-Match` with `304`.
-
 ### Changed
 
+* "Build Road Markings" builds several blocks at a time and carries on where it left off when stopped, so the whole US takes most of a day rather than several; `ROAD_MARKINGS_WORKERS` sets how many.
+* "Update Road Markings" rebuilds neighbouring cells together and several blocks at a time.
 * WAL and new TOAST values are compressed with lz4 by default. Set `BARRELMAN_DB_WAL_COMPRESSION=on` and `BARRELMAN_DB_TOAST_COMPRESSION=pglz` for the old behaviour.
 * A MOTIS rebuild remembers the feeds MOTIS could not load and leaves them out from the start until a feed's zip changes, instead of failing one import per feed every run.
 * A MOTIS rebuild with `MOTIS_STREET_ROUTING=gbfs` deletes its clipped extract once the build has read the repaired copy of it.
@@ -39,6 +33,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* "Build Road Markings" no longer fails after ten seconds when started from the console.
+* A junction GEOS cannot node no longer fails the road-markings build around it: its corner goes unfilled, and a cell that still cannot be built is reported on its own.
 * Tiles, TileJSON, styles, glyphs, sprites and brand logos no longer answer `Vary: *`, which stopped browsers and CDNs from caching them.
 * Console tasks that run SQL in the API (Post-import, Generate Codes, Generate Abbreviations, Rebuild Tsvectors, parent context, and the SQL-file tasks) no longer stop at the 10-second query timeout.
 * An index task interrupted mid-build no longer leaves an invalid index that later runs skip. Run **Build Map Detail Tile Indexes** again and it is rebuilt.
@@ -46,6 +42,14 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 * A feed that fails to download or import is no longer marked as up to date, so the next nightly check tries it again.
 * A MOTIS rebuild that fails after a GTFS update is retried on the next check, even when no feed has changed since.
 * A rate-limited or hung Transitland lookup no longer reads as "no update" for that feed, and the check fails outright when Transitland answers for no feed at all.
+
+### Added
+
+* The database records per-statement timing in `pg_stat_statements`, with block I/O time. Recreate `barrelman-db` to load it; the API creates the extension at its next start.
+* `BARRELMAN_DB_MAX_WORKER_PROCESSES`, `BARRELMAN_DB_MAX_PARALLEL_WORKERS` and `BARRELMAN_DB_TOAST_COMPRESSION` set the Postgres worker pool and TOAST compression.
+* Rollback copies of the routing graph, the MOTIS dataset and the basemap are deleted after `GRAPHHOPPER_PREV_KEEP_DAYS` (7), `MOTIS_PREV_KEEP_DAYS` (2) and `BASEMAP_PREV_KEEP_DAYS` (2) days, while the live copy is serving. `--expire-prev` on each rebuild script runs the check alone.
+* `scripts/deploy.sh` removes barrelman images built over 14 days ago after a successful deploy, keeping the ones `rollback.sh` restores. `--prune-days` changes or disables it.
+* Transit tiles under `/tiles/portolan` carry an `ETag` and answer `If-None-Match` with `304`.
 
 ## [0.10.69] - 2026-12-02
 

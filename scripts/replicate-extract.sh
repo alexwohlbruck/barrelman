@@ -456,6 +456,10 @@ SELECT :removed >= 1000 AND :added < :removed * :min_ratio AS shrunk \gset
 \i $PROJECT_DIR/import/detail-queue-table.sql
 \endif
 \if :queue_road_markings
+SELECT to_regprocedure('road_is_marked_way(jsonb)') IS NULL AS no_road_test \gset
+\if :no_road_test
+\i $PROJECT_DIR/import/road-marking-functions.sql
+\endif
 \i $PROJECT_DIR/import/queue-road-markings.sql
 \endif
 \if :queue_bridge_decks

@@ -652,7 +652,7 @@ within 14 m, and street lamps and billboards face the nearest carriageway within
 way in reach, and bins and bollards, have an empty `direction`.
 
 The road layers are tables built by the "Build Road Markings" console task
-(`import/generate-road-markings.sql`), which works out every road's lanes from
+(`import/build-road-markings.ts`), which works out every road's lanes from
 `lanes`, `lanes:forward`/`backward`, `lanes:both_ways`, `turn:lanes`, `width`,
 `cycleway:*` and `lane_markings`. `placement`, `placement:forward` and
 `placement:backward` say where the way runs across its lanes. Without them the
@@ -662,23 +662,33 @@ across it. Where the lane count changes from one way to the next, the next
 way keeps the kerb of the lanes that carry on, on the side that did not
 change, and widens or narrows on the other; the way after it eases back to the
 middle of the road. Lines ease across over the MUTCD taper length for the
-road's speed rather than jumping at the join. A scoped build reads two ways
-beyond its box along each road, so neighbouring boxes agree. A full build takes minutes
-for a city and about two days for the whole US, so a large install builds it
-area by area: run the script in a session that first creates `_rm_scope` with
-one box in it, and only that box is rebuilt and merged into the live tables,
-meeting its neighbours without a seam. The first box creates the tables if
-there are none yet.
+road's speed rather than jumping at the join. The task cuts the area into blocks of about 4,000 roads
+(`ROAD_MARKINGS_BLOCK_WAYS`), a few 2 km cells downtown and a hundred
+kilometres across in open country, and builds four of them at a time
+(`ROAD_MARKINGS_WORKERS`). Each block is built in its own session and merged
+into the live tables as it finishes, meeting its neighbours without a seam (a
+build reads two ways beyond its box along each road, so neighbouring blocks
+agree), so tiles keep serving and the map fills in as the run goes. The first
+block creates the tables if there are none yet. On six workers the whole US,
+14.5 million roads in about 9,000 blocks, takes most of a day. Give an area to
+build only that:
 
-```sql
-CREATE TEMP TABLE _rm_scope AS SELECT ST_MakeEnvelope(-81.0, 35.05, -80.65, 35.40, 4326) AS box;
-\i /app/import/generate-road-markings.sql
+```bash
+docker compose exec barrelman-ops bun run import/build-road-markings.ts --bbox -81.0,35.05,-80.65,35.40
 ```
 
-One build runs at a time, full or scoped: each holds an advisory lock, and one
-started meanwhile waits for it. A build sent as one transaction, as the console
-sends it or `psql -1` does, holds the lock for that transaction; one run
-statement by statement, as above, holds it until the file ends or psql exits.
+The plan is kept in `road_marking_blocks`, one row a block, so a run that is
+stopped carries on from the blocks left when it is started again (`--replan`
+starts over). A block that fails to build is quartered until the one cell that
+cannot be built is found. That cell keeps what it had, and is listed with its
+error when the run ends, which then exits 1.
+
+Underneath, each block is `import/generate-road-markings.sql` run in a session
+that first creates `_rm_scope` with one box in it, after
+`import/road-marking-functions.sql` has been installed once. Such scoped builds
+hold an advisory lock shared, so they run side by side. Run without a scope,
+the script rebuilds everything in one go into fresh tables and swaps them in,
+holding the lock alone; that suits a city, not a country.
 
 OSM Update can keep built areas current, but does not by default: turn on its
 "Update road markings" switch, or set `ROAD_MARKINGS_INCREMENTAL=1` for runs
@@ -686,11 +696,12 @@ started from a shell. Leave it off while a large area is still being built.
 With it on, each replication cycle queues the old and new outlines of the
 roads, crossings and signals it touched (`detail_dirty`), and
 `scripts/update-road-markings.sh` rebuilds the 2 km cells they fall in where
-road markings exist, up to `ROAD_MARKINGS_MAX_CELLS` cells a run. Areas nobody
+road markings exist, up to `ROAD_MARKINGS_MAX_CELLS` cells a run, neighbouring
+cells together and `ROAD_MARKINGS_WORKERS` blocks at a time. Areas nobody
 built are dropped from the queue, and nothing is queued on a database that
 never built road markings. A cell that fails to build is logged and skipped,
-and tried again on the next two runs before it is given up. While a full build
-runs, the update leaves the queue for the next run instead of waiting. A
+and tried again on the next two runs before it is given up. While "Build Road
+Markings" runs, the update leaves the queue for the next run instead of waiting. A
 failure here is reported and the rest of OSM Update carries on. Only a database
 without osm2pgsql's middle tables records what changed; one updated through
 `osm2pgsql-replication` needs a scoped rebuild by hand.

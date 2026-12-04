@@ -41,6 +41,7 @@ function sandbox() {
     exit 0
   `)
   writeFileSync(join(scripts, 'rebuild-motis.sh'), `
+    [ "$1" = --expire-prev ] && exit 0
     echo rebuild >> '${root}/calls'
     [ -e '${root}/rebuild-fails' ] && exit 1
     rm -f '${root}/pending'

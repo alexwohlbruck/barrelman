@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /**
@@ -8,13 +10,15 @@ import { join } from 'node:path'
 const LIB = join(import.meta.dir, 'bounded-jobs-lib.sh')
 
 function refresh(max: string, views: string[], fail: string[] = []) {
+  // Logged to a file: jobs writing at once to the pipe Bun hands the script can lose a line.
+  const log = join(mkdtempSync(join(tmpdir(), 'bounded-')), 'log')
   const script = `set -euo pipefail; . '${LIB}'
-    refresh() { echo "start $1"; sleep 0.2; echo "end $1"; case " $FAIL " in *" $1 "*) return 1 ;; esac; }
+    refresh() { echo "start $1" >> "$LOG"; sleep 0.2; echo "end $1" >> "$LOG"; case " $FAIL " in *" $1 "*) return 1 ;; esac; }
     run_bounded '${max}' refresh ${views.join(' ')}
-    echo "failed:\${BOUNDED_FAILED[*]-}"`
-  const proc = Bun.spawnSync(['bash', '-c', script], { env: { ...process.env, FAIL: fail.join(' ') } })
+    echo "failed:\${BOUNDED_FAILED[*]-}" >> "$LOG"`
+  const proc = Bun.spawnSync(['bash', '-c', script], { env: { ...process.env, FAIL: fail.join(' '), LOG: log } })
   if (proc.exitCode !== 0) throw new Error(`exited ${proc.exitCode}: ${proc.stderr.toString()}`)
-  const lines = proc.stdout.toString().trim().split('\n')
+  const lines = readFileSync(log, 'utf8').trim().split('\n')
   let running = 0
   let peak = 0
   for (const line of lines) {
