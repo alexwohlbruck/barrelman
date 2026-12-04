@@ -333,7 +333,10 @@ async function ensureDetailViews() {
 }
 
 /** Layers stored as tables by `refresh_stored_layer` (import/create-detail-views.sql). */
-const STORED_LAYERS = ['buildings_3d', 'coaster_tracks']
+const STORED_LAYERS = [
+  'buildings_3d', 'coaster_tracks', 'parking_areas', 'street_trees', 'tree_rows', 'woods',
+  'object_lines', 'object_areas', 'golf_features', 'ski_features', 'sport_tracks',
+]
 
 /**
  * Fill the stored map layers that have nothing current to serve.

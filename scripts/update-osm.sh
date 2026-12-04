@@ -146,7 +146,8 @@ refresh_views() {
   fi
   local view
   for view in street_furniture sport_pitches indoor_features fixtures aboriginal_lands campus_labels \
-              coaster_tracks; do
+              street_trees parking_areas object_lines object_areas tree_rows woods \
+              golf_features ski_features sport_tracks coaster_tracks; do
     "$SCRIPT_DIR/refresh-view.sh" "$view" || derived_failed "the $view refresh"
   done
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] Refreshing station labels..."

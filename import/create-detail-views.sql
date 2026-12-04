@@ -165,8 +165,8 @@ CREATE INDEX IF NOT EXISTS aboriginal_lands_geom_idx ON aboriginal_lands USING G
 CREATE INDEX IF NOT EXISTS aboriginal_lands_label_idx ON aboriginal_lands USING GIST (label);
 
 -- Parking: the paved surface, as a polygon
-DROP VIEW IF EXISTS parking_areas CASCADE;
-CREATE VIEW parking_areas AS
+DROP VIEW IF EXISTS parking_areas_live;
+CREATE VIEW parking_areas_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        -- Multi-storey, underground and rooftop parking are not ground you can
@@ -176,6 +176,7 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type = 'area'
   AND tags->>'amenity' = 'parking';
+SELECT ensure_stored_layer('parking_areas', 'v1');
 
 -- Neighbourhood labels below z14, where the OpenMapTiles basemap has none.
 -- Label nodes only, as the basemap uses: area neighbourhoods are mostly
@@ -197,8 +198,8 @@ WHERE geom_type = 'point'
   AND name IS NOT NULL;
 
 -- Street trees: one node per tree, with whatever the surveyor recorded
-DROP VIEW IF EXISTS street_trees CASCADE;
-CREATE VIEW street_trees AS
+DROP VIEW IF EXISTS street_trees_live;
+CREATE VIEW street_trees_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, centroid,
        -- Which of the three families the model comes from. leaf_type is the one
@@ -220,11 +221,12 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type = 'point'
   AND tags->>'natural' = 'tree';
+SELECT ensure_stored_layer('street_trees', 'v1');
 
 -- Tree rows: an avenue is one line in OSM, not a tree per node. The client
 -- plants along it, so it takes the same attributes a single tree does.
-DROP VIEW IF EXISTS tree_rows CASCADE;
-CREATE VIEW tree_rows AS
+DROP VIEW IF EXISTS tree_rows_live;
+CREATE VIEW tree_rows_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        COALESCE(tags->>'leaf_type', '') as leaf_type,
@@ -239,6 +241,7 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type = 'line'
   AND tags->>'natural' = 'tree_row';
+SELECT ensure_stored_layer('tree_rows', 'v1');
 
 -- Woods that say what grows in them. The basemap's landcover carries only
 -- class/subclass, so a client planting a wood joins on the feature id instead:
@@ -248,8 +251,8 @@ WHERE geom_type = 'line'
 -- Only tagged woods are served — about one in five in the US. An untagged one
 -- has nothing to add to the basemap's polygon. `leaf_type` falls back to the
 -- legacy `wood=*`; `genus` to the first word of `species` or `taxon`.
-DROP VIEW IF EXISTS woods CASCADE;
-CREATE VIEW woods AS
+DROP VIEW IF EXISTS woods_live;
+CREATE VIEW woods_live AS
 SELECT (osm_id * 10 + CASE osm_type WHEN 'N' THEN 1 WHEN 'W' THEN 2 ELSE 3 END) as fid,
        geom,
        CASE
@@ -267,6 +270,7 @@ FROM geo_places
 WHERE geom_type = 'area'
   AND (tags->>'natural' = 'wood' OR tags->>'landuse' = 'forest')
   AND tags ?| array['leaf_type', 'wood', 'genus', 'species', 'taxon'];
+SELECT ensure_stored_layer('woods', 'v1');
 
 -- ─── Street furniture ────────────────────────────────────────────────────────
 --
@@ -506,8 +510,8 @@ CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (g
 -- tagged height in metres where there is one. `line` is a power line's own
 -- `line` tag, where `busbar` and `bay` mark wiring inside a substation, which
 -- stands on low gantries rather than towers.
-DROP VIEW IF EXISTS object_lines CASCADE;
-CREATE VIEW object_lines AS
+DROP VIEW IF EXISTS object_lines_live;
+CREATE VIEW object_lines_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE
@@ -525,13 +529,14 @@ WHERE geom_type IN ('line', 'area')
        OR (geom_type = 'line' AND tags->>'electrified' = 'contact_line'
            AND tags->>'railway' IN ('rail', 'light_rail', 'tram', 'narrow_gauge', 'subway')
            AND COALESCE(tags->>'tunnel', 'no') = 'no'));
+SELECT ensure_stored_layer('object_lines', 'v1');
 
 -- Areas and points a client plants with objects: solar arrays on the ground
 -- (rooftop ones have no roof height to stand on), flower beds, scrub, planted
 -- shrubbery, and single mapped shrubs. `kind` names it; `shape` carries a
 -- shrubbery's `shrubbery:shape`, since a clipped box reads nothing like a bush.
-DROP VIEW IF EXISTS object_areas CASCADE;
-CREATE VIEW object_areas AS
+DROP VIEW IF EXISTS object_areas_live;
+CREATE VIEW object_areas_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE
@@ -551,18 +556,18 @@ WHERE ((geom_type = 'area'
        OR (geom_type = 'point' AND tags->>'natural' = 'shrub'))
   AND COALESCE(tags->>'location', '') NOT IN ('roof', 'rooftop')
   AND COALESCE(tags->>'generator:place', '') <> 'roof';
+SELECT ensure_stored_layer('object_areas', 'v1');
 
 -- Golf course features (`golf=*`, and `disc_golf=*` holes and baskets):
 -- playing surfaces as areas, each hole's line from tee to green, and the pins.
 -- `kind` is the golf value (`heavy_rough` folds into `rough`). A hole also
 -- comes as a point at its tee, carrying `ref` and `par`, so a client labels it
--- once rather than once per tile the line crosses; `geo_places_golf_tee_idx`
--- and `geo_places_disc_golf_tee_idx` are what let the tile envelope find those
--- points. Disc golf tee pads are left out: the hole's start is its tee.
+-- once rather than once per tile the line crosses. Disc golf tee pads are left
+-- out: the hole's start is its tee.
 -- Cart paths and water hazards are left out: nearly all carry `highway=*` or
 -- `natural=water`, which the basemap already draws.
-DROP VIEW IF EXISTS golf_features CASCADE;
-CREATE VIEW golf_features AS
+DROP VIEW IF EXISTS golf_features_live;
+CREATE VIEW golf_features_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE WHEN tags->>'golf' = 'heavy_rough' THEN 'rough' ELSE tags->>'golf' END as kind,
@@ -599,6 +604,7 @@ SELECT osm_id * 4 + 3 as fid,
        NULLIF(tags->>'par', '') as par
 FROM geo_places
 WHERE geom_type = 'line' AND tags->>'disc_golf' = 'hole' AND tags->>'ref' <> '';
+SELECT ensure_stored_layer('golf_features', 'v1');
 
 -- Ski areas: `landuse=winter_sports` outlines, pistes and lift pylons. The
 -- lifts themselves are in the basemap's `transportation` layer already.
@@ -616,8 +622,8 @@ WHERE geom_type = 'line' AND tags->>'disc_golf' = 'hole' AND tags->>'ref' <> '';
 -- circle, blue square, black diamond) across North America, Oceania and China,
 -- Korea and Mongolia, `jp` in Japan, `eu` everywhere else, South America
 -- included.
-DROP VIEW IF EXISTS ski_features CASCADE;
-CREATE VIEW ski_features AS
+DROP VIEW IF EXISTS ski_features_live;
+CREATE VIEW ski_features_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE WHEN tags->>'type' = 'route' THEN
@@ -655,6 +661,7 @@ FROM geo_places
 WHERE ((geom_type = 'area' AND tags->>'landuse' = 'winter_sports')
        OR (geom_type = 'point' AND tags->>'aerialway' = 'pylon'))
   AND NOT tags ? 'piste:type';
+SELECT ensure_stored_layer('ski_features', 'v1');
 
 -- Running tracks: `leisure=track` for running or athletics, or with no sport,
 -- which is nearly always one. `kind` says how to draw it:
@@ -667,8 +674,8 @@ WHERE ((geom_type = 'area' AND tags->>'landuse' = 'winter_sports')
 --
 -- `lanes` is the tag where it is a plain count. `scale` is how many times
 -- longer a metre is on screen here than at 36°N, where clients size in metres.
-DROP VIEW IF EXISTS sport_tracks CASCADE;
-CREATE VIEW sport_tracks AS
+DROP VIEW IF EXISTS sport_tracks_live;
+CREATE VIEW sport_tracks_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, ST_Boundary(ST_ForcePolygonCCW(geom)) as geom,
        'oval' as kind,
@@ -688,6 +695,7 @@ FROM geo_places
 WHERE geom_type IN ('area', 'line') AND tags->>'leisure' = 'track'
   AND NOT (geom_type = 'area' AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom))
   AND COALESCE(split_part(tags->>'sport', ';', 1), 'running') IN ('running', 'athletics');
+SELECT ensure_stored_layer('sport_tracks', 'v1');
 
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.

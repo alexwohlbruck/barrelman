@@ -17,6 +17,15 @@ const SCHEMA = 'stored_layers_test'
 const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   buildings_3d: 'MATERIALIZED VIEW',
   coaster_tracks: 'VIEW',
+  parking_areas: 'VIEW',
+  street_trees: 'VIEW',
+  tree_rows: 'VIEW',
+  woods: 'VIEW',
+  object_lines: 'VIEW',
+  object_areas: 'VIEW',
+  golf_features: 'VIEW',
+  ski_features: 'VIEW',
+  sport_tracks: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -27,6 +36,11 @@ const line = (x: number, y: number, tags: Tags, name?: string): Feature =>
   ({ type: 'W', wkt: `LINESTRING(${x} ${y}, ${x + 0.001} ${y + 0.0005}, ${x + 0.002} ${y})`, tags, name })
 const area = (x: number, y: number, size: number, tags: Tags, type: 'W' | 'R' = 'W', name?: string): Feature =>
   ({ type, wkt: `POLYGON((${x} ${y}, ${x + size} ${y}, ${x + size} ${y + size}, ${x} ${y + size}, ${x} ${y}))`, tags, name })
+const ring = (x: number, y: number, size: number, tags: Tags): Feature => {
+  const [a, b] = [size / 4, (3 * size) / 4]
+  return { type: 'R', tags, wkt: `POLYGON((${x} ${y}, ${x + size} ${y}, ${x + size} ${y + size}, ${x} ${y + size}, ${x} ${y}),
+    (${x + a} ${y + a}, ${x + a} ${y + b}, ${x + b} ${y + b}, ${x + b} ${y + a}, ${x + a} ${y + a}))` }
+}
 
 // Scattered, so that insertion order is not already spatial order.
 const features: Feature[] = [
@@ -42,6 +56,68 @@ const features: Feature[] = [
   area(13.4, 52.5, 0.0005, { building: 'yes' }),
   area(151.2, -33.9, 0.0005, { building: 'yes', location: 'underground' }),
   area(-0.1, 51.5, 0.0005, { building: 'bridge', 'bridge:support': 'pier', height: '8' }),
+
+  area(-80.84, 35.22, 0.001, { amenity: 'parking', parking: 'multi-storey' }),
+  area(8.54, 47.37, 0.001, { amenity: 'parking' }),
+  point(8.54, 47.37, { amenity: 'parking' }),
+
+  point(-122.4, 37.77, { natural: 'tree', leaf_type: 'broadleaved', genus: 'Platanus', height: '12 m', denotation: 'avenue' }),
+  point(4.9, 52.37, { natural: 'tree' }),
+  point(-46.6, -23.5, { natural: 'tree', species: 'Tipuana tipu', circumference: '1.4' }),
+  line(4.9, 52.37, { natural: 'tree_row', taxon: 'Tilia', est_height: '9' }),
+  line(-122.4, 37.77, { natural: 'tree_row' }),
+
+  area(-123.1, 49.3, 0.01, { natural: 'wood', leaf_type: 'needleleaved' }),
+  area(10.7, 59.9, 0.01, { landuse: 'forest', wood: 'deciduous', species: 'Quercus robur' }, 'R'),
+  area(24.9, 60.2, 0.01, { natural: 'wood', leaf_type: 'unknown', taxon: 'Betula pendula' }),
+  area(-3.2, 55.9, 0.01, { natural: 'wood' }),
+
+  line(-80.84, 35.22, { barrier: 'fence', height: '1.8 m' }),
+  area(2.29, 48.86, 0.0005, { barrier: 'hedge', height: 'tall' }),
+  line(-95.4, 29.7, { power: 'line', line: 'busbar' }),
+  line(-95.5, 29.8, { power: 'minor_line' }),
+  area(-95.6, 29.9, 0.001, { power: 'line' }),
+  line(6.14, 46.2, { railway: 'tram', electrified: 'contact_line', line: 'main' }),
+  line(6.15, 46.21, { railway: 'subway', electrified: 'contact_line', tunnel: 'yes' }),
+  line(6.16, 46.22, { railway: 'rail', electrified: 'rail' }),
+
+  area(-115.1, 36.1, 0.002, { power: 'generator', 'generator:source': 'solar' }),
+  area(-115.2, 36.2, 0.002, { power: 'generator', 'generator:source': 'solar', location: 'roof' }),
+  area(-115.3, 36.3, 0.002, { power: 'plant', 'plant:source': 'solar', 'generator:place': 'roof' }),
+  area(-115.4, 36.4, 0.002, { power: 'plant', 'plant:source': 'solar' }),
+  area(-0.15, 51.51, 0.0002, { landuse: 'flowerbed' }),
+  area(-111.9, 33.4, 0.003, { natural: 'scrub' }),
+  area(-0.16, 51.52, 0.0002, { natural: 'shrubbery', 'shrubbery:shape': 'box' }),
+  point(-0.17, 51.53, { natural: 'shrub' }),
+  area(-0.18, 51.54, 0.0002, { natural: 'shrub' }),
+
+  area(-81.0, 35.0, 0.001, { golf: 'green' }),
+  area(-81.01, 35.0, 0.001, { golf: 'heavy_rough' }),
+  area(-81.02, 35.0, 0.001, { golf: 'clubhouse' }),
+  line(-81.0, 35.01, { golf: 'hole', ref: '3', par: '4' }),
+  line(-81.0, 35.02, { golf: 'hole' }),
+  point(-81.0, 35.03, { golf: 'pin' }),
+  line(-81.1, 35.01, { disc_golf: 'hole', ref: '5', par: '' }),
+  line(-81.1, 35.02, { disc_golf: 'hole' }),
+  point(-81.1, 35.03, { disc_golf: 'basket' }),
+  point(-81.1, 35.04, { disc_golf: 'tee' }),
+
+  line(-106.8, 39.2, { 'piste:type': 'downhill', 'piste:difficulty': 'Easy', 'piste:name': 'Ruthie', name: 'Way' }),
+  { ...line(-106.8, 39.2, { 'piste:type': 'downhill', type: 'route', route: 'piste' }), type: 'R' },
+  { ...line(-106.9, 39.3, { 'piste:type': 'nordic;hike', type: 'route', route: 'piste', 'piste:grooming': 'Classic;Skating' }), type: 'R' },
+  { ...line(-106.7, 39.4, { 'piste:type': 'nordic', type: 'route', route: 'ski' }), type: 'R' },
+  area(140.8, 42.8, 0.002, { 'piste:type': 'nordic', 'piste:grooming': ' Backcountry ' }),
+  area(138.5, 36.7, 0.002, { 'piste:type': 'downhill', area: 'yes', 'piste:difficulty': 'insane' }),
+  area(11.0, 47.4, 0.002, { 'piste:type': 'yes' }, 'R'),
+  area(-106.8, 39.2, 0.02, { landuse: 'winter_sports' }),
+  area(-106.5, 39.1, 0.02, { landuse: 'winter_sports', 'piste:type': 'downhill' }),
+  point(-106.8, 39.21, { aerialway: 'pylon' }),
+
+  area(-71.1, 42.37, 0.001, { leisure: 'track', sport: 'athletics', lanes: '8' }),
+  area(-71.2, 42.38, 0.0002, { leisure: 'track' }),
+  ring(-71.3, 42.39, 0.001, { leisure: 'track', sport: 'running;athletics', lanes: 'eight' }),
+  line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
+  area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
