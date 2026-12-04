@@ -186,10 +186,21 @@ rebuild_graphhopper() {
   fi
 }
 
+# Rollback copies past their keep period, each released only while its live
+# copy is serving. A rebuild does this for its own; this covers the nights
+# nothing is rebuilt.
+expire_rollback_copies() {
+  local script
+  for script in rebuild-graphhopper.sh rebuild-basemap.sh rebuild-motis.sh; do
+    bash "$SCRIPT_DIR/$script" --expire-prev || true
+  done
+}
+
 # Rebuild what reads region.osm.pbf, if the update moved it. Takes the extract's
 # mtime from before and after the update.
 rebuild_consumers() {
   local before="$1" after="$2"
+  expire_rollback_copies
   # A graph rebuild costs hours, a second graph's worth of disk and a second
   # JVM, so it is only worth doing when the extract it reads actually moved. Before the extract was patched above, this ran unconditionally and
   # rebuilt an identical graph on every replication run.

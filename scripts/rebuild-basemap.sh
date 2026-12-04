@@ -32,7 +32,16 @@ set -euo pipefail
 # optional basemap can never fail the import that called it. A render that
 # genuinely fails exits 1, matching rebuild-graphhopper.sh.
 #
+# Flags:
+#   --expire-prev           delete basemap.pmtiles.prev if it is past
+#                           BASEMAP_PREV_KEEP_DAYS and martin is answering on
+#                           the current archive; no render
+#
 # Environment:
+#   BASEMAP_PREV_KEEP_DAYS  days basemap.pmtiles.prev is kept after a swap
+#                           (default 2; 0 keeps it until the next render).
+#                           Checked by --expire-prev, and only acted on while
+#                           martin answers on the current archive
 #   BASEMAP_FORCE           build even when no basemap.pmtiles exists yet.
 #                           Off by default: an install that never opted into a
 #                           basemap should not silently acquire a nightly
@@ -101,6 +110,18 @@ LOCK_NAME=".basemap-rebuild.lock"
 STALE_LOCK_HOURS="${BASEMAP_STALE_LOCK_HOURS:-6}"
 
 log() { echo "[$(date '+%H:%M:%S')] [basemap] $*"; }
+
+# shellcheck source=staged-rebuild-lib.sh
+. "$(dirname "$0")/staged-rebuild-lib.sh"
+
+EXPIRE_ONLY=0
+PREV_KEEP_DAYS="${BASEMAP_PREV_KEEP_DAYS:-2}"
+for arg in "$@"; do
+  case "$arg" in
+    --expire-prev) EXPIRE_ONLY=1 ;;
+    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
 
 if ! docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER}\$"; then
   log "container '${CONTAINER}' not found — skipping rebuild"
@@ -193,6 +214,22 @@ if ! io_sh "mkdir /out/${LOCK_NAME}" >/dev/null 2>&1; then
   fi
 fi
 trap 'io_sh "rmdir /out/'"${LOCK_NAME}"'" >/dev/null 2>&1 || true' EXIT
+
+# The .prev archive's mtime is when it was set aside (the swap touches it).
+if [ "$EXPIRE_ONLY" = 1 ]; then
+  SINCE="$(io_sh "stat -c %Y /out/${BASEMAP_NAME}.prev 2>/dev/null || true" | tr -cd '0-9')"
+  if [ -n "$SINCE" ]; then
+    HEALTHY=0
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://${CONTAINER}:3000/health" 2>/dev/null) || true
+    if [ "${code:-000}" = "200" ] && io_sh "test -s /out/${BASEMAP_NAME}" >/dev/null 2>&1; then HEALTHY=1; fi
+    NOW="$(date +%s)"
+    if [ "$(staged_prev_expiry "$PREV_KEEP_DAYS" "$SINCE" "$NOW" "$HEALTHY")" = expire ]; then
+      log "removing ${BASEMAP_NAME}.prev: set aside $(( (NOW - SINCE) / 3600 ))h ago, past BASEMAP_PREV_KEEP_DAYS=${PREV_KEEP_DAYS}, and martin is answering"
+      io_sh "rm -f /out/${BASEMAP_NAME}.prev"
+    fi
+  fi
+  exit 0
+fi
 
 if ! io_sh "test -f /in/${PBF_NAME}" >/dev/null 2>&1; then
   log "${PBF_NAME} not present in ${IN_DIR} — nothing to render from, skipping"
@@ -306,7 +343,7 @@ log "[2/3] Swapping in the new archive (${NEW_SIZE} bytes)..."
 # half-written archive. The previous one is kept for a cycle, like MOTIS's
 # data.prev, so a bad render can be rolled back by hand.
 io_sh "set -e
-if [ -f /out/${BASEMAP_NAME} ]; then mv -f /out/${BASEMAP_NAME} /out/${BASEMAP_NAME}.prev; fi
+if [ -f /out/${BASEMAP_NAME} ]; then mv -f /out/${BASEMAP_NAME} /out/${BASEMAP_NAME}.prev; touch /out/${BASEMAP_NAME}.prev; fi
 mv -f /out/${STAGING_NAME} /out/${BASEMAP_NAME}"
 
 # The rename swaps the directory entry, not the inode martin already has open.
