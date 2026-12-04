@@ -296,15 +296,14 @@ FROM (
 ANALYZE _context_zone;
 
 CREATE TEMP TABLE _recontext AS
-SELECT DISTINCT c.id, true AS fresh FROM osm_replay.changed c
-UNION ALL
-SELECT DISTINCT p.id, false FROM _context_zone z
+SELECT c.id FROM osm_replay.changed c
+UNION
+SELECT p.id FROM _context_zone z
 JOIN geo_places p
   ON p.centroid && z.geom
  AND p.name IS NOT NULL
  AND ST_Intersects(z.geom, p.centroid)
-WHERE NOT ST_IsEmpty(z.geom)
-  AND NOT EXISTS (SELECT 1 FROM osm_replay.changed c WHERE c.id = p.id);
+WHERE NOT ST_IsEmpty(z.geom);
 CREATE INDEX ON _recontext (id);
 ANALYZE _recontext;
 
@@ -313,7 +312,7 @@ ANALYZE _recontext;
 -- points against it directly ran at about 160 rows a second. Only the
 -- boundaries whose box holds one of the rows are subdivided.
 CREATE TEMP TABLE _context_points AS
-SELECT p.id, p.centroid, r.fresh FROM _recontext r
+SELECT p.id, p.centroid FROM _recontext r
 JOIN geo_places p ON p.id = r.id AND p.name IS NOT NULL;
 CREATE INDEX ON _context_points USING gist (centroid);
 ANALYZE _context_points;
@@ -343,41 +342,46 @@ ANALYZE _boundary_pieces;
 -- Same result as resolve-parent-context.sql's passes: the address parts and
 -- the containing boundaries, smallest first; just the address when no boundary
 -- contains the row; NULL when it has neither.
-CREATE TEMP TABLE _context AS
-SELECT pt.id, pt.fresh, CASE
-    WHEN names.boundary_names IS NOT NULL OR p.address IS NOT NULL THEN trim(
-      coalesce(p.address->>'street', '') || ' ' ||
-      coalesce(p.address->>'city', '') || ' ' ||
-      coalesce(p.address->>'state', '') || ' ' ||
-      coalesce(p.address->>'postcode', '') || ' ' ||
-      coalesce(names.boundary_names, ''))
-  END AS parent_context
-FROM _context_points pt
-JOIN geo_places p ON p.id = pt.id
-LEFT JOIN (
-  SELECT poi_id, string_agg(bname, ' ' ORDER BY barea ASC, bname ASC) AS boundary_names
-  FROM (
-    SELECT DISTINCT pt2.id AS poi_id, b.id AS bid, b.name AS bname, b.area_m2 AS barea
-    FROM _context_points pt2
-    JOIN _boundary_pieces b ON ST_Contains(b.geom, pt2.centroid)
-  ) pieces
-  GROUP BY poi_id
-) names ON names.poi_id = pt.id;
+CREATE OR REPLACE FUNCTION pg_temp.context_of(address jsonb, boundary_names text)
+RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN boundary_names IS NOT NULL OR address IS NOT NULL THEN trim(
+    coalesce(address->>'street', '') || ' ' ||
+    coalesce(address->>'city', '') || ' ' ||
+    coalesce(address->>'state', '') || ' ' ||
+    coalesce(address->>'postcode', '') || ' ' ||
+    coalesce(boundary_names, ''))
+  END
+$$;
 
 -- ── Search document (rebuild-tsvectors.sql) ───────────────────────────────
 -- Written with parent_context, which it reads, so a row gets one new version
--- rather than two. A row the swap did not insert is only written when either
--- value comes out different: every write goes through all of the table's
--- indexes, and a state-sized zone holds millions of rows that still agree.
+-- rather than two. Only rows where either value comes out different are
+-- written: every write goes through all of the table's indexes, and a
+-- state-sized zone holds millions of rows that still agree. A row the swap
+-- inserted has no ts yet, so it always is.
 UPDATE geo_places p
-SET parent_context = c.parent_context,
-    ts = build_ts(p.osm_type, p.name, p.names, p.name_abbrev, p.categories, c.parent_context, p.tags)
-FROM _context c
-WHERE p.id = c.id
-  AND (c.fresh
-       OR p.parent_context IS DISTINCT FROM c.parent_context
-       OR p.ts IS DISTINCT FROM build_ts(p.osm_type, p.name, p.names, p.name_abbrev, p.categories, c.parent_context, p.tags));
+SET parent_context = pg_temp.context_of(p.address, sub.boundary_names),
+    ts = build_ts(p.osm_type, p.name, p.names, p.name_abbrev, p.categories,
+                  pg_temp.context_of(p.address, sub.boundary_names), p.tags)
+FROM (
+  SELECT pt.id, names.boundary_names
+  FROM _context_points pt
+  LEFT JOIN (
+    SELECT poi_id, string_agg(bname, ' ' ORDER BY barea ASC, bname ASC) AS boundary_names
+    FROM (
+      SELECT DISTINCT pt2.id AS poi_id, b.id AS bid, b.name AS bname, b.area_m2 AS barea
+      FROM _context_points pt2
+      JOIN _boundary_pieces b ON ST_Contains(b.geom, pt2.centroid)
+    ) pieces
+    GROUP BY poi_id
+  ) names ON names.poi_id = pt.id
+) sub
+WHERE p.id = sub.id
+  AND p.name IS NOT NULL
+  AND (p.parent_context IS DISTINCT FROM pg_temp.context_of(p.address, sub.boundary_names)
+       OR p.ts IS DISTINCT FROM build_ts(p.osm_type, p.name, p.names, p.name_abbrev, p.categories,
+                                         pg_temp.context_of(p.address, sub.boundary_names), p.tags));
 
 DROP TABLE _named_road_kinds, _touched_roads, _cleared, _redo_zone, _redo_roads,
   _new_intersections, _old_boundaries, _new_boundaries, _context_zone, _recontext,
-  _context_points, _boundary_pieces, _context;
+  _context_points, _boundary_pieces;
