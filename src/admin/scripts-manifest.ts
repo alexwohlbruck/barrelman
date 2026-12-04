@@ -294,6 +294,16 @@ export const SCRIPTS: ScriptDef[] = [
           'Refresh the buildings_3d view after the update. Hours on a country-sized import; turn off and schedule "Refresh 3D Buildings" weekly instead.',
       },
       {
+        name: 'VIEW_REFRESH_JOBS',
+        label: 'Views refreshed at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'VIEW_REFRESH_JOBS',
+        placeholder: 'blank = 3',
+        description:
+          'How many of the map’s stored views (3D buildings, furniture, pitches, indoor, fixtures, campus labels) refresh side by side after the update. Each is one query on one core; lower it on a small database server.',
+      },
+      {
         name: 'ROAD_MARKINGS_INCREMENTAL',
         label: 'Update road markings',
         type: 'boolean',
@@ -1092,7 +1102,7 @@ export const SCRIPTS: ScriptDef[] = [
     exec: { kind: 'internal', handler: 'sql:create-detail-indexes.sql' },
     source: 'import/create-detail-indexes.sql',
     notes:
-      'Built CONCURRENTLY, so tiles keep serving throughout. Each index scans the whole of geo_places — minutes apiece on a continental import. Safe to re-run; existing indexes are skipped.',
+      'Built CONCURRENTLY, so tiles keep serving throughout. Each index scans the whole of geo_places — minutes apiece on a continental import. Safe to re-run; existing indexes are skipped, and one an interrupted build left invalid is rebuilt.',
   },
   {
     id: 'route-hazard-indexes',

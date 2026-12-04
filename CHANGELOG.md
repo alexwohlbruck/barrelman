@@ -10,6 +10,19 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* OSM Update no longer rewrites every place inside a boundary whose relation was replaced by an identical one, such as a state that arrived broken one night and whole the next. Only places whose search context actually changes are written.
+* OSM Update refreshes the map's stored views three at a time. Set `VIEW_REFRESH_JOBS`, or "Views refreshed at once" in the console, to change that.
+* Without middle tables, each replication cycle reads the full extract three fewer times, from a relations-only copy kept beside it.
+* `geo_places_geom_type_idx` and `geo_places_osm_type_idx` are no longer built. Nothing read them; drop them from an existing database to get about 4 GB back on a US import.
+
+### Fixed
+
+* Console tasks that run SQL in the API (Post-import, Generate Codes, Generate Abbreviations, Rebuild Tsvectors, parent context, and the SQL-file tasks) no longer stop at the 10-second query timeout.
+* An index task interrupted mid-build no longer leaves an invalid index that later runs skip. Run **Build Map Detail Tile Indexes** again and it is rebuilt.
+* Refreshing `fixtures` and `campus_labels` no longer reads the whole of `geo_places`. Run **Build Map Detail Tile Indexes** once to build their indexes.
+
 ## [0.10.69] - 2026-12-02
 
 ### Added
