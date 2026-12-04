@@ -44,6 +44,19 @@ staged_disk_decision() {
   fi
 }
 
+# Whether a rollback copy has outlived its keep period. Only ever `expire`
+# while the live dataset is healthy: with the live one down, <dir>.prev may be
+# the only good copy. Days may be a fraction (0.5); 0 or empty keeps forever.
+# Prints `expire` or `keep`.
+#   $1 keep days   $2 when <dir>.prev was set aside, epoch seconds (0 = none)
+#   $3 now, epoch seconds   $4 live dataset healthy 1/0
+staged_prev_expiry() {
+  local days="${1:-0}" since="${2:-0}" now="${3:-0}" healthy="${4:-0}"
+  case "$days" in '' | *[!0-9.]* | *.*.*) echo keep; return ;; esac
+  if [ "$healthy" != 1 ] || [ "$since" -le 0 ]; then echo keep; return; fi
+  awk -v d="$days" -v s="$since" -v n="$now" 'BEGIN { print (d + 0 > 0 && n - s >= d * 86400) ? "expire" : "keep" }'
+}
+
 # Human-readable size for log lines.
 staged_human_kb() {
   local kb="${1:-0}"
@@ -162,6 +175,16 @@ motis_metrics_trips() {
   # `|| true`: the scripts run under pipefail, and a report with no noTrips
   # field must read as 0 trips, not abort the rebuild.
   { grep -oE '"noTrips": *[0-9]+' "$f" || true; } | grep -oE '[0-9]+$' | awk '{ s += $1 } END { print s + 0 }' || true
+}
+
+# The feeds an earlier import could not load whose ZIP is still the one that
+# failed, so they can be left out without paying for a failed import each.
+# A feed whose ZIP changed is not printed, and gets tried again.
+#   $1 saved list   $2 the ZIPs now; both "<feed id> <bytes> <mtime>" per line
+motis_known_bad_feeds() {
+  awk '/^#/ { next }
+    FILENAME == ARGV[1] { now[$1] = $2 " " $3; next }
+    ($1 in now) && now[$1] == $2 " " $3' "$2" "$1"
 }
 
 # Test routes for a GraphHopper graph: short hops from points spread over its

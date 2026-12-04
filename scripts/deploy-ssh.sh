@@ -13,8 +13,8 @@ run_remote() {
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   holder="${USER:-$(whoami)}@$(hostname)"
 
-  env_args="$(printf 'DEPLOY_PATH=%q DEPLOY_HOLDER=%q DEPLOY_FORCE=%q DEPLOY_TIMEOUT=%q DEPLOY_ALLOW_DEGRADED=%q' \
-    "$path" "$holder" "$force" "$timeout" "$degraded")"
+  env_args="$(printf 'DEPLOY_PATH=%q DEPLOY_HOLDER=%q DEPLOY_FORCE=%q DEPLOY_TIMEOUT=%q DEPLOY_ALLOW_DEGRADED=%q DEPLOY_PRUNE_DAYS=%q' \
+    "$path" "$holder" "$force" "$timeout" "$degraded" "${DEPLOY_PRUNE_DAYS:-}")"
   remote_args="$(printf '%q ' "$@")"
 
   # shellcheck disable=SC2029  # expanded locally on purpose: these are the args

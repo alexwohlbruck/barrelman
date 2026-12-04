@@ -87,6 +87,20 @@ const PORTOLAN_FEED_RE = /^[A-Za-z0-9_-]+$/
 const CORS = 'access-control-allow-origin'
 
 /**
+ * The CORS plugin answers every request with `Vary: *`, which no browser or
+ * shared cache will store. These responses are the same for every origin, so
+ * they vary only by the encoding a proxy in front may apply.
+ */
+const VARY = 'Accept-Encoding'
+
+function cacheableJson(set: { headers: Record<string, string | number> }) {
+  set.headers['content-type'] = 'application/json'
+  set.headers['cache-control'] = 'public, max-age=60'
+  set.headers[CORS] = '*'
+  set.headers['vary'] = VARY
+}
+
+/**
  * Whether the caller can read a gzipped tile. Deliberately lenient — this is a
  * token list, and `gzip;q=0` means "not gzip", which is the one case a plain
  * substring match gets wrong.
@@ -155,9 +169,7 @@ export function createTileRoutes(
           set.status = 404
           return { error: 'Portolan tile index not found' }
         }
-        set.headers['content-type'] = 'application/json'
-        set.headers['cache-control'] = 'public, max-age=60'
-        set.headers[CORS] = '*'
+        cacheableJson(set)
         return await file.text()
       },
       {
@@ -195,9 +207,7 @@ export function createTileRoutes(
           : ''
         tileJson.tiles = [`/tiles/portolan/${feed}/{z}/{x}/{y}.mvt${apiKey}`]
 
-        set.headers['content-type'] = 'application/json'
-        set.headers['cache-control'] = 'public, max-age=60'
-        set.headers[CORS] = '*'
+        cacheableJson(set)
         return JSON.stringify(tileJson)
       },
       {
@@ -231,9 +241,7 @@ export function createTileRoutes(
           set.status = 404
           return { error: 'Unknown portolan feed or no route index' }
         }
-        set.headers['content-type'] = 'application/json'
-        set.headers['cache-control'] = 'public, max-age=60'
-        set.headers[CORS] = '*'
+        cacheableJson(set)
         return await file.text()
       },
       {
@@ -270,9 +278,7 @@ export function createTileRoutes(
           set.status = 404
           return { error: 'Unknown portolan feed or no stop index' }
         }
-        set.headers['content-type'] = 'application/json'
-        set.headers['cache-control'] = 'public, max-age=60'
-        set.headers[CORS] = '*'
+        cacheableJson(set)
         return await file.text()
       },
       {
@@ -304,9 +310,7 @@ export function createTileRoutes(
           set.status = 404
           return { error: 'Unknown portolan feed or no style manifest' }
         }
-        set.headers['content-type'] = 'application/json'
-        set.headers['cache-control'] = 'public, max-age=60'
-        set.headers[CORS] = '*'
+        cacheableJson(set)
         return await file.text()
       },
       {
@@ -323,7 +327,7 @@ export function createTileRoutes(
     )
     .get(
       '/portolan/:feed/:z/:x/:y',
-      async ({ params, set }) => {
+      async ({ params, headers, set }) => {
         const { feed, z, x, y } = params
         if (!PORTOLAN_FEED_RE.test(feed) || !Z_RE.test(z) || !XY_RE.test(x) || !Y_RE.test(y)) {
           set.status = 400
@@ -338,15 +342,22 @@ export function createTileRoutes(
         if (!(await file.exists())) {
           return new Response(null, {
             status: 204,
-            headers: { 'cache-control': 'public, max-age=3600', [CORS]: '*' },
+            headers: { 'cache-control': 'public, max-age=3600', [CORS]: '*', vary: VARY },
           })
         }
 
-        // Portolan writes raw (uncompressed) MVT — no Content-Encoding to
-        // forward. Elysia may compress on the way out if the client accepts it.
+        // Portolan writes raw (uncompressed) MVT; a proxy in front compresses it.
         set.headers['content-type'] = 'application/x-protobuf'
         set.headers['cache-control'] = 'public, max-age=3600'
         set.headers[CORS] = '*'
+        set.headers['vary'] = VARY
+        // Weak: a sync rewrites a tile it changes, and the proxy may encode the bytes.
+        const etag = `W/"${file.size.toString(36)}-${Math.floor(file.lastModified).toString(36)}"`
+        set.headers['etag'] = etag
+        if (etagMatches(headers['if-none-match'], etag)) {
+          set.status = 304
+          return null
+        }
         return file
       },
       {
@@ -360,7 +371,7 @@ export function createTileRoutes(
           tags: ['Tiles'],
           summary: 'Portolan corrected-geometry tile',
           description:
-            'Serves a static MVT tile from the portolan pyramid. 204 for tiles inside the pyramid with no features.\n\nFrom zoom 13, a `ribbons` feature riding a bridge deck or running through a tunnel carries an `elevation` property, in the format the Martin proxy describes for `bicycle_ways`, and a station, stop mark or route bullet on one carries its height. Heights are written into the pyramid when it is built.',
+            'Serves a static MVT tile from the portolan pyramid. 204 for tiles inside the pyramid with no features. Each tile carries a weak `ETag`; send it back as `If-None-Match` to get a bodyless `304` while the tile is unchanged.\n\nFrom zoom 13, a `ribbons` feature riding a bridge deck or running through a tunnel carries an `elevation` property, in the format the Martin proxy describes for `bicycle_ways`, and a station, stop mark or route bullet on one carries its height. Heights are written into the pyramid when it is built.',
         },
       },
     )
@@ -382,9 +393,7 @@ export function createTileRoutes(
         }
         try {
           const json = await tileJsons.tileJson(source, urlKeyFor(headers, query))
-          set.headers['content-type'] = 'application/json'
-          set.headers['cache-control'] = 'public, max-age=60'
-          set.headers[CORS] = '*'
+          cacheableJson(set)
           return json
         } catch (error) {
           if (error instanceof TileJsonError) {
@@ -458,7 +467,7 @@ export function createTileRoutes(
          * a shared cache must not hand a gzipped tile to a client that cannot
          * read it.
          */
-        set.headers['vary'] = 'Accept-Encoding'
+        set.headers['vary'] = VARY
         const raw = new Uint8Array(await response.arrayBuffer())
         const arrivedGzipped = raw[0] === 0x1f && raw[1] === 0x8b
         const gzipOk = acceptsGzip(headers['accept-encoding'])

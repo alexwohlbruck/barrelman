@@ -73,7 +73,7 @@ run('tunnel cuts', () => {
     for (const [id, wkt, tags] of ways)
       await sql`INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type)
         VALUES (${'way/' + id}, 'W', ${id}, ${[`highway/${tags.highway}`]}, ${sql.json(tags)}, ST_GeomFromText(${wkt}, 4326), 'line')`
-    await buildArea(sql, hill(), AREA)
+    await buildArea(sql, [hill(), hill()], AREA)
   }, 60_000)
 
   afterAll(async () => {
@@ -98,7 +98,7 @@ run('tunnel cuts', () => {
 
   test('builds the same cuts again in place', async () => {
     const before = await cuts()
-    await buildArea(sql, hill(), AREA)
+    await buildArea(sql, [hill(), hill()], AREA)
     expect(await cuts()).toEqual(before)
   }, 60_000)
 
@@ -125,7 +125,7 @@ run('tunnel cuts', () => {
       expect(row.lng).toBeCloseTo(-80.8335, 4)
       const incremental = await cuts()
       await sql`TRUNCATE tunnel_cuts`
-      await buildArea(sql, hill(), AREA)
+      await buildArea(sql, [hill(), hill()], AREA)
       expect(await cuts()).toEqual(incremental)
     }, 60_000)
   })

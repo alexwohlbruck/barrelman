@@ -44,15 +44,19 @@ run('buildings_3d part overlaps', () => {
   beforeAll(async () => {
     sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
     const ddl = file('create-detail-views.sql')
-    const start = ddl.indexOf('-- ─── 3D buildings')
+    const section = (title: string) => {
+      const start = ddl.indexOf(`-- ─── ${title}`)
+      return ddl.slice(start, ddl.indexOf('-- ─── ', start + 1))
+    }
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE; CREATE SCHEMA ${SCHEMA};
       CREATE TABLE geo_places (id text, osm_type char(1), osm_id bigint, tags jsonb,
         geom geometry(Geometry, 4326), geom_type text);
-      ${ddl.slice(start, ddl.indexOf('-- ─── ', start + 1))}`)
+      ${section('Stored layers')}
+      ${section('3D buildings')}`)
     for (const [id, wkt, tags] of shapes)
       await sql`INSERT INTO geo_places (id, osm_type, osm_id, tags, geom, geom_type)
         VALUES (${'way/' + id}, 'W', ${id}, ${sql.json(tags)}, ST_GeomFromText(${wkt}, 4326), 'area')`
-    await sql`REFRESH MATERIALIZED VIEW buildings_3d`
+    await sql`SELECT refresh_stored_layer('buildings_3d')`
   }, 60_000)
 
   afterAll(async () => {

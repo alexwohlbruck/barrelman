@@ -19,6 +19,7 @@ import {
   text,
   char,
   bigint,
+  boolean,
   integer,
   doublePrecision,
   jsonb,
@@ -88,6 +89,10 @@ export const gtfsFeeds = pgTable(
     licenseAttributionText: text('license_attribution_text'),
     licenseAttributionInstructions: text('license_attribution_instructions'),
     licenseFetchedAt: timestamp('license_fetched_at', { withTimezone: true }),
+    feedVersionSha: text('feed_version_sha'),
+    feedVersionFetchedAt: timestamp('feed_version_fetched_at', { withTimezone: true }),
+    /** Imported since the MOTIS dataset was last rebuilt. */
+    motisPending: boolean('motis_pending').notNull().default(false),
   },
 )
 

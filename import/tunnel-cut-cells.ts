@@ -118,9 +118,10 @@ const envelope = (sql: Sql, [w, s, e, n]: UnitBox) =>
 /** Cuts per INSERT. */
 const INSERT_BATCH = 500
 
-/** Rebuilds the cuts anchored in `boxes`; how many it stored. */
-export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], tunnels?: Way[]): Promise<number> {
-  const cuts = await cutsIn(sql, dem, boxes, tunnels)
+type AnchoredCut = Awaited<ReturnType<typeof cutsIn>>[number]
+
+/** Swaps `cuts` in for those anchored in `boxes`. */
+export async function storeCuts(sql: Sql, boxes: UnitBox[], cuts: AnchoredCut[]): Promise<void> {
   await sql.begin(async rawTx => {
     const tx = rawTx as unknown as Sql
     for (const [w, s, e, n] of boxes)
@@ -144,6 +145,12 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], tunnels
           geom = EXCLUDED.geom, updated_at = now()`
     }
   })
+}
+
+/** Rebuilds the cuts anchored in `boxes`; how many it stored. */
+export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], tunnels?: Way[]): Promise<number> {
+  const cuts = await cutsIn(sql, dem, boxes, tunnels)
+  await storeCuts(sql, boxes, cuts)
   return cuts.length
 }
 

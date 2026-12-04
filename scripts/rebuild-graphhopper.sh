@@ -31,6 +31,9 @@ set -euo pipefail
 #
 # Flags:
 #   --rollback          swap back to graph-cache.prev and restart; no build
+#   --expire-prev       delete graph-cache.prev if it is past
+#                       GRAPHHOPPER_PREV_KEEP_DAYS and the live graph is
+#                       serving; no build
 #   --force             rebuild even if the graph matches the extract (also
 #                       FORCE_REBUILD=1), e.g. after a graphhopper-config.yml change
 #   --verify-route      start a trial server on the new graph and route through
@@ -54,6 +57,11 @@ set -euo pipefail
 #   GRAPHHOPPER_VERIFY_ROUTE       auto (default) | 1 | 0, as the flags above
 #   GRAPHHOPPER_VERIFY_MIN_RAM_GB  auto runs the trial server only on a host
 #                                  with at least this much RAM (default 48)
+#   GRAPHHOPPER_PREV_KEEP_DAYS     days graph-cache.prev is kept after it is set
+#                                  aside (default 7; 0 keeps it until the next
+#                                  rebuild replaces it). Checked at the start of
+#                                  a rebuild and by --expire-prev, and only
+#                                  acted on while the live graph is serving
 #
 # Memory: by default the serving container is stopped for the build, so only
 # one GraphHopper JVM is in memory and routing is down for the build, as it
@@ -93,14 +101,17 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 log() { echo "[$(date '+%H:%M:%S')] [graphhopper] $*"; }
 
 ROLLBACK=0
+EXPIRE_ONLY=0
 FORCE_STOP=0
 ALLOW_SMALLER=0
+PREV_KEEP_DAYS="${GRAPHHOPPER_PREV_KEEP_DAYS:-7}"
 ALONGSIDE="${GRAPHHOPPER_BUILD_ALONGSIDE:-false}"
 VERIFY="${GRAPHHOPPER_VERIFY_ROUTE:-auto}"
 FORCE="${FORCE_REBUILD:-0}"
 for arg in "$@"; do
   case "$arg" in
     --rollback) ROLLBACK=1 ;;
+    --expire-prev) EXPIRE_ONLY=1 ;;
     --force) FORCE=1 ;;
     --verify-route) VERIFY=1 ;;
     --no-verify-route) VERIFY=0 ;;
@@ -182,8 +193,26 @@ swap_prev() {
     fi
     if [ -d $GRAPH ]; then mv $GRAPH $GRAPH.swap; fi
     mv $GRAPH.prev $GRAPH
-    if [ -d $GRAPH.swap ]; then mv $GRAPH.swap $GRAPH.prev; fi"
+    if [ -d $GRAPH.swap ]; then mv $GRAPH.swap $GRAPH.prev; touch $GRAPH.prev; fi"
 }
+
+# graph-cache.prev's mtime is when it was set aside (the swap touches it).
+expire_prev() {
+  local since now healthy=0
+  since="$(vol_sh "stat -c %Y /data/$GRAPH.prev 2>/dev/null || true" | tr -cd '0-9')"
+  [ -n "$since" ] || return 0
+  now="$(date +%s)"
+  if vol_sh "$complete_sh; complete /data/$GRAPH" && gh_serving; then healthy=1; fi
+  if [ "$(staged_prev_expiry "$PREV_KEEP_DAYS" "$since" "$now" "$healthy")" = expire ]; then
+    log "removing $GRAPH.prev: set aside $(( (now - since) / 86400 )) day(s) ago, past GRAPHHOPPER_PREV_KEEP_DAYS=$PREV_KEEP_DAYS, and the live graph is serving"
+    vol_sh "rm -rf /data/$GRAPH.prev"
+  fi
+}
+
+if [ "$EXPIRE_ONLY" = 1 ]; then
+  expire_prev
+  exit 0
+fi
 
 # ── --rollback ───────────────────────────────────────────────────────────────
 if [ "$ROLLBACK" = 1 ]; then
@@ -259,6 +288,7 @@ if [ "$(basename "$PBF")" = region-walk.osm.pbf ]; then
 fi
 
 log "[1/4] Checking disk and memory..."
+expire_prev
 CURRENT_KB="$(size_kb "$GRAPH")"; CURRENT_KB="${CURRENT_KB:-0}"
 PREV_KB="$(size_kb "$GRAPH.prev")"; PREV_KB="${PREV_KB:-0}"
 PBF_KB="$(vol_sh "du -sk $PBF 2>/dev/null | cut -f1" | tr -cd '0-9')"; PBF_KB="${PBF_KB:-0}"
@@ -518,7 +548,7 @@ docker stop "$CONTAINER" >/dev/null 2>&1 || true
 # so it never overwrites a good .prev. /data/default-gh is where the image
 # writes when -o is missing; nothing reads it.
 vol_sh "set -e; $complete_sh; cd /data
-  if [ -d $GRAPH ] && complete $GRAPH; then rm -rf $GRAPH.prev; mv $GRAPH $GRAPH.prev
+  if [ -d $GRAPH ] && complete $GRAPH; then rm -rf $GRAPH.prev; mv $GRAPH $GRAPH.prev; touch $GRAPH.prev
   else rm -rf $GRAPH; fi
   mv $GRAPH.next $GRAPH
   rm -rf default-gh"

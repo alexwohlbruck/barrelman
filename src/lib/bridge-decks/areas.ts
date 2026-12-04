@@ -1,6 +1,7 @@
 /**
  * Which areas a bridge deck run covers, and the cells it works through.
  */
+import type postgres from 'postgres'
 import type { Bbox, ResolvedRegions } from '../../config/regions'
 import { toUnits, unitBox, type UnitBox } from './grid'
 
@@ -47,4 +48,25 @@ export function cellsCovering(areas: Bbox[], size: number): UnitBox[] {
         cells.set(`${x},${y}`, [x * unit, y * unit, (x + 1) * unit, (y + 1) * unit])
   }
   return [...cells.values()]
+}
+
+/** Cells of a grid of `size` degrees a side counted from `origin`: columns and rows `from` to `to`, both included. */
+export type CellRange = { origin: [number, number]; size: number; from: [number, number]; to: [number, number] }
+
+/**
+ * The cells of `range` that the bounding box of a row of `rows` (a query
+ * giving `geom`) meets, as [column, row], in order. One pass over the rows, so
+ * a run over a wide area never asks an empty cell what it holds.
+ */
+export async function occupiedCells(sql: postgres.Sql, rows: postgres.PendingQuery<postgres.Row[]>, { origin: [x, y], size, from, to }: CellRange): Promise<Array<[number, number]>> {
+  // A hair wider than a row's own cells, so one on an edge is in the cell beside it too, as `&&` has it.
+  const found = await sql<Array<{ i: number; j: number }>>`
+    SELECT DISTINCT i, j
+    FROM (${rows}) r
+    CROSS JOIN LATERAL generate_series(GREATEST(floor((ST_XMin(r.geom) - ${x}::float8) / ${size}::float8 - 1e-9)::int, ${from[0]}::int),
+                                       LEAST(floor((ST_XMax(r.geom) - ${x}::float8) / ${size}::float8 + 1e-9)::int, ${to[0]}::int)) AS i
+    CROSS JOIN LATERAL generate_series(GREATEST(floor((ST_YMin(r.geom) - ${y}::float8) / ${size}::float8 - 1e-9)::int, ${from[1]}::int),
+                                       LEAST(floor((ST_YMax(r.geom) - ${y}::float8) / ${size}::float8 + 1e-9)::int, ${to[1]}::int)) AS j
+    ORDER BY i, j`
+  return found.map(r => [r.i, r.j])
 }

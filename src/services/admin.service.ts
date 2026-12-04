@@ -1,23 +1,26 @@
-import { db, maintenanceConnection } from '../db'
+import { db } from '../db'
 import { buildSearchLexicon } from '../lib/search-enrichment'
+import { readImportSql, withMaintenanceConnection } from '../lib/maintenance-sql'
 import { sql } from 'drizzle-orm'
-import { readFileSync } from 'fs'
-import { join } from 'path'
 
-const IMPORT_DIR = join(import.meta.dir, '../../import')
+/** How long `statements` took on a maintenance connection: each is a whole-table pass, minutes on a country. */
+async function timed(statements: string): Promise<number> {
+  const start = performance.now()
+  await withMaintenanceConnection((client) => client.unsafe(statements))
+  return Math.round(performance.now() - start)
+}
 
 /** Run a named SQL file from the import/ directory and return timing + notices. */
 async function runSqlFile(filename: string): Promise<{ file: string; durationMs: number; notices: string[] }> {
-  const path = join(IMPORT_DIR, filename)
-  const content = readFileSync(path, 'utf-8')
-  const notices: string[] = []
-
-  const start = performance.now()
-  await db.execute(sql.raw(content))
-  const durationMs = Math.round(performance.now() - start)
-
-  return { file: filename, durationMs, notices }
+  return { file: filename, durationMs: await timed(readImportSql(filename)), notices: [] }
 }
+
+const REBUILD_TSVECTORS = `
+  UPDATE geo_places
+  SET ts = build_ts(osm_type, name, names, name_abbrev, categories, parent_context, tags)
+  WHERE name IS NOT NULL
+    AND ts IS DISTINCT FROM build_ts(osm_type, name, names, name_abbrev, categories, parent_context, tags)
+`
 
 export interface AdminTaskResult {
   task: string
@@ -58,14 +61,7 @@ export async function runResolveParentContextIncremental(): Promise<AdminTaskRes
  * GIN index.
  */
 export async function runRebuildTsvectors(): Promise<AdminTaskResult> {
-  const start = performance.now()
-  await db.execute(sql`
-    UPDATE geo_places
-    SET ts = build_ts(osm_type, name, names, name_abbrev, categories, parent_context, tags)
-    WHERE name IS NOT NULL
-      AND ts IS DISTINCT FROM build_ts(osm_type, name, names, name_abbrev, categories, parent_context, tags)
-  `)
-  const durationMs = Math.round(performance.now() - start)
+  const durationMs = await timed(REBUILD_TSVECTORS)
   return { task: 'rebuild-tsvectors', steps: [{ file: 'inline', durationMs, notices: [] }], totalMs: durationMs }
 }
 
@@ -76,20 +72,14 @@ export async function runRebuildTsvectors(): Promise<AdminTaskResult> {
  */
 export async function runBuildSearchLexicon(): Promise<AdminTaskResult> {
   const start = performance.now()
-  const conn = maintenanceConnection()
-  try {
-    await buildSearchLexicon(conn)
-  } finally {
-    await conn.end({ timeout: 5 })
-  }
+  await withMaintenanceConnection(buildSearchLexicon)
   const durationMs = Math.round(performance.now() - start)
   return { task: 'build-search-lexicon', steps: [{ file: 'build-search-lexicon.sql', durationMs, notices: [] }], totalMs: durationMs }
 }
 
 /** Generate codes from OSM tags (IATA, ICAO, ref, short_name, abbreviation, alt_name). */
 export async function runGenerateCodes(): Promise<AdminTaskResult> {
-  const start = performance.now()
-  await db.execute(sql.raw(`
+  const durationMs = await timed(`
     UPDATE geo_places
     SET codes = sub.codes
     FROM (
@@ -117,15 +107,13 @@ export async function runGenerateCodes(): Promise<AdminTaskResult> {
     ) sub
     WHERE geo_places.id = sub.id
       AND (geo_places.codes IS NULL OR geo_places.codes <> sub.codes);
-  `))
-  const durationMs = Math.round(performance.now() - start)
+  `)
   return { task: 'generate-codes', steps: [{ file: 'inline', durationMs, notices: [] }], totalMs: durationMs }
 }
 
 /** Generate abbreviations for multi-word Latin-script names. */
 export async function runGenerateAbbreviations(): Promise<AdminTaskResult> {
-  const start = performance.now()
-  await db.execute(sql.raw(`
+  const durationMs = await timed(`
     UPDATE geo_places
     SET name_abbrev = sub.abbrev
     FROM (
@@ -151,8 +139,7 @@ export async function runGenerateAbbreviations(): Promise<AdminTaskResult> {
       HAVING count(*) >= 2
     ) sub
     WHERE geo_places.id = sub.id;
-  `))
-  const durationMs = Math.round(performance.now() - start)
+  `)
   return { task: 'generate-abbreviations', steps: [{ file: 'inline', durationMs, notices: [] }], totalMs: durationMs }
 }
 
@@ -180,14 +167,7 @@ export async function runFullMigration(onPhase?: (msg: string) => void): Promise
   // populated). resolve-parent-context.sql already wrote ts for the rows it
   // touched, so the guard below makes this a verification pass over those.
   onPhase?.('[5/5] Rebuild tsvectors')
-  const tsStart = performance.now()
-  await db.execute(sql`
-    UPDATE geo_places
-    SET ts = build_ts(osm_type, name, names, name_abbrev, categories, parent_context, tags)
-    WHERE name IS NOT NULL
-      AND ts IS DISTINCT FROM build_ts(osm_type, name, names, name_abbrev, categories, parent_context, tags)
-  `)
-  steps.push({ file: 'rebuild-tsvectors', durationMs: Math.round(performance.now() - tsStart), notices: [] })
+  steps.push({ file: 'rebuild-tsvectors', durationMs: await timed(REBUILD_TSVECTORS), notices: [] })
 
   return { task: 'full-migration', steps, totalMs: Math.round(performance.now() - start) }
 }

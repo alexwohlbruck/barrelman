@@ -158,6 +158,9 @@ case "$args" in
       n=$(( $(cat "$FAKE/crashloop-$s") + 1 )); echo "$n" > "$FAKE/crashloop-$s"; echo "$n t$n"
     else echo "0 t0"; fi ;;
   "inspect -f {{.Image}} "*) echo sha256:img ;;
+  "image ls "*) [ -e "$FAKE/images" ] && awk -v r="$__{args##* }" '$2 == r { print $1, $2, $3 }' "$FAKE/images" ;;
+  "image inspect -f {{.Id}} "*) [ -e "$FAKE/images" ] && awk -v r="$__{args##* }" '$2 ":" $3 == r { print $1 }' "$FAKE/images" ;;
+  "image inspect -f {{.Created}} "*) [ -e "$FAKE/images" ] && awk -v i="$__{args##* }" '$1 == i { print $4; exit }' "$FAKE/images" ;;
   "image inspect"*) echo "alexwohlbruck/barrelman@sha256:old"; echo "alexwohlbruck/barrelman-ops@sha256:oldops" ;;
 esac
 exit 0
@@ -183,7 +186,7 @@ describe.skipIf(!REAL_DOCKER)('deploy against a fake docker', () => {
     }
   }
 
-  function deploy(services = 'api,ops') {
+  function deploy(services = 'api,ops', env: Record<string, string> = {}) {
     const res = Bun.spawnSync(['bash', SCRIPT, 'deploy', '0.10.39', services], {
       cwd: dir,
       env: {
@@ -195,6 +198,7 @@ describe.skipIf(!REAL_DOCKER)('deploy against a fake docker', () => {
         DEPLOY_HOLDER: 'me@laptop',
         DEPLOY_TIMEOUT: '1',
         DEPLOY_STABLE_SECONDS: '0',
+        ...env,
       },
     })
     return {
@@ -253,6 +257,44 @@ describe.skipIf(!REAL_DOCKER)('deploy against a fake docker', () => {
     const r = deploy('ops')
     expect(r.code).toBe(1)
     expect(r.stderr).toContain('barrelman-ops is not running')
+  })
+  describe('old images', () => {
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
+    // id, repository, tag, built
+    const images = () =>
+      [
+        `sha256:new alexwohlbruck/barrelman 0.10.39 ${daysAgo(1)}`,
+        `sha256:prev alexwohlbruck/barrelman 0.10.38 ${daysAgo(60)}`,
+        `sha256:recent alexwohlbruck/barrelman 0.10.37 ${daysAgo(3)}`,
+        `sha256:old alexwohlbruck/barrelman 0.10.30 ${daysAgo(90)}`,
+        `sha256:moved alexwohlbruck/barrelman <none> ${daysAgo(90)}`,
+        `sha256:opsold alexwohlbruck/barrelman-ops 0.10.30 ${daysAgo(90)}`,
+        `sha256:other example/unrelated 1.0 ${daysAgo(400)}`,
+      ].join('\n') + '\n'
+
+    test('a successful deploy removes old barrelman images, keeping the one rollback restores', () => {
+      writeFileSync(join(fake, 'images'), images())
+      const r = deploy('api')
+      expect(r.code).toBe(0)
+      const removed = r.calls.split('\n').filter((c) => c.startsWith('docker image rm ')).map((c) => c.slice('docker image rm '.length))
+      expect(removed.sort()).toEqual(['alexwohlbruck/barrelman-ops:0.10.30', 'alexwohlbruck/barrelman:0.10.30', 'sha256:moved'])
+      expect(read('.deploy-previous')).toContain('alexwohlbruck/barrelman:0.10.38')
+    })
+
+    test('DEPLOY_PRUNE_DAYS=0 removes nothing', () => {
+      writeFileSync(join(fake, 'images'), images())
+      const r = deploy('api', { DEPLOY_PRUNE_DAYS: '0' })
+      expect(r.code).toBe(0)
+      expect(r.calls).not.toContain('image rm')
+    })
+
+    test('a failed deploy removes nothing', () => {
+      writeFileSync(join(fake, 'images'), images())
+      writeFileSync(join(fake, 'stuck-barrelman'), 'alexwohlbruck/barrelman:0.10.38\n')
+      const r = deploy('api')
+      expect(r.code).toBe(1)
+      expect(r.calls).not.toContain('image rm')
+    })
   })
 })
 

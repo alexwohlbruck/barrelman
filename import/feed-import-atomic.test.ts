@@ -107,7 +107,23 @@ describe('complete GTFS feed replacement', () => {
       await importFeedFile(await fixture(), feed)
       expect(transaction).toHaveBeenCalledTimes(1)
       expect(inserted.get('gtfs_stop_routes')).toEqual([{ feedId: 'fixture', stopId: '635N', routeId: '4' }])
-      expect(inserted.get('gtfs_feeds')?.[0]).toMatchObject({ feedId: 'fixture', stopCount: 1, routeCount: 1 })
+      expect(inserted.get('gtfs_feeds')?.[0]).toMatchObject({ feedId: 'fixture', stopCount: 1, routeCount: 1, motisPending: true })
+    } finally { transaction.mockRestore() }
+  })
+
+  it('keeps the sha on record rather than the version it was handed', async () => {
+    const write = { where: async () => undefined, onConflictDoNothing: async () => undefined, onConflictDoUpdate: async () => undefined, then: (resolve: (value?: unknown) => void) => resolve() }
+    const updates: any[] = []
+    const transaction = spyOn(db, 'transaction').mockImplementation(async (work: any) => work({
+      delete: () => write,
+      insert: () => ({ values: () => write }),
+      update: () => ({ set: (values: any) => { updates.push(values); return write } }),
+      execute: async () => [{ feed_version_sha: 'imported-last-week', feed_version_fetched_at: null }],
+    }))
+    try {
+      const upstream = { sha1: 'published-today', fetchedAt: null }
+      await importFeedFile(await fixture(), { ...feed, version: upstream }, { deferLabels: true })
+      expect(updates.filter(u => 'feedVersionSha' in u)).toEqual([{ feedVersionSha: 'imported-last-week', feedVersionFetchedAt: null }])
     } finally { transaction.mockRestore() }
   })
 
