@@ -26,33 +26,9 @@
 -- Nothing is queued where road markings were never built. A failure here is
 -- reported and skipped rather than raised: it would otherwise roll back the
 -- replication cycle it rides in.
--- Needs detail_dirty (detail-queue-table.sql).
+-- Needs detail_dirty (detail-queue-table.sql) and road_is_marked_way
+-- (road-marking-functions.sql).
 -- =============================================================================
--- The same test generate-road-markings.sql builds from, kept here as well so a
--- database whose last build predates it still queues (a test holds the two
--- copies equal).
-CREATE OR REPLACE FUNCTION road_is_marked_way(tags jsonb) RETURNS boolean
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT COALESCE(tags->>'tunnel', 'no') = 'no'
-    AND COALESCE(tags->>'area', 'no') <> 'yes'
-    AND (
-      (tags->>'highway' IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
-                            'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'unclassified',
-                            'residential', 'living_street', 'service', 'busway')
-       AND (tags->>'highway' <> 'service' OR tags ?| ARRAY['lanes', 'lane_markings', 'width', 'width:carriageway']))
-      OR (tags->>'highway' IN ('pedestrian', 'cycleway', 'path', 'footway')
-          AND COALESCE(tags->>'footway', tags->>'cycleway', tags->>'path', '') NOT IN ('sidewalk', 'crossing', 'access_aisle', 'traffic_island', 'link', 'sidepath')
-          AND NOT tags ? 'crossing' AND COALESCE(tags->>'is_sidepath', 'no') = 'no'
-          AND COALESCE(tags->>'surface', 'paved') IN ('paved', 'asphalt', 'concrete', 'concrete:plates', 'concrete:lanes', 'chipseal')
-          AND ((tags ? 'lanes' AND tags->>'highway' <> 'footway')
-               OR (tags->>'highway' <> 'cycleway'
-                   AND ARRAY[tags->>'cycleway', tags->>'cycleway:left', tags->>'cycleway:right', tags->>'cycleway:both']
-                       && ARRAY['lane', 'track', 'opposite_lane', 'opposite_track'])
-               OR ((tags->>'highway' = 'cycleway' OR tags->>'bicycle' = 'designated')
-                   AND substring(replace(tags->>'width', ',', '.') from '^\s*([0-9]+(?:\.[0-9]+)?)\s*m?\s*$')::float8 >= 4)))
-    )
-$$;
-
 DO $$
 DECLARE
   queued bigint;
