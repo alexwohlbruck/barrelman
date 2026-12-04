@@ -10,6 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* "Build Road Markings" builds several blocks at a time and carries on where it left off when stopped, so the whole US takes most of a day rather than several; `ROAD_MARKINGS_WORKERS` sets how many.
+* "Update Road Markings" rebuilds neighbouring cells together and several blocks at a time.
+
+### Fixed
+
+* "Build Road Markings" no longer fails after ten seconds when started from the console.
+* A junction GEOS cannot node no longer fails the road-markings build around it: its corner goes unfilled, and a cell that still cannot be built is reported on its own.
+
 ## [0.10.69] - 2026-12-02
 
 ### Added
