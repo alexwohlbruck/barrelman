@@ -179,8 +179,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "SET client_min_messages = warning
 # The materialized views hold rows rather than being plain views, so creating
 # them is not enough — they come into existence empty. Filled here, where the
 # data they join over has just changed. Minutes on a large extract.
-echo "[$(date '+%H:%M:%S')] Building the 3D buildings view (spatial join, this takes a while)..."
-psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW buildings_3d;"
+echo "[$(date '+%H:%M:%S')] Building the 3D buildings layer (spatial join, this takes a while)..."
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('buildings_3d');"
 echo "[$(date '+%H:%M:%S')] Turning street furniture to face its nearest way..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW street_furniture;"
 echo "[$(date '+%H:%M:%S')] Laying out sport pitches..."

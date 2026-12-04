@@ -333,7 +333,7 @@ async function ensureDetailViews() {
 }
 
 /** Layers stored as tables by `refresh_stored_layer` (import/create-detail-views.sql). */
-const STORED_LAYERS = ['coaster_tracks']
+const STORED_LAYERS = ['buildings_3d', 'coaster_tracks']
 
 /**
  * Fill the stored map layers that have nothing current to serve.
@@ -349,7 +349,7 @@ const STORED_LAYERS = ['coaster_tracks']
 async function populateMaterializedViews() {
   const client = maintenanceConnection()
   try {
-    for (const view of ['buildings_3d', 'street_furniture', 'sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
+    for (const view of ['street_furniture', 'sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
       try {
         const rows = await client<{ populated: boolean }[]>`
           SELECT relispopulated AS populated FROM pg_class WHERE relname = ${view} AND relkind = 'm'
@@ -365,8 +365,9 @@ async function populateMaterializedViews() {
     for (const layer of STORED_LAYERS) {
       try {
         const [row] = await client<{ stale: boolean }[]>`
-          SELECT c.relkind = 'r' AND obj_description(c.oid, 'pg_class')
-                   IS DISTINCT FROM obj_description(to_regclass(${layer + '_live'}), 'pg_class') AS stale
+          SELECT (c.relkind = 'r' AND obj_description(c.oid, 'pg_class')
+                    IS DISTINCT FROM obj_description(to_regclass(${layer + '_live'}), 'pg_class'))
+                 OR (c.relkind = 'm' AND NOT c.relispopulated) AS stale
           FROM pg_class c WHERE c.oid = to_regclass(${layer})
         `
         if (row?.stale) await client`SELECT refresh_stored_layer(${layer})`

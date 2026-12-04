@@ -371,16 +371,28 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'osm-buildings-3d',
     name: 'Refresh 3D Buildings',
     description:
-      'Rebuild the buildings_3d view that the 3D building tiles read, so building edits since the last refresh reach the map.',
+      'Rebuild the buildings_3d table that the 3D building tiles read, so building edits since the last refresh reach the map.',
     category: 'osm',
     danger: 'safe',
     longRunning: true,
     confirm: false,
     exclusive: true,
     exec: { kind: 'process', command: 'bash', args: ['scripts/refresh-view.sh', 'buildings_3d'] },
+    params: [
+      {
+        name: 'STORED_LAYER_SORT',
+        label: 'Store in spatial order',
+        type: 'boolean',
+        apply: 'env',
+        envVar: 'STORED_LAYER_SORT',
+        default: true,
+        description:
+          'Sort the rows along a space-filling curve so a tile reads neighbouring pages. The sort spills about one more copy of the table to disk; turn off where that will not fit.',
+      },
+    ],
     source: 'scripts/refresh-view.sh',
     notes:
-      'Refreshes concurrently, so 3D buildings keep serving the old rows until the new ones are ready. Needs free disk for a second copy of the view while it runs. Minutes for a city, hours for a country.',
+      'Builds a new table and swaps it in, so 3D buildings keep serving the old rows until the new ones are ready. Needs free disk for a second copy of the table while it runs, and about a third for the sort. Minutes for a city, hours for a country.',
   },
   {
     id: 'osm-street-furniture',

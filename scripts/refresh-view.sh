@@ -29,8 +29,8 @@ set -euo pipefail
 VIEW="${1:?usage: refresh-view.sh <layer>}"
 STORED=0
 case "$VIEW" in
-  coaster_tracks) STORED=1 ;;
-  buildings_3d|street_furniture|sport_pitches|indoor_features|fixtures|aboriginal_lands|campus_labels) ;;
+  buildings_3d|coaster_tracks) STORED=1 ;;
+  street_furniture|sport_pitches|indoor_features|fixtures|aboriginal_lands|campus_labels) ;;
   *) echo "Unknown layer: $VIEW" >&2; exit 2 ;;
 esac
 

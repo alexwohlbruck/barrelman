@@ -13,7 +13,11 @@ import { join } from 'path'
 const DATABASE_URL = process.env.BARRELMAN_INTEGRATION_TESTS ? process.env.DATABASE_URL : undefined
 const SCHEMA = 'stored_layers_test'
 
-const LAYERS = ['coaster_tracks']
+// Each layer, and what served it before it was stored.
+const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
+  buildings_3d: 'MATERIALIZED VIEW',
+  coaster_tracks: 'VIEW',
+}
 
 type Tags = Record<string, string>
 type Feature = { type: 'N' | 'W' | 'R'; wkt: string; tags: Tags; name?: string }
@@ -31,6 +35,13 @@ const features: Feature[] = [
   line(139.7, 35.6, { railway: 'roller_coaster', layer: ' -1 ' }),
   point(-73.98, 40.57, { roller_coaster: 'track' }),
   line(-118.6, 34.42, { roller_coaster: 'support' }),
+
+  area(-74.0, 40.7, 0.001, { building: 'office', height: '40 m', 'roof:colour': 'grey' }),
+  area(-74.0, 40.7, 0.001, { 'building:part': 'yes', 'building:levels': '3', 'building:colour': '#aa8866' }),
+  area(-74.0, 40.7, 0.0004, { 'building:part': 'yes', height: '40' }),
+  area(13.4, 52.5, 0.0005, { building: 'yes' }),
+  area(151.2, -33.9, 0.0005, { building: 'yes', location: 'underground' }),
+  area(-0.1, 51.5, 0.0005, { building: 'bridge', 'bridge:support': 'pier', height: '8' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -63,10 +74,13 @@ run('stored tile layers', () => {
     }
     await sql.unsafe(ddl)
     // What a database from before these layers were stored holds: the view itself.
-    for (const layer of LAYERS) {
+    for (const [layer, kind] of Object.entries(LAYERS)) {
       const [{ def }] = await sql`SELECT pg_get_viewdef(to_regclass(${layer + '_live'})) AS def`
-      await sql.unsafe(`DROP TABLE ${layer}; CREATE VIEW ${layer} AS ${def}`)
+      await sql.unsafe(`DROP TABLE ${layer}; CREATE ${kind} ${layer} AS ${def}`)
     }
+    await sql.unsafe(`CREATE UNIQUE INDEX buildings_3d_fid_idx ON buildings_3d (fid);
+      CREATE INDEX buildings_3d_geom_idx ON buildings_3d USING GIST (geom);
+      COMMENT ON MATERIALIZED VIEW buildings_3d IS 'v3';`)
     await sql.unsafe(ddl)
   }, 120_000)
 
@@ -75,9 +89,9 @@ run('stored tile layers', () => {
     await sql?.end()
   })
 
-  for (const layer of LAYERS) {
+  for (const [layer, kind] of Object.entries(LAYERS)) {
     test(`${layer} is stored with the columns and rows of the view it replaces`, async () => {
-      expect(await relkind(layer)).toBe('v')
+      expect(await relkind(layer)).toBe(kind === 'VIEW' ? 'v' : 'm')
       const before = await columns(layer)
       await sql.unsafe(`CREATE TEMP TABLE was AS TABLE ${layer}`)
 
@@ -97,7 +111,7 @@ run('stored tile layers', () => {
         FROM (SELECT ${key} AS g, lag(${key}) OVER (ORDER BY ctid) AS prev FROM ${layer}) s`)
       expect(ordered).toBe(true)
       const indexes = await sql`SELECT indexdef FROM pg_indexes WHERE schemaname = ${SCHEMA} AND tablename = ${layer}`
-      expect(indexes.map(i => i.indexdef).join()).toContain(`USING gist (${key})`)
+      expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
 

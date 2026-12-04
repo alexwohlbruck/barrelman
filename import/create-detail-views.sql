@@ -87,6 +87,8 @@ BEGIN
 END
 $$;
 
+-- ─── Boundaries, parking and trees ───────────────────────────────────────────
+--
 -- Administrative boundaries, the one geo_places layer that genuinely belongs at
 -- LOW zoom.
 --
@@ -738,36 +740,15 @@ SELECT ensure_stored_layer('coaster_tracks', 'v1');
 -- features are already in geo_places with their full tag set, so serving them
 -- ourselves beats waiting on a custom Planetiler profile and a pmtiles rebuild.
 --
--- MATERIALIZED, unlike everything else in this file, because `hide_3d` is a
--- spatial self-join — which outlines contain a part — and a join cannot be
--- pushed down into Martin's per-tile envelope filter. Computed once here,
--- indexed, and read like a table.
+-- Stored (see Stored layers above), because `hide_3d` is a spatial self-join —
+-- which outlines contain a part — and a join cannot be pushed down into
+-- Martin's per-tile envelope filter. Computed once, indexed, and read like a
+-- table. Each refresh builds a second copy and swaps it in, which needs no
+-- unique index and no diff against the copy being served.
 --
--- IF NOT EXISTS and WITH NO DATA, unlike the DROP/CREATE above, because this one
--- holds rows: the API runs this same file on every startup, and a DROP there
--- would empty the layer on each restart until something refreshed it again.
--- Created empty and populated out of band — `scripts/import-osm.sh` refreshes it
--- after an import, and the API refreshes it in the background on startup if it
--- is still empty. Same shape as the brand catalog in `src/db.ts`.
---
--- IF NOT EXISTS will not redefine a view that is already there, so the view
--- carries a version in its comment, as street_furniture does: bump it with any
--- change to the SELECT and startup rebuilds it empty, to be filled again.
---
--- Order matters on a deployment that does not have this view yet. Reading a
--- materialized view that has never been refreshed raises rather than returning
--- no rows, so between this statement and the first refresh the view exists and
--- is unreadable — and Martin validates every source at startup. Create it,
--- refresh it, and only then let Martin see it; `--on-invalid warn` in
--- docker-compose.yml is what keeps a mistake here from taking the whole tile
--- server down rather than just this layer.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'buildings_3d' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('buildings_3d'), 'pg_class'), '') <> 'v3' THEN
-    DROP MATERIALIZED VIEW buildings_3d;
-  END IF;
-END $$;
+-- A database upgraded from the materialized view this used to be keeps serving
+-- it until the first refresh replaces it. Bump the version below with any
+-- change to the SELECT and startup rebuilds the table in the background.
 
 -- Heights arrive as free text — "12", "12 m", "~10", "3,5" are all in use — and
 -- a plain cast turns one bad value into a failed tile for the whole area. The
@@ -789,7 +770,8 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                   0)::real
 $$;
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS buildings_3d AS
+DROP VIEW IF EXISTS buildings_3d_live;
+CREATE VIEW buildings_3d_live AS
 WITH shapes AS (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          id, geom, tags
@@ -948,12 +930,9 @@ LEFT JOIN cut k ON k.id = s.id
 -- Anchorages and towers, standing well above any deck, stay.
 WHERE NOT (COALESCE(s.tags->>'bridge:support', '') IN ('abutment', 'pier') AND building_render_height(s.tags) < 20)
   -- A part its taller neighbours cover entirely has nothing left to draw.
-  AND (k.id IS NULL OR ST_Area(k.geom) >= 0.01 * k.area)
-WITH NO DATA;
+  AND (k.id IS NULL OR ST_Area(k.geom) >= 0.01 * k.area);
+SELECT ensure_stored_layer('buildings_3d', 'v3');
 
--- Unique on fid so the view can be refreshed CONCURRENTLY, and GIST on geom so
--- Martin's envelope filter is an index scan rather than a walk of every
--- building in the region.
 -- Parts are 334k rows out of 27M, but the planner cannot estimate a jsonb
 -- expression and guesses 12M — which is why, left alone, it refuses to drive
 -- the join from this side and scans every outline instead. A partial index
@@ -962,10 +941,6 @@ WITH NO DATA;
 CREATE INDEX IF NOT EXISTS geo_places_building_part_geom_idx
   ON geo_places USING GIST (geom)
   WHERE COALESCE(tags->>'building:part', 'no') <> 'no';
-
-COMMENT ON MATERIALIZED VIEW buildings_3d IS 'v3';
-CREATE UNIQUE INDEX IF NOT EXISTS buildings_3d_fid_idx ON buildings_3d (fid);
-CREATE INDEX IF NOT EXISTS buildings_3d_geom_idx ON buildings_3d USING GIST (geom);
 
 -- ─── Sport pitches ───────────────────────────────────────────────────────────
 --
