@@ -444,8 +444,9 @@ on another layer. A change of street that holds for three samples or more ends
 one zone and starts the next, so one sidewalk can wrap a corner onto a second
 street. A way tagged `is_sidepath:of:name` or `street:name` takes that name
 whole. The build costs a little over a second per thousand pedestrian ways (New
-York City, about 220,000 of them, takes under five minutes) and rewrites each
-cell in place.
+York City, about 220,000 of them, takes under five minutes) and rewrites in
+place each cell that holds a pedestrian way, `GENERATOR_WORKERS` of them
+matched at once (4 unless set).
 
 `/route` then sets `streetName` and `streetNameSource` (`tag` or `geometry`) on
 the `edge_segments` that follow a named sidewalk, splitting a segment where the
@@ -836,7 +837,10 @@ either side, carried straight across. Where that lies more than 0.3 m off the
 terrain, its bed is `level`: lowered to its floor as well as filled. Beds ride
 in the `tunnel_cuts` tiles as kind `bed` (`floor` in decimetres, `left_edge`
 the half width, `under` for a level bed). OSM Update does not keep them current
-yet; run the task again after large road changes.
+yet; run the task again after large road changes. A run passes over the cells
+of its area that hold neither such a road nor a bed, works out
+`GENERATOR_WORKERS` cells at once (4 unless set) and stores them one at a time
+in the cells' order, so the beds are the same whatever the number.
 
 `tunnel_cuts` is a table built by the "Build Tunnel Cuts" console task
 (`import/generate-tunnel-cuts.ts`), by rule from OSM and the terrain, so a
@@ -866,7 +870,8 @@ street or deck out. The ground is Mapterhorn terrain at zoom
 15, as for bridge decks. A run reads the area's tunnels once, by their tag, and
 rebuilds in place only the cells their ends lie in, each owning the cuts whose
 portal lies in it; a cell is rebuilt from every tunnel in it, so a `--bbox` smaller
-than a cell leaves the rest of the cell's cuts as they were.
+than a cell leaves the rest of the cell's cuts as they were. `GENERATOR_WORKERS`
+cells are solved at once (4 unless set) and stored in order.
 
 OSM Update keeps the cuts current, unless its "Update tunnel cuts" switch is off
 (`TUNNEL_CUTS_INCREMENTAL=0` for runs started from a shell). Each replication

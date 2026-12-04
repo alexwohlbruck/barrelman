@@ -1326,6 +1326,15 @@ export const SCRIPTS: ScriptDef[] = [
     params: [
       { name: 'bbox', label: 'Area (w,s,e,n)', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'blank = the REGIONS areas' },
       { name: 'cell', label: 'Cell size (degrees)', type: 'number', decimal: true, apply: 'flag', flag: '--cell', default: 0.05 },
+      {
+        name: 'GENERATOR_WORKERS',
+        label: 'Cells at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'GENERATOR_WORKERS',
+        placeholder: 'blank = 4',
+        description: 'Cells worked out at the same time. They are stored one at a time, in order, so the result does not depend on it.',
+      },
     ],
     source: 'import/generate-tunnel-cuts.ts',
     notes:
@@ -1345,10 +1354,19 @@ export const SCRIPTS: ScriptDef[] = [
     params: [
       { name: 'bbox', label: 'Area (w,s,e,n)', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'blank = the REGIONS areas' },
       { name: 'cell', label: 'Cell size (degrees)', type: 'number', decimal: true, apply: 'flag', flag: '--cell', default: 0.25 },
+      {
+        name: 'GENERATOR_WORKERS',
+        label: 'Cells at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'GENERATOR_WORKERS',
+        placeholder: 'blank = 4',
+        description: 'Cells worked out at the same time. They are stored one at a time, in order, so the result does not depend on it.',
+      },
     ],
     source: 'import/generate-road-beds.ts',
     notes:
-      'Each cell replaces the beds of every road crossing it, so tiles keep serving meanwhile and a run can be stopped and started again. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. Fetches Mapterhorn terrain tiles along each road unless BRIDGE_DECKS_DEM_TILES points elsewhere. Not yet kept current by OSM Update: run it again after large road changes. Restart Martin afterwards on an instance that caches tiles.',
+      'Each cell replaces the beds of every road crossing it, so tiles keep serving meanwhile and a run can be stopped and started again. Cells holding neither such a road nor a bed are passed over. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. Fetches Mapterhorn terrain tiles along each road unless BRIDGE_DECKS_DEM_TILES points elsewhere. Not yet kept current by OSM Update: run it again after large road changes. Restart Martin afterwards on an instance that caches tiles.',
   },
   {
     id: 'osm-tunnel-cuts-update',
@@ -1390,10 +1408,19 @@ export const SCRIPTS: ScriptDef[] = [
     params: [
       { name: 'bbox', label: 'Area (w,s,e,n)', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'blank = the REGIONS areas' },
       { name: 'cell', label: 'Cell size (degrees)', type: 'number', decimal: true, apply: 'flag', flag: '--cell', default: 0.02 },
+      {
+        name: 'GENERATOR_WORKERS',
+        label: 'Cells at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'GENERATOR_WORKERS',
+        placeholder: 'blank = 4',
+        description: 'Cells worked out at the same time. They are stored one at a time, in order, so the result does not depend on it.',
+      },
     ],
     source: 'import/generate-sidewalk-street-names.ts',
     notes:
-      'Rebuilds cell by cell, in place, so routes keep their names meanwhile and a run can be stopped and started again. Costs a little over a second per thousand pedestrian ways. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. OSM Update keeps the names current afterwards (see Update Sidewalk Street Names). Street names along routes need the routing graph built with osm_way_id (Rebuild GraphHopper).',
+      'Rebuilds the cells that hold a pedestrian way, in place, so routes keep their names meanwhile and a run can be stopped and started again. Costs a little over a second per thousand pedestrian ways. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. OSM Update keeps the names current afterwards (see Update Sidewalk Street Names). Street names along routes need the routing graph built with osm_way_id (Rebuild GraphHopper).',
   },
   {
     id: 'osm-sidewalk-street-names-update',

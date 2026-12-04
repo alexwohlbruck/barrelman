@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* Build Road Beds, Build Tunnel Cuts and Build Sidewalk Street Names work out several cells at once (`GENERATOR_WORKERS`, 4 unless set) and skip the cells of an area with nothing in them, so a wide area builds faster. What they store is unchanged.
+
 ## [0.10.69] - 2026-12-02
 
 ### Added

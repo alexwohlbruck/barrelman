@@ -616,6 +616,8 @@ services:
       # runs here. Blank reads Mapterhorn's public tiles.
       BRIDGE_MESH_DIR: ${BRIDGE_MESH_DIR:-/data/bridge-meshes}
       BRIDGE_DECKS_DEM_TILES: ${BRIDGE_DECKS_DEM_TILES:-}
+      # Cells the road bed, tunnel cut and sidewalk name builds work out at once.
+      GENERATOR_WORKERS: ${GENERATOR_WORKERS:-}
       # Incremental bridge decks (update-osm.sh → update-bridge-decks.ts).
       # On unless set to 0; console and scheduled runs pass their own switch.
       BRIDGE_DECKS_INCREMENTAL: ${BRIDGE_DECKS_INCREMENTAL:-}
