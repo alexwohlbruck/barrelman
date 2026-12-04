@@ -294,6 +294,16 @@ export const SCRIPTS: ScriptDef[] = [
           'Refresh the buildings_3d view after the update. Hours on a country-sized import; turn off and schedule "Refresh 3D Buildings" weekly instead.',
       },
       {
+        name: 'VIEW_REFRESH_JOBS',
+        label: 'Views refreshed at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'VIEW_REFRESH_JOBS',
+        placeholder: 'blank = 3',
+        description:
+          'How many of the map’s stored views (3D buildings, furniture, pitches, indoor, fixtures, campus labels) refresh side by side after the update. Each is one query on one core; lower it on a small database server.',
+      },
+      {
         name: 'ROAD_MARKINGS_INCREMENTAL',
         label: 'Update road markings',
         type: 'boolean',
@@ -371,16 +381,65 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'osm-buildings-3d',
     name: 'Refresh 3D Buildings',
     description:
-      'Rebuild the buildings_3d view that the 3D building tiles read, so building edits since the last refresh reach the map.',
+      'Rebuild the buildings_3d table that the 3D building tiles read, so building edits since the last refresh reach the map.',
     category: 'osm',
     danger: 'safe',
     longRunning: true,
     confirm: false,
     exclusive: true,
     exec: { kind: 'process', command: 'bash', args: ['scripts/refresh-view.sh', 'buildings_3d'] },
+    params: [
+      {
+        name: 'STORED_LAYER_SORT',
+        label: 'Store in spatial order',
+        type: 'boolean',
+        apply: 'env',
+        envVar: 'STORED_LAYER_SORT',
+        default: true,
+        description:
+          'Sort the rows along a space-filling curve so a tile reads neighbouring pages. The sort spills about one more copy of the table to disk; turn off where that will not fit.',
+      },
+    ],
     source: 'scripts/refresh-view.sh',
     notes:
-      'Refreshes concurrently, so 3D buildings keep serving the old rows until the new ones are ready. Needs free disk for a second copy of the view while it runs. Minutes for a city, hours for a country.',
+      'Builds a new table and swaps it in, so 3D buildings keep serving the old rows until the new ones are ready. Needs free disk for a second copy of the table while it runs, and about a third for the sort. Minutes for a city, hours for a country.',
+  },
+  {
+    id: 'osm-detail-layer',
+    name: 'Refresh Detail Layer',
+    description:
+      'Rebuild one of the detail tile layers stored as its own table: trees, parking, fences and power lines, planting, woods, golf, ski, running tracks or coaster tracks.',
+    category: 'osm',
+    danger: 'safe',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bash', args: ['scripts/refresh-view.sh'] },
+    params: [
+      {
+        name: 'layer',
+        label: 'Layer',
+        type: 'select',
+        apply: 'positional',
+        required: true,
+        default: 'street_trees',
+        options: [
+          { label: 'Street trees', value: 'street_trees' },
+          { label: 'Parking areas', value: 'parking_areas' },
+          { label: 'Fences, walls and power lines', value: 'object_lines' },
+          { label: 'Solar arrays, scrub and planting', value: 'object_areas' },
+          { label: 'Tree rows', value: 'tree_rows' },
+          { label: 'Woods', value: 'woods' },
+          { label: 'Golf courses', value: 'golf_features' },
+          { label: 'Ski areas', value: 'ski_features' },
+          { label: 'Running tracks', value: 'sport_tracks' },
+          { label: 'Roller coaster tracks', value: 'coaster_tracks' },
+        ],
+      },
+    ],
+    source: 'scripts/refresh-view.sh',
+    notes:
+      'Builds a new table and swaps it in, so the layer keeps serving the old rows until the new ones are ready. Runs for every layer after each OSM update. On a database upgraded from a release that served these as views, the first run replaces the view.',
   },
   {
     id: 'osm-street-furniture',
@@ -594,6 +653,15 @@ export const SCRIPTS: ScriptDef[] = [
         format: 'region',
         placeholder: 'e.g. nc, nyc, global',
       },
+      {
+        name: 'GTFS_FEED_IDS',
+        label: 'Only these feeds',
+        type: 'string',
+        apply: 'env',
+        envVar: 'GTFS_FEED_IDS',
+        placeholder: 'feed or onestop ids, comma-separated (blank = every feed)',
+        description: "The other feeds in the region keep what they have.",
+      },
     ],
     source: 'scripts/download-gtfs.sh',
   },
@@ -601,7 +669,7 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'gtfs-watch',
     name: 'Check for GTFS Updates',
     description:
-      "Compare each imported feed's stored version sha against Transitland's current one, re-import only the regions that changed, then rebuild the MOTIS dataset so the new schedules go live. Exits early and cheaply when nothing has changed.",
+      "Compare each imported feed's stored version sha against Transitland's current one, re-import only the feeds that changed, then rebuild the MOTIS dataset so the new schedules go live. Exits early and cheaply when nothing has changed. A rebuild that failed is tried again on the next run.",
     category: 'transit',
     danger: 'caution',
     longRunning: true,
@@ -642,6 +710,7 @@ export const SCRIPTS: ScriptDef[] = [
       { name: 'api-key', label: 'Transitland API key', type: 'string', apply: 'flag', flag: '--api-key', secret: true, placeholder: 'tlk_…' },
       { name: 'output-dir', label: 'Output dir', type: 'string', format: 'path', apply: 'flag', flag: '--output-dir', default: './data/gtfs' },
       { name: 'max-feeds', label: 'Max feeds', type: 'number', apply: 'flag', flag: '--max-feeds', placeholder: 'blank = all' },
+      { name: 'feed-ids', label: 'Only these feeds', type: 'string', apply: 'flag', flag: '--feed-ids', placeholder: 'feed or onestop ids, comma-separated' },
       { name: 'transfer-distance', label: 'Transfer distance (m)', type: 'number', apply: 'flag', flag: '--transfer-distance', default: 500 },
       { name: 'skip-download', label: 'Skip download (use local zips)', type: 'boolean', apply: 'flag', flag: '--skip-download', default: false },
       { name: 'skip-transfers', label: 'Skip transfer computation', type: 'boolean', apply: 'flag', flag: '--skip-transfers', default: false },
@@ -1101,7 +1170,7 @@ export const SCRIPTS: ScriptDef[] = [
     exec: { kind: 'internal', handler: 'sql:create-detail-indexes.sql' },
     source: 'import/create-detail-indexes.sql',
     notes:
-      'Built CONCURRENTLY, so tiles keep serving throughout. Each index scans the whole of geo_places — minutes apiece on a continental import. Safe to re-run; existing indexes are skipped.',
+      'Built CONCURRENTLY, so tiles keep serving throughout. Each index scans the whole of geo_places — minutes apiece on a continental import. Safe to re-run; existing indexes are skipped, and one an interrupted build left invalid is rebuilt.',
   },
   {
     id: 'route-hazard-indexes',
@@ -1150,7 +1219,7 @@ export const SCRIPTS: ScriptDef[] = [
   {
     id: 'gbfs-import',
     name: 'Import GBFS Systems',
-    description: 'Fetch the MobilityData GBFS systems catalog, resolve each auto-discovery URL, and import station locations.',
+    description: "Fetch the MobilityData GBFS systems catalog, resolve the auto-discovery URL of each system in a country your regions reach, and import station locations.",
     category: 'gbfs',
     danger: 'safe',
     longRunning: true,
@@ -1160,6 +1229,7 @@ export const SCRIPTS: ScriptDef[] = [
       REGIONS_PARAM,
       { name: 'country', label: 'Country filter', type: 'string', apply: 'flag', flag: '--country', placeholder: 'e.g. US' },
       { name: 'bbox', label: 'Bounding box', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'w,s,e,n (blank = REGIONS bbox)' },
+      { name: 'all-countries', label: 'Fetch systems in every country', type: 'boolean', apply: 'flag', flag: '--all-countries', default: false },
     ],
     source: 'import/import-gbfs-systems.ts',
   },
@@ -1335,6 +1405,15 @@ export const SCRIPTS: ScriptDef[] = [
     params: [
       { name: 'bbox', label: 'Area (w,s,e,n)', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'blank = the REGIONS areas' },
       { name: 'cell', label: 'Cell size (degrees)', type: 'number', decimal: true, apply: 'flag', flag: '--cell', default: 0.05 },
+      {
+        name: 'GENERATOR_WORKERS',
+        label: 'Cells at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'GENERATOR_WORKERS',
+        placeholder: 'blank = 4',
+        description: 'Cells worked out at the same time. They are stored one at a time, in order, so the result does not depend on it.',
+      },
     ],
     source: 'import/generate-tunnel-cuts.ts',
     notes:
@@ -1354,10 +1433,19 @@ export const SCRIPTS: ScriptDef[] = [
     params: [
       { name: 'bbox', label: 'Area (w,s,e,n)', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'blank = the REGIONS areas' },
       { name: 'cell', label: 'Cell size (degrees)', type: 'number', decimal: true, apply: 'flag', flag: '--cell', default: 0.25 },
+      {
+        name: 'GENERATOR_WORKERS',
+        label: 'Cells at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'GENERATOR_WORKERS',
+        placeholder: 'blank = 4',
+        description: 'Cells worked out at the same time. They are stored one at a time, in order, so the result does not depend on it.',
+      },
     ],
     source: 'import/generate-road-beds.ts',
     notes:
-      'Each cell replaces the beds of every road crossing it, so tiles keep serving meanwhile and a run can be stopped and started again. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. Fetches Mapterhorn terrain tiles along each road unless BRIDGE_DECKS_DEM_TILES points elsewhere. Not yet kept current by OSM Update: run it again after large road changes. Restart Martin afterwards on an instance that caches tiles.',
+      'Each cell replaces the beds of every road crossing it, so tiles keep serving meanwhile and a run can be stopped and started again. Cells holding neither such a road nor a bed are passed over. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. Fetches Mapterhorn terrain tiles along each road unless BRIDGE_DECKS_DEM_TILES points elsewhere. Not yet kept current by OSM Update: run it again after large road changes. Restart Martin afterwards on an instance that caches tiles.',
   },
   {
     id: 'osm-tunnel-cuts-update',
@@ -1399,10 +1487,19 @@ export const SCRIPTS: ScriptDef[] = [
     params: [
       { name: 'bbox', label: 'Area (w,s,e,n)', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'blank = the REGIONS areas' },
       { name: 'cell', label: 'Cell size (degrees)', type: 'number', decimal: true, apply: 'flag', flag: '--cell', default: 0.02 },
+      {
+        name: 'GENERATOR_WORKERS',
+        label: 'Cells at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'GENERATOR_WORKERS',
+        placeholder: 'blank = 4',
+        description: 'Cells worked out at the same time. They are stored one at a time, in order, so the result does not depend on it.',
+      },
     ],
     source: 'import/generate-sidewalk-street-names.ts',
     notes:
-      'Rebuilds cell by cell, in place, so routes keep their names meanwhile and a run can be stopped and started again. Costs a little over a second per thousand pedestrian ways. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. OSM Update keeps the names current afterwards (see Update Sidewalk Street Names). Street names along routes need the routing graph built with osm_way_id (Rebuild GraphHopper).',
+      'Rebuilds the cells that hold a pedestrian way, in place, so routes keep their names meanwhile and a run can be stopped and started again. Costs a little over a second per thousand pedestrian ways. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. OSM Update keeps the names current afterwards (see Update Sidewalk Street Names). Street names along routes need the routing graph built with osm_way_id (Rebuild GraphHopper).',
   },
   {
     id: 'osm-sidewalk-street-names-update',

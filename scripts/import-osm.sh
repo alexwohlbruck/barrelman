@@ -179,8 +179,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "SET client_min_messages = warning
 # The materialized views hold rows rather than being plain views, so creating
 # them is not enough — they come into existence empty. Filled here, where the
 # data they join over has just changed. Minutes on a large extract.
-echo "[$(date '+%H:%M:%S')] Building the 3D buildings view (spatial join, this takes a while)..."
-psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW buildings_3d;"
+echo "[$(date '+%H:%M:%S')] Building the 3D buildings layer (spatial join, this takes a while)..."
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('buildings_3d');"
 echo "[$(date '+%H:%M:%S')] Turning street furniture to face its nearest way..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW street_furniture;"
 echo "[$(date '+%H:%M:%S')] Laying out sport pitches..."
@@ -193,6 +193,11 @@ echo "[$(date '+%H:%M:%S')] Placing campus labels..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW campus_labels;"
 echo "[$(date '+%H:%M:%S')] Splitting Indigenous lands into parcels..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW aboriginal_lands;"
+echo "[$(date '+%H:%M:%S')] Storing the detail layers..."
+for layer in street_trees parking_areas object_lines object_areas tree_rows woods \
+             golf_features ski_features sport_tracks coaster_tracks; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('$layer');"
+done
 
 # street_furniture was the last consumer of geo_places' spatial indexes until the
 # API takes over: the intersections and parent-context joins below both probe

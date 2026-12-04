@@ -186,10 +186,10 @@ with several entries, all **disabled** until you turn them on.
 | Schedule | Default | What it does |
 |---|---|---|
 | OSM Update | Daily 03:00 | Applies the Geofabrik replication diff and re-runs incremental post-processing |
-| Check for GTFS Updates | Daily 04:00 | Compares each feed's version against Transitland and re-imports only the regions that changed, then rebuilds MOTIS |
-| Import GBFS Systems | Sunday 05:30 | Re-fetches the GBFS systems catalog |
+| Check for GTFS Updates | Daily 04:00 | Compares each feed's version against Transitland and re-imports only the feeds that changed, then rebuilds MOTIS |
+| Import GBFS Systems | Sunday 05:30 | Re-fetches the GBFS systems in the countries your regions reach |
 | Rebuild Basemap | Sunday 06:00 | Re-renders the PMTiles basemap. Only needed when OSM Update has "Rebuild basemap" off |
-| Refresh 3D Buildings | Sunday 09:00 | Refreshes the `buildings_3d` view. Only needed when OSM Update has "Refresh 3D buildings" off |
+| Refresh 3D Buildings | Sunday 09:00 | Rebuilds the `buildings_3d` table. Only needed when OSM Update has "Refresh 3D buildings" off |
 | Reconcile Billing | Daily 02:45 | Used by the hosted service only. Billing is off on a self-hosted instance, so it does nothing there |
 
 Any script under **Scripts** can be scheduled, with the same parameters you'd
@@ -303,8 +303,13 @@ On a country-sized import, three of the things an update triggers take hours:
   street routing down meanwhile unless it builds alongside, and needs a second
   graph's worth of disk (see [rebuilding the routing engines](#rebuilding-the-routing-engines)).
 - **Rebuild basemap.** planetiler re-renders the whole archive.
-- **Refresh 3D buildings.** The `buildings_3d` view is rebuilt from every
-  building in the database.
+- **Refresh 3D buildings.** The `buildings_3d` table is rebuilt from every
+  building in the database, beside the one being served, so it needs disk for
+  a second copy and about a third for the sort.
+
+The map's stored views refresh three at a time after an update. Set
+`VIEW_REFRESH_JOBS` (**Views refreshed at once**) lower if the database server
+has few cores to spare, or higher if it has many.
 
 Turn all three off on the OSM Update schedule so the nightly run only updates
 the database. Then enable the weekly **Rebuild Basemap** and **Refresh 3D
@@ -350,8 +355,10 @@ It needs memory and disk beyond a normal update:
   with Postgres. The update refuses to start below 4 GB
   (`BARRELMAN_DB_MEM_LIMIT`, 2 GB by default). For a country, allow 4 GB on top
   of what Postgres uses.
-- **Disk.** A second copy of `region.osm.pbf` while it is patched, and a small
-  staging database.
+- **Disk.** A second copy of `region.osm.pbf` while it is patched, a small
+  staging database, and the extract's relations on their own
+  (`replication/relations.osm.pbf` beside the extract, a few percent of its
+  size), which each run reads in place of the whole extract where it can.
 
 A transaction that would remove at least 1,000 rows and put back fewer than half
 as many is rolled back. A normal diff mostly modifies objects, so a swap that
@@ -401,7 +408,34 @@ The second command is required every time. `motis server` never re-imports on it
 has actually changed upstream — it compares each imported feed's version sha
 against Transitland's. That's what the seeded GTFS schedule runs. Its first run
 only records a baseline; it can't detect drift until it has a prior sha to
-compare against.
+compare against. Run it by hand inside `barrelman-ops`:
+
+```bash
+docker compose exec -d barrelman-ops bash scripts/gtfs-watch.sh
+```
+
+It imports the changed feeds and nothing else, so the rest of a region keeps the
+rows and zips it has. A feed's new sha is recorded once that feed has imported,
+which means:
+
+- A feed that fails to download or import keeps its previous schedule and is
+  tried again on the next run. A feed broken upstream shows in the log every
+  night until its agency fixes it. The job fails only when five or more of the
+  changed feeds fail and they are over 15% of them, and it still publishes the
+  ones that imported.
+- An import that dies part-way is picked up where it matters: the feeds it had
+  not finished are still marked as changed.
+- A MOTIS rebuild that fails is retried on the next run even if no feed changes
+  in between. `gtfs_feeds.motis_pending` marks the feeds imported since the last
+  successful rebuild, and any successful `rebuild-motis.sh` clears it.
+
+To re-import particular feeds yourself, name them. Ids are the `feed_id` or
+`onestop_id` values in `gtfs_feeds`:
+
+```bash
+docker compose exec -d -e GTFS_FEED_IDS=f-dr5r-nyctsubway,f-dr5r-mtanyctbusmanhattan \
+  barrelman-ops bash scripts/download-gtfs.sh
+```
 
 ## Rebuilding the routing engines
 

@@ -79,8 +79,8 @@ export const SEEDS: Array<
   // destructive full re-import.
   { scriptId: 'osm-update', cron: '0 3 * * *', params: { UPDATE_MODE: 'replication' } },
   // Agencies republish GTFS on no fixed cadence; this checks upstream shas and
-  // only re-imports the regions that actually changed. A US import takes about
-  // 2.5 h and ends by restarting MOTIS, so this lands that around 3 AM Eastern.
+  // only re-imports the feeds that actually changed. It ends by restarting
+  // MOTIS, at an hour when the US is asleep.
   { scriptId: 'gtfs-watch', cron: '45 5 * * *' },
   // The same for portolan-corrected feeds, and the only job that fetches their
   // zips. A feed whose zip is missing never builds, and patch and global runs

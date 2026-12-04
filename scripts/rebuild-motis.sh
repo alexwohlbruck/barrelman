@@ -205,6 +205,9 @@ cd "$BARRELMAN_DIR"
 # import (step 2) both land here.
 FEED_COUNT="$(docker exec "${DB_CONTAINER:-barrelman-db}" \
   psql -U barrelman -d barrelman -tAc 'SELECT count(*) FROM gtfs_feeds' 2>/dev/null | tr -d '[:space:]')"
+# Feeds imported up to here are in this build; one imported while it runs is not.
+BUILD_STARTED="$(docker exec "${DB_CONTAINER:-barrelman-db}" \
+  psql -U barrelman -d barrelman -tAc 'SELECT now()' 2>/dev/null || true)"
 if [ "${FEED_COUNT:-0}" = "0" ]; then
   log "no GTFS feeds in the database — nothing to build, leaving the current dataset alone"
   log "run scripts/download-gtfs.sh first (transit step 2b)"
@@ -612,6 +615,12 @@ if restart_serving; then
   log "server answering on the new dataset; the previous one is kept at /data/data.prev (--rollback to return to it)"
   # Only an input to the repaired extract the build read; cut again every run.
   if [ "$STREET_OSM" = /data/region-motis-repaired.osm.pbf ]; then rm -f "$CLIPPED"; fi
+  # What scripts/gtfs-watch.sh reads to retry a rebuild that did not get this far.
+  if [ -n "$BUILD_STARTED" ]; then
+    docker exec "${DB_CONTAINER:-barrelman-db}" psql -U barrelman -d barrelman -qc \
+      "UPDATE gtfs_feeds SET motis_pending = FALSE WHERE motis_pending AND imported_at <= '${BUILD_STARTED}'" \
+      >/dev/null 2>&1 || log "WARNING: could not clear gtfs_feeds.motis_pending; the next GTFS check will rebuild again"
+  fi
 else
   log "ERROR: MOTIS did not answer on the new dataset within ${START_TIMEOUT}s." >&2
   docker logs --tail 15 "$CONTAINER" >&2 2>&1 || true

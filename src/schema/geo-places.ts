@@ -57,7 +57,6 @@ export const geoPlaces = pgTable(
     spatialIndex('geo_places_centroid_idx', table.centroid),
     spatialIndex('geo_places_geom_idx', table.geom),
     ginIndex('geo_places_tags_idx', sql`${table.tags} jsonb_path_ops`),
-    index('geo_places_geom_type_idx').on(table.geomType),
     // Partial indexes for search (only named POIs).
     // NOTE: fuzzy name search is served by the GiST trigram index
     // geo_places_name_gist_trgm_sig128_idx created in db.ts ensureSchema()

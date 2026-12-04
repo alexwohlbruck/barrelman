@@ -23,6 +23,72 @@
 -- than being cast: OSM heights are written "12", "12 m" and "~10" alike, and a
 -- cast turns one bad value into a failed tile. The client parses leniently.
 
+-- ─── Stored layers ───────────────────────────────────────────────────────────
+--
+-- A layer worked out ahead of the tile request. `<layer>_live` is the view that
+-- defines it and `<layer>` the table Martin reads. The table is built beside
+-- the one being served and renamed over it, so a layer is never unreadable:
+-- a relation from before this scheme, or a table built from an older
+-- definition, serves until its replacement is ready.
+
+-- Records the definition's version and, on a database with no such layer yet,
+-- gives Martin an empty table to read until the first build.
+CREATE OR REPLACE FUNCTION ensure_stored_layer(layer text, version text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  live regclass := to_regclass(layer || '_live');
+  nsp text := (SELECT quote_ident(n.nspname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = live);
+BEGIN
+  EXECUTE format('COMMENT ON VIEW %s IS %L', live, version);
+  IF to_regclass(nsp || '.' || quote_ident(layer)) IS NULL THEN
+    EXECUTE format('CREATE TABLE %s.%I AS SELECT * FROM %s WITH NO DATA', nsp, layer, live);
+  END IF;
+END
+$$;
+
+-- Rows are stored along a Hilbert curve (PostGIS orders geometry that way), so
+-- a tile reads neighbouring pages. The sort spills about one more copy of the
+-- layer to disk; `sorted => false` builds in scan order where that will not fit.
+CREATE OR REPLACE FUNCTION refresh_stored_layer(layer text, sorted boolean DEFAULT true) RETURNS bigint
+LANGUAGE plpgsql AS $$
+DECLARE
+  live regclass := to_regclass(layer || '_live');
+  nsp text;
+  key text;
+  next text;
+  served regclass;
+  n bigint;
+BEGIN
+  IF live IS NULL THEN RAISE EXCEPTION '% is not a stored layer', layer; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('refresh_stored_layer'), hashtext(layer));
+  SELECT quote_ident(ns.nspname) INTO nsp FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace WHERE c.oid = live;
+  SELECT attname INTO STRICT key FROM pg_attribute
+  WHERE attrelid = live AND atttypid = 'geometry'::regtype AND attnum > 0 ORDER BY attnum LIMIT 1;
+  next := nsp || '.' || quote_ident(layer || '_next');
+
+  IF to_regclass(next) IS NOT NULL THEN EXECUTE format('DROP TABLE %s', next); END IF;
+  EXECUTE format('CREATE TABLE %s AS SELECT * FROM %s %s', next, live,
+                 CASE WHEN sorted THEN format('ORDER BY %I', key) ELSE '' END);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  EXECUTE format('CREATE INDEX %I ON %s USING GIST (%I)', layer || '_next_' || key || '_idx', next, key);
+  EXECUTE format('ANALYZE %s', next);
+
+  served := to_regclass(nsp || '.' || quote_ident(layer));
+  IF served IS NOT NULL THEN
+    EXECUTE format('DROP %s %s',
+                   (SELECT CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END
+                    FROM pg_class WHERE oid = served),
+                   served);
+  END IF;
+  EXECUTE format('ALTER TABLE %s RENAME TO %I', next, layer);
+  EXECUTE format('ALTER INDEX %s.%I RENAME TO %I', nsp, layer || '_next_' || key || '_idx', layer || '_' || key || '_idx');
+  EXECUTE format('COMMENT ON TABLE %s.%I IS %L', nsp, layer, obj_description(live, 'pg_class'));
+  RETURN n;
+END
+$$;
+
+-- ─── Boundaries, parking and trees ───────────────────────────────────────────
+--
 -- Administrative boundaries, the one geo_places layer that genuinely belongs at
 -- LOW zoom.
 --
@@ -99,8 +165,8 @@ CREATE INDEX IF NOT EXISTS aboriginal_lands_geom_idx ON aboriginal_lands USING G
 CREATE INDEX IF NOT EXISTS aboriginal_lands_label_idx ON aboriginal_lands USING GIST (label);
 
 -- Parking: the paved surface, as a polygon
-DROP VIEW IF EXISTS parking_areas CASCADE;
-CREATE VIEW parking_areas AS
+DROP VIEW IF EXISTS parking_areas_live;
+CREATE VIEW parking_areas_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        -- Multi-storey, underground and rooftop parking are not ground you can
@@ -110,6 +176,7 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type = 'area'
   AND tags->>'amenity' = 'parking';
+SELECT ensure_stored_layer('parking_areas', 'v1');
 
 -- Neighbourhood labels below z14, where the OpenMapTiles basemap has none.
 -- Label nodes only, as the basemap uses: area neighbourhoods are mostly
@@ -131,8 +198,8 @@ WHERE geom_type = 'point'
   AND name IS NOT NULL;
 
 -- Street trees: one node per tree, with whatever the surveyor recorded
-DROP VIEW IF EXISTS street_trees CASCADE;
-CREATE VIEW street_trees AS
+DROP VIEW IF EXISTS street_trees_live;
+CREATE VIEW street_trees_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, centroid,
        -- Which of the three families the model comes from. leaf_type is the one
@@ -154,11 +221,12 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type = 'point'
   AND tags->>'natural' = 'tree';
+SELECT ensure_stored_layer('street_trees', 'v1');
 
 -- Tree rows: an avenue is one line in OSM, not a tree per node. The client
 -- plants along it, so it takes the same attributes a single tree does.
-DROP VIEW IF EXISTS tree_rows CASCADE;
-CREATE VIEW tree_rows AS
+DROP VIEW IF EXISTS tree_rows_live;
+CREATE VIEW tree_rows_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        COALESCE(tags->>'leaf_type', '') as leaf_type,
@@ -173,6 +241,7 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type = 'line'
   AND tags->>'natural' = 'tree_row';
+SELECT ensure_stored_layer('tree_rows', 'v1');
 
 -- Woods that say what grows in them. The basemap's landcover carries only
 -- class/subclass, so a client planting a wood joins on the feature id instead:
@@ -182,8 +251,8 @@ WHERE geom_type = 'line'
 -- Only tagged woods are served — about one in five in the US. An untagged one
 -- has nothing to add to the basemap's polygon. `leaf_type` falls back to the
 -- legacy `wood=*`; `genus` to the first word of `species` or `taxon`.
-DROP VIEW IF EXISTS woods CASCADE;
-CREATE VIEW woods AS
+DROP VIEW IF EXISTS woods_live;
+CREATE VIEW woods_live AS
 SELECT (osm_id * 10 + CASE osm_type WHEN 'N' THEN 1 WHEN 'W' THEN 2 ELSE 3 END) as fid,
        geom,
        CASE
@@ -201,6 +270,7 @@ FROM geo_places
 WHERE geom_type = 'area'
   AND (tags->>'natural' = 'wood' OR tags->>'landuse' = 'forest')
   AND tags ?| array['leaf_type', 'wood', 'genus', 'species', 'taxon'];
+SELECT ensure_stored_layer('woods', 'v1');
 
 -- ─── Street furniture ────────────────────────────────────────────────────────
 --
@@ -440,8 +510,8 @@ CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (g
 -- tagged height in metres where there is one. `line` is a power line's own
 -- `line` tag, where `busbar` and `bay` mark wiring inside a substation, which
 -- stands on low gantries rather than towers.
-DROP VIEW IF EXISTS object_lines CASCADE;
-CREATE VIEW object_lines AS
+DROP VIEW IF EXISTS object_lines_live;
+CREATE VIEW object_lines_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE
@@ -459,13 +529,14 @@ WHERE geom_type IN ('line', 'area')
        OR (geom_type = 'line' AND tags->>'electrified' = 'contact_line'
            AND tags->>'railway' IN ('rail', 'light_rail', 'tram', 'narrow_gauge', 'subway')
            AND COALESCE(tags->>'tunnel', 'no') = 'no'));
+SELECT ensure_stored_layer('object_lines', 'v1');
 
 -- Areas and points a client plants with objects: solar arrays on the ground
 -- (rooftop ones have no roof height to stand on), flower beds, scrub, planted
 -- shrubbery, and single mapped shrubs. `kind` names it; `shape` carries a
 -- shrubbery's `shrubbery:shape`, since a clipped box reads nothing like a bush.
-DROP VIEW IF EXISTS object_areas CASCADE;
-CREATE VIEW object_areas AS
+DROP VIEW IF EXISTS object_areas_live;
+CREATE VIEW object_areas_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE
@@ -485,18 +556,18 @@ WHERE ((geom_type = 'area'
        OR (geom_type = 'point' AND tags->>'natural' = 'shrub'))
   AND COALESCE(tags->>'location', '') NOT IN ('roof', 'rooftop')
   AND COALESCE(tags->>'generator:place', '') <> 'roof';
+SELECT ensure_stored_layer('object_areas', 'v1');
 
 -- Golf course features (`golf=*`, and `disc_golf=*` holes and baskets):
 -- playing surfaces as areas, each hole's line from tee to green, and the pins.
 -- `kind` is the golf value (`heavy_rough` folds into `rough`). A hole also
 -- comes as a point at its tee, carrying `ref` and `par`, so a client labels it
--- once rather than once per tile the line crosses; `geo_places_golf_tee_idx`
--- and `geo_places_disc_golf_tee_idx` are what let the tile envelope find those
--- points. Disc golf tee pads are left out: the hole's start is its tee.
+-- once rather than once per tile the line crosses. Disc golf tee pads are left
+-- out: the hole's start is its tee.
 -- Cart paths and water hazards are left out: nearly all carry `highway=*` or
 -- `natural=water`, which the basemap already draws.
-DROP VIEW IF EXISTS golf_features CASCADE;
-CREATE VIEW golf_features AS
+DROP VIEW IF EXISTS golf_features_live;
+CREATE VIEW golf_features_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE WHEN tags->>'golf' = 'heavy_rough' THEN 'rough' ELSE tags->>'golf' END as kind,
@@ -533,6 +604,7 @@ SELECT osm_id * 4 + 3 as fid,
        NULLIF(tags->>'par', '') as par
 FROM geo_places
 WHERE geom_type = 'line' AND tags->>'disc_golf' = 'hole' AND tags->>'ref' <> '';
+SELECT ensure_stored_layer('golf_features', 'v1');
 
 -- Ski areas: `landuse=winter_sports` outlines, pistes and lift pylons. The
 -- lifts themselves are in the basemap's `transportation` layer already.
@@ -550,8 +622,8 @@ WHERE geom_type = 'line' AND tags->>'disc_golf' = 'hole' AND tags->>'ref' <> '';
 -- circle, blue square, black diamond) across North America, Oceania and China,
 -- Korea and Mongolia, `jp` in Japan, `eu` everywhere else, South America
 -- included.
-DROP VIEW IF EXISTS ski_features CASCADE;
-CREATE VIEW ski_features AS
+DROP VIEW IF EXISTS ski_features_live;
+CREATE VIEW ski_features_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
        CASE WHEN tags->>'type' = 'route' THEN
@@ -589,6 +661,7 @@ FROM geo_places
 WHERE ((geom_type = 'area' AND tags->>'landuse' = 'winter_sports')
        OR (geom_type = 'point' AND tags->>'aerialway' = 'pylon'))
   AND NOT tags ? 'piste:type';
+SELECT ensure_stored_layer('ski_features', 'v1');
 
 -- Running tracks: `leisure=track` for running or athletics, or with no sport,
 -- which is nearly always one. `kind` says how to draw it:
@@ -601,8 +674,8 @@ WHERE ((geom_type = 'area' AND tags->>'landuse' = 'winter_sports')
 --
 -- `lanes` is the tag where it is a plain count. `scale` is how many times
 -- longer a metre is on screen here than at 36°N, where clients size in metres.
-DROP VIEW IF EXISTS sport_tracks CASCADE;
-CREATE VIEW sport_tracks AS
+DROP VIEW IF EXISTS sport_tracks_live;
+CREATE VIEW sport_tracks_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, ST_Boundary(ST_ForcePolygonCCW(geom)) as geom,
        'oval' as kind,
@@ -622,6 +695,7 @@ FROM geo_places
 WHERE geom_type IN ('area', 'line') AND tags->>'leisure' = 'track'
   AND NOT (geom_type = 'area' AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom))
   AND COALESCE(split_part(tags->>'sport', ';', 1), 'running') IN ('running', 'athletics');
+SELECT ensure_stored_layer('sport_tracks', 'v1');
 
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.
@@ -635,16 +709,12 @@ WHERE geom_type IN ('area', 'line') AND tags->>'leisure' = 'track'
 -- among its `replaces`, and a client hides exactly those, matched on `id`, the
 -- way it hides buildings.
 --
--- Driven off the tags GIN index, not the spatial one. `@>` is what
--- `jsonb_path_ops` can answer, where `tags->>'roller_coaster' = 'track'` would
--- leave the planner nothing but the envelope: every feature in the tile, read
--- and thrown away. There are only a few hundred tracks in a continent, so
--- fetching them all and dropping those outside the tile is cheaper than any
--- spatial index, and needs no new one. It also sidesteps the CASE below, which
--- no index on `geom` could answer anyway. A Coney Island z14 tile: 7 ms on
--- production, 11 features, 895 bytes.
-DROP VIEW IF EXISTS coaster_tracks CASCADE;
-CREATE VIEW coaster_tracks AS
+-- Stored: the geometry is an expression no index on `geom` answers, and the
+-- few hundred tracks in a continent were otherwise fetched through the tags
+-- GIN index on every detail tile, coaster in view or not. `@>` is what lets
+-- the build use that index.
+DROP VIEW IF EXISTS coaster_tracks_live;
+CREATE VIEW coaster_tracks_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, name,
        CASE WHEN geom_type = 'area' THEN ST_Boundary(geom) ELSE geom END as geom,
@@ -657,6 +727,7 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type IN ('line', 'area')
   AND (tags @> '{"roller_coaster": "track"}' OR tags @> '{"railway": "roller_coaster"}');
+SELECT ensure_stored_layer('coaster_tracks', 'v1');
 
 -- ─── 3D buildings ────────────────────────────────────────────────────────────
 --
@@ -677,36 +748,15 @@ WHERE geom_type IN ('line', 'area')
 -- features are already in geo_places with their full tag set, so serving them
 -- ourselves beats waiting on a custom Planetiler profile and a pmtiles rebuild.
 --
--- MATERIALIZED, unlike everything else in this file, because `hide_3d` is a
--- spatial self-join — which outlines contain a part — and a join cannot be
--- pushed down into Martin's per-tile envelope filter. Computed once here,
--- indexed, and read like a table.
+-- Stored (see Stored layers above), because `hide_3d` is a spatial self-join —
+-- which outlines contain a part — and a join cannot be pushed down into
+-- Martin's per-tile envelope filter. Computed once, indexed, and read like a
+-- table. Each refresh builds a second copy and swaps it in, which needs no
+-- unique index and no diff against the copy being served.
 --
--- IF NOT EXISTS and WITH NO DATA, unlike the DROP/CREATE above, because this one
--- holds rows: the API runs this same file on every startup, and a DROP there
--- would empty the layer on each restart until something refreshed it again.
--- Created empty and populated out of band — `scripts/import-osm.sh` refreshes it
--- after an import, and the API refreshes it in the background on startup if it
--- is still empty. Same shape as the brand catalog in `src/db.ts`.
---
--- IF NOT EXISTS will not redefine a view that is already there, so the view
--- carries a version in its comment, as street_furniture does: bump it with any
--- change to the SELECT and startup rebuilds it empty, to be filled again.
---
--- Order matters on a deployment that does not have this view yet. Reading a
--- materialized view that has never been refreshed raises rather than returning
--- no rows, so between this statement and the first refresh the view exists and
--- is unreadable — and Martin validates every source at startup. Create it,
--- refresh it, and only then let Martin see it; `--on-invalid warn` in
--- docker-compose.yml is what keeps a mistake here from taking the whole tile
--- server down rather than just this layer.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'buildings_3d' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('buildings_3d'), 'pg_class'), '') <> 'v3' THEN
-    DROP MATERIALIZED VIEW buildings_3d;
-  END IF;
-END $$;
+-- A database upgraded from the materialized view this used to be keeps serving
+-- it until the first refresh replaces it. Bump the version below with any
+-- change to the SELECT and startup rebuilds the table in the background.
 
 -- Heights arrive as free text — "12", "12 m", "~10", "3,5" are all in use — and
 -- a plain cast turns one bad value into a failed tile for the whole area. The
@@ -728,7 +778,8 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                   0)::real
 $$;
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS buildings_3d AS
+DROP VIEW IF EXISTS buildings_3d_live;
+CREATE VIEW buildings_3d_live AS
 WITH shapes AS (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          id, geom, tags
@@ -887,12 +938,9 @@ LEFT JOIN cut k ON k.id = s.id
 -- Anchorages and towers, standing well above any deck, stay.
 WHERE NOT (COALESCE(s.tags->>'bridge:support', '') IN ('abutment', 'pier') AND building_render_height(s.tags) < 20)
   -- A part its taller neighbours cover entirely has nothing left to draw.
-  AND (k.id IS NULL OR ST_Area(k.geom) >= 0.01 * k.area)
-WITH NO DATA;
+  AND (k.id IS NULL OR ST_Area(k.geom) >= 0.01 * k.area);
+SELECT ensure_stored_layer('buildings_3d', 'v3');
 
--- Unique on fid so the view can be refreshed CONCURRENTLY, and GIST on geom so
--- Martin's envelope filter is an index scan rather than a walk of every
--- building in the region.
 -- Parts are 334k rows out of 27M, but the planner cannot estimate a jsonb
 -- expression and guesses 12M — which is why, left alone, it refuses to drive
 -- the join from this side and scans every outline instead. A partial index
@@ -901,10 +949,6 @@ WITH NO DATA;
 CREATE INDEX IF NOT EXISTS geo_places_building_part_geom_idx
   ON geo_places USING GIST (geom)
   WHERE COALESCE(tags->>'building:part', 'no') <> 'no';
-
-COMMENT ON MATERIALIZED VIEW buildings_3d IS 'v3';
-CREATE UNIQUE INDEX IF NOT EXISTS buildings_3d_fid_idx ON buildings_3d (fid);
-CREATE INDEX IF NOT EXISTS buildings_3d_geom_idx ON buildings_3d USING GIST (geom);
 
 -- ─── Sport pitches ───────────────────────────────────────────────────────────
 --
@@ -1378,6 +1422,8 @@ CREATE TABLE IF NOT EXISTS road_beds (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS road_beds_geom_idx ON road_beds USING gist (geom);
+-- A cell's build drops its ways' beds by way.
+CREATE INDEX IF NOT EXISTS road_beds_way_idx ON road_beds (way);
 -- A bed whose terrain is not the road's is levelled both ways, lowered as well as filled.
 ALTER TABLE road_beds ADD COLUMN IF NOT EXISTS level boolean NOT NULL DEFAULT false;
 

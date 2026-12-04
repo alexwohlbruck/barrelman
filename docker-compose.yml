@@ -203,7 +203,7 @@ services:
     # so the basemap and every other layer go down along with the broken one.
     # A materialized view that exists but has never been refreshed is exactly
     # such a source — reading one raises rather than returning no rows — so
-    # `buildings_3d` puts the whole tile server into a crash loop between the
+    # `street_furniture` puts the whole tile server into a crash loop between the
     # deploy that creates it and the import that first fills it. With `warn`
     # the unreadable source is dropped from the catalog, answers 404, and
     # everything else keeps serving.
@@ -644,6 +644,10 @@ services:
       # runs here. Blank reads Mapterhorn's public tiles.
       BRIDGE_MESH_DIR: ${BRIDGE_MESH_DIR:-/data/bridge-meshes}
       BRIDGE_DECKS_DEM_TILES: ${BRIDGE_DECKS_DEM_TILES:-}
+      # Cells the road bed, tunnel cut and sidewalk name builds work out at once.
+      GENERATOR_WORKERS: ${GENERATOR_WORKERS:-}
+      # Map views OSM Update refreshes side by side (3 when blank).
+      VIEW_REFRESH_JOBS: ${VIEW_REFRESH_JOBS:-}
       # Incremental bridge decks (update-osm.sh → update-bridge-decks.ts).
       # On unless set to 0; console and scheduled runs pass their own switch.
       BRIDGE_DECKS_INCREMENTAL: ${BRIDGE_DECKS_INCREMENTAL:-}
