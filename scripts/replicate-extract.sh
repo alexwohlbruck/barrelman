@@ -130,6 +130,29 @@ parents_of() {
   osmium getparents -f opl -o - "$1" -i "$2" | cut -d' ' -f1
 }
 
+# The extract's relations alone, a small file beside it. Three of a cycle's
+# questions are about relations only (a route's members before and after the
+# diff, and which relations hold a way), and each would otherwise read the
+# whole extract to reach them. A cycle cuts the file from the extract it has
+# just patched; the stamp ties it to that exact extract, so one replaced or
+# patched by anything else is read in full instead.
+RELATIONS_FILE="$WORK_DIR/relations.osm.pbf"
+extract_stamp() { stat -c '%i %s %Y' "$PBF_FILE"; }
+relations_source() {
+  if [ -f "$RELATIONS_FILE" ] && [ "$(cat "$RELATIONS_FILE.stamp" 2>/dev/null)" = "$(extract_stamp)" ]; then
+    echo "$RELATIONS_FILE"
+  else
+    echo "$PBF_FILE"
+  fi
+}
+# Moves the patched extract $1 into place, and its relations $2 with it.
+promote_extract() {
+  rm -f "$RELATIONS_FILE.stamp"
+  mv -f "$1" "$PBF_FILE"
+  mv -f "$2" "$RELATIONS_FILE"
+  extract_stamp > "$RELATIONS_FILE.stamp"
+}
+
 # Columns two tables share, in the staging table's order, ready for a COPY
 # list. Generated columns are left out: Postgres computes them itself.
 common_columns() {
@@ -265,7 +288,7 @@ apply_cycle() {
 
   # The way members a changed bicycle route had before the diff. A way that
   # left the route must lose its route marking, and nothing else would list it.
-  route_way_members "$PBF_FILE" "$dir/changed-rels.ids" > "$dir/old-members.ids"
+  route_way_members "$(relations_source)" "$dir/changed-rels.ids" > "$dir/old-members.ids"
 
   # Ends in .osm.pbf because osmium picks the input format from the name.
   local next="${PBF_FILE%.osm.pbf}.next.osm.pbf"
@@ -276,22 +299,25 @@ apply_cycle() {
     --output-header="timestamp=$end_ts" \
     "$PBF_FILE" "$dir/merged.osc.gz"
 
-  route_way_members "$next" "$dir/changed-rels.ids" > "$dir/new-members.ids"
+  local next_relations="$dir/relations.osm.pbf"
+  osmium cat -t relation -O -f pbf -o "$next_relations" "$next"
+
+  route_way_members "$next_relations" "$dir/changed-rels.ids" > "$dir/new-members.ids"
   parents_of "$next" "$dir/changed-nodes.ids" > "$dir/node-parents.ids"
 
   # Every way whose row this cycle rewrites, then every relation containing
-  # one of them, so a rewritten way always sees all of its routes.
+  # one of them, so a rewritten way always sees all of its routes. The
+  # relations containing a changed node are in node-parents.ids already.
   sort -u "$dir/changed-ways.ids" "$dir/old-members.ids" "$dir/new-members.ids" \
     <(grep '^w' "$dir/node-parents.ids" || true) > "$dir/ways.ids"
-  sort -u "$dir/ways.ids" "$dir/changed-nodes.ids" > "$dir/ways-and-nodes.ids"
-  parents_of "$next" "$dir/ways-and-nodes.ids" > "$dir/way-parents.ids"
+  parents_of "$next_relations" "$dir/ways.ids" > "$dir/way-parents.ids"
 
   sort -u "$dir/changed.ids" "$dir/ways.ids" "$dir/node-parents.ids" "$dir/way-parents.ids" \
     > "$dir/affected.ids"
   echo "  rewriting $(wc -l < "$dir/affected.ids") objects"
   if [ ! -s "$dir/affected.ids" ]; then
     # An empty diff still advances the cursor and the extract's header.
-    mv -f "$next" "$PBF_FILE"
+    promote_extract "$next" "$next_relations"
     q "UPDATE osm_replication_state SET sequence = $end,
          data_timestamp = NULLIF('$end_ts', '')::timestamptz, updated_at = now();" >/dev/null
     rm -rf "$dir"
@@ -306,7 +332,7 @@ apply_cycle() {
   # extract, so a way that left a bicycle route in this cycle keeps its route
   # marking until it is next edited. That needs a crash and a route edit in the
   # same cycle, and costs one stale bicycle_ways row.
-  mv -f "$next" "$PBF_FILE"
+  promote_extract "$next" "$next_relations"
 
   log "[3/5] Importing the touched objects into $STAGE_DB"
   psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -q \
@@ -371,7 +397,9 @@ BEGIN;
 DROP SCHEMA IF EXISTS osm_replay CASCADE;
 CREATE SCHEMA osm_replay;
 
-CREATE TABLE osm_replay.affected (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
+-- Scratch for this transaction only, dropped before it commits, so none of it
+-- is worth writing to the WAL.
+CREATE UNLOGGED TABLE osm_replay.affected (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
 \copy osm_replay.affected FROM '$dir/affected.tsv'
 CREATE INDEX ON osm_replay.affected (osm_type, osm_id);
 ANALYZE osm_replay.affected;
@@ -379,13 +407,13 @@ ANALYZE osm_replay.affected;
 -- The objects the diffs themselves change, as against those only rewritten
 -- because a node of theirs changed. queue-bridge-decks.sql uses it to tell a
 -- rewritten way whose tags and shape are as they were.
-CREATE TABLE osm_replay.edited (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
+CREATE UNLOGGED TABLE osm_replay.edited (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
 \copy osm_replay.edited FROM '$dir/edited.tsv'
 CREATE INDEX ON osm_replay.edited (osm_type, osm_id);
 
 -- The rows being replaced, as they were. replay-derive.sql compares them with
 -- their replacements to find intersections and parent context to redo.
-CREATE TABLE osm_replay.old_places (
+CREATE UNLOGGED TABLE osm_replay.old_places (
   id text, osm_type char(1), osm_id bigint, name text, categories text[],
   geom geometry, geom_type text, admin_level int
 );
@@ -407,7 +435,7 @@ DELETE FROM bicycle_routes b USING osm_replay.affected a
 WHERE a.osm_type = 'R' AND b.osm_id = a.osm_id;
 \copy bicycle_routes ($routes_cols) FROM '$dir/bicycle_routes.copy'
 
-CREATE TABLE osm_replay.changed AS
+CREATE UNLOGGED TABLE osm_replay.changed AS
 SELECT g.id FROM geo_places g
 JOIN osm_replay.affected a ON g.osm_type = a.osm_type AND g.osm_id = a.osm_id;
 CREATE INDEX ON osm_replay.changed (id);

@@ -294,6 +294,16 @@ export const SCRIPTS: ScriptDef[] = [
           'Refresh the buildings_3d view after the update. Hours on a country-sized import; turn off and schedule "Refresh 3D Buildings" weekly instead.',
       },
       {
+        name: 'VIEW_REFRESH_JOBS',
+        label: 'Views refreshed at once',
+        type: 'number',
+        apply: 'env',
+        envVar: 'VIEW_REFRESH_JOBS',
+        placeholder: 'blank = 3',
+        description:
+          'How many of the map’s stored views (3D buildings, furniture, pitches, indoor, fixtures, campus labels) refresh side by side after the update. Each is one query on one core; lower it on a small database server.',
+      },
+      {
         name: 'ROAD_MARKINGS_INCREMENTAL',
         label: 'Update road markings',
         type: 'boolean',
@@ -634,6 +644,15 @@ export const SCRIPTS: ScriptDef[] = [
         format: 'region',
         placeholder: 'e.g. nc, nyc, global',
       },
+      {
+        name: 'GTFS_FEED_IDS',
+        label: 'Only these feeds',
+        type: 'string',
+        apply: 'env',
+        envVar: 'GTFS_FEED_IDS',
+        placeholder: 'feed or onestop ids, comma-separated (blank = every feed)',
+        description: "The other feeds in the region keep what they have.",
+      },
     ],
     source: 'scripts/download-gtfs.sh',
   },
@@ -641,7 +660,7 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'gtfs-watch',
     name: 'Check for GTFS Updates',
     description:
-      "Compare each imported feed's stored version sha against Transitland's current one, re-import only the regions that changed, then rebuild the MOTIS dataset so the new schedules go live. Exits early and cheaply when nothing has changed.",
+      "Compare each imported feed's stored version sha against Transitland's current one, re-import only the feeds that changed, then rebuild the MOTIS dataset so the new schedules go live. Exits early and cheaply when nothing has changed. A rebuild that failed is tried again on the next run.",
     category: 'transit',
     danger: 'caution',
     longRunning: true,
@@ -682,6 +701,7 @@ export const SCRIPTS: ScriptDef[] = [
       { name: 'api-key', label: 'Transitland API key', type: 'string', apply: 'flag', flag: '--api-key', secret: true, placeholder: 'tlk_…' },
       { name: 'output-dir', label: 'Output dir', type: 'string', format: 'path', apply: 'flag', flag: '--output-dir', default: './data/gtfs' },
       { name: 'max-feeds', label: 'Max feeds', type: 'number', apply: 'flag', flag: '--max-feeds', placeholder: 'blank = all' },
+      { name: 'feed-ids', label: 'Only these feeds', type: 'string', apply: 'flag', flag: '--feed-ids', placeholder: 'feed or onestop ids, comma-separated' },
       { name: 'transfer-distance', label: 'Transfer distance (m)', type: 'number', apply: 'flag', flag: '--transfer-distance', default: 500 },
       { name: 'skip-download', label: 'Skip download (use local zips)', type: 'boolean', apply: 'flag', flag: '--skip-download', default: false },
       { name: 'skip-transfers', label: 'Skip transfer computation', type: 'boolean', apply: 'flag', flag: '--skip-transfers', default: false },
@@ -1141,7 +1161,7 @@ export const SCRIPTS: ScriptDef[] = [
     exec: { kind: 'internal', handler: 'sql:create-detail-indexes.sql' },
     source: 'import/create-detail-indexes.sql',
     notes:
-      'Built CONCURRENTLY, so tiles keep serving throughout. Each index scans the whole of geo_places — minutes apiece on a continental import. Safe to re-run; existing indexes are skipped.',
+      'Built CONCURRENTLY, so tiles keep serving throughout. Each index scans the whole of geo_places — minutes apiece on a continental import. Safe to re-run; existing indexes are skipped, and one an interrupted build left invalid is rebuilt.',
   },
   {
     id: 'route-hazard-indexes',
@@ -1190,7 +1210,7 @@ export const SCRIPTS: ScriptDef[] = [
   {
     id: 'gbfs-import',
     name: 'Import GBFS Systems',
-    description: 'Fetch the MobilityData GBFS systems catalog, resolve each auto-discovery URL, and import station locations.',
+    description: "Fetch the MobilityData GBFS systems catalog, resolve the auto-discovery URL of each system in a country your regions reach, and import station locations.",
     category: 'gbfs',
     danger: 'safe',
     longRunning: true,
@@ -1200,6 +1220,7 @@ export const SCRIPTS: ScriptDef[] = [
       REGIONS_PARAM,
       { name: 'country', label: 'Country filter', type: 'string', apply: 'flag', flag: '--country', placeholder: 'e.g. US' },
       { name: 'bbox', label: 'Bounding box', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'w,s,e,n (blank = REGIONS bbox)' },
+      { name: 'all-countries', label: 'Fetch systems in every country', type: 'boolean', apply: 'flag', flag: '--all-countries', default: false },
     ],
     source: 'import/import-gbfs-systems.ts',
   },

@@ -7,18 +7,23 @@
  * and imports station locations into the barrelman DB.
  *
  * Usage:
- *   bun run import/import-gbfs-systems.ts [--country US] [--bbox "-74.3,40.5,-73.7,40.9"]
+ *   bun run import/import-gbfs-systems.ts [--country US] [--bbox "-74.3,40.5,-73.7,40.9"] [--all-countries]
  *
  * When --bbox is omitted it defaults to the REGIONS areas (config/
  * regions.json via the REGIONS env var); a global selection imports worldwide.
+ * Systems in countries the boxes do not reach are not fetched, going by the
+ * boundary catalog; --all-countries fetches every system regardless.
  */
 
 import { parse } from 'csv-parse/sync'
 import { db } from '../src/db'
 import { sql } from 'drizzle-orm'
 import { ensureGbfsSchema } from '../src/db'
-import { inBoxes, resolveRegions, type Bbox } from '../src/config/regions'
-import { gbfsId, gbfsNumber, localizedText } from '../src/lib/gbfs'
+import { resolveRegions, type Bbox } from '../src/config/regions'
+import { gbfsNumber } from '../src/lib/gbfs'
+import { mapPool } from '../src/lib/pool'
+import { countriesTouching } from '../src/services/boundary-catalog.service'
+import { stationRows, systemsInCountries, upsertStations } from './gbfs-catalog'
 import { argValue } from '../src/lib/cli-args'
 import { parseGbfsLicense, type GbfsLicense } from '../src/lib/feed-license'
 
@@ -29,6 +34,7 @@ const getArg = (name: string) => argValue(args, name)
 
 const countryFilter = getArg('country')?.toUpperCase()
 const bboxArg = getArg('bbox')
+const allCountries = args.includes('--all-countries')
 // Stations are kept when they fall in any of these boxes; null keeps them all.
 let boxes: Bbox[] | null = null
 if (bboxArg) {
@@ -83,30 +89,41 @@ if (countryFilter) {
   console.log(`  After country filter (${countryFilter}): ${filtered.length}`)
 }
 
-// Note: systems.csv doesn't have lat/lon columns, so bbox filtering
-// happens at the station level after import. Use --country to narrow.
-if (boxes) {
-  console.log(`  Note: bbox filtering will be applied to stations after import (catalog has no coordinates)`)
+// systems.csv has no coordinates, so the box itself can only be applied to the
+// stations each system lists. Its country column rules out most of the catalog
+// before anything is fetched.
+if (boxes && !countryFilter && !allCountries) {
+  const countries = await countriesTouching(boxes).catch(() => null)
+  if (countries) {
+    filtered = systemsInCountries(filtered, countries)
+    console.log(`  In countries the regions reach (${[...countries.touching].sort().join(', ') || 'none'}): ${filtered.length}`)
+  } else {
+    console.log('  Boundary catalog not fetched, so systems cannot be narrowed by country; fetching them all')
+  }
 }
 
 console.log(`\n[3/3] Importing ${filtered.length} systems...\n`)
 
 // ── Import each system ──────────────────────────────────────────────
 
-let imported = 0
-let stationsImported = 0
-let failed = 0
+const SYSTEM_CONCURRENCY = 16
+/** Operators such as nextbike publish hundreds of systems from one host. */
+const PER_HOST_CONCURRENCY = 4
 
-for (const row of filtered) {
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+/** Import one catalog row. Returns the stations stored, or null when the system failed. */
+async function importSystem(row: Record<string, string>): Promise<number | null> {
   const systemId = row['System ID']
   const name = row.Name || null
   const discoveryUrl = row['Auto-Discovery URL']
   const countryCode = row['Country Code'] || null
-  // Catalog doesn't have coordinates — we'll derive from first station later
-  let lat: number | null = null
-  let lon: number | null = null
-
-  process.stdout.write(`  ${systemId}... `)
 
   try {
     // Fetch auto-discovery document
@@ -114,9 +131,8 @@ for (const row of filtered) {
       signal: AbortSignal.timeout(10_000),
     })
     if (!gbfsResponse.ok) {
-      console.log(`✗ discovery ${gbfsResponse.status}`)
-      failed++
-      continue
+      console.log(`  ${systemId}... ✗ discovery ${gbfsResponse.status}`)
+      return null
     }
 
     const gbfsData = await gbfsResponse.json() as any
@@ -169,14 +185,15 @@ for (const row of filtered) {
     }
 
     // UPSERT system. Values are bound, never spliced into the SQL: everything
-    // here comes from third-party feeds and a public catalog.
+    // here comes from third-party feeds and a public catalog. The position is
+    // filled in below, from the first station.
     await db.execute(sql`
       INSERT INTO gbfs_systems (system_id, name, operator, url, country_code, lat, lon,
         vehicle_types, has_stations, has_free_floating, feed_urls, ttl,
         license_id, license_url, attribution_organization_name, attribution_url)
       VALUES (
         ${systemId}, ${name || ''}, ${row.Operator || ''}, ${discoveryUrl},
-        ${countryCode || ''}, ${lat}, ${lon},
+        ${countryCode || ''}, ${null}, ${null},
         ${JSON.stringify(vehicleTypes)}::jsonb,
         ${hasStations}, ${hasFreeFloating},
         ${JSON.stringify(feedUrls)}::jsonb,
@@ -213,48 +230,15 @@ for (const row of filtered) {
         })
         if (stationRes.ok) {
           const stationData = await stationRes.json() as any
-          const stations = stationData?.data?.stations ?? []
+          const upsert = await upsertStations(systemId, stationRows(stationData?.data?.stations ?? [], boxes))
+          stationCount = upsert.stored
+          stationError = upsert.failed > 1
+            ? `${upsert.failed} stations failed; first: ${upsert.firstError}`
+            : upsert.firstError
 
-          let failed = 0
-          for (const s of stations) {
-            const stationId = gbfsId(s.station_id)
-            const stLat = gbfsNumber(s.lat ?? s.latitude)
-            const stLon = gbfsNumber(s.lon ?? s.longitude)
-            // Without an id every such station would upsert into one row.
-            if (!stationId || stLat === null || stLon === null) continue
-
-            // Bbox filter at station level (catalog has no system-level coords)
-            if (boxes && !inBoxes(stLon, stLat, boxes)) continue
-
-            // One malformed station costs that station, not the rest of the system.
-            try {
-              await db.execute(sql`
-                INSERT INTO gbfs_stations (system_id, station_id, name, lat, lon, capacity)
-                VALUES (${systemId}, ${stationId}, ${localizedText(s.name)},
-                        ${stLat}, ${stLon}, ${gbfsNumber(s.capacity)})
-                ON CONFLICT (system_id, station_id) DO UPDATE SET
-                  name = EXCLUDED.name,
-                  lat = EXCLUDED.lat,
-                  lon = EXCLUDED.lon,
-                  capacity = EXCLUDED.capacity,
-                  updated_at = NOW()
-              `)
-            } catch (err) {
-              if (failed++ === 0) stationError = err instanceof Error ? err.message : String(err)
-              continue
-            }
-
-            // Derive system center from first station
-            if (lat === null) { lat = stLat; lon = stLon }
-            stationCount++
-          }
-          if (failed > 1) stationError = `${failed} stations failed; first: ${stationError}`
-          stationsImported += stationCount
-
-          // Update system coordinates (derived from first station)
-          if (lat !== null && lon !== null) {
+          if (upsert.first) {
             await db.execute(sql`
-              UPDATE gbfs_systems SET lat = ${lat}, lon = ${lon}
+              UPDATE gbfs_systems SET lat = ${upsert.first.lat}, lon = ${upsert.first.lon}
               WHERE system_id = ${systemId}
             `)
           }
@@ -269,14 +253,22 @@ for (const row of filtered) {
     }
 
     const vTypes = vehicleTypes.map((v: any) => v.form_factor || 'unknown').join(', ')
-    console.log(stationError
+    console.log(`  ${systemId}... ` + (stationError
       ? `⚠ ${stationCount} stations (${stationError})${vTypes ? ` [${vTypes}]` : ''}`
-      : `✓ ${stationCount} stations${vTypes ? ` [${vTypes}]` : ''}`)
-    imported++
+      : `✓ ${stationCount} stations${vTypes ? ` [${vTypes}]` : ''}`))
+    return stationCount
   } catch (err) {
-    console.log(`✗ ${err instanceof Error ? err.message : err}`)
-    failed++
+    console.log(`  ${systemId}... ✗ ${err instanceof Error ? err.message : err}`)
+    return null
   }
 }
 
-console.log(`\nDone: ${imported} systems imported, ${stationsImported} stations, ${failed} failed`)
+const stationCounts = await mapPool(filtered, importSystem, {
+  limit: SYSTEM_CONCURRENCY,
+  keyOf: (row) => hostOf(row['Auto-Discovery URL']),
+  perKey: PER_HOST_CONCURRENCY,
+})
+
+const imported = stationCounts.filter((n) => n !== null)
+const stationsImported = imported.reduce((sum, n) => sum + n, 0)
+console.log(`\nDone: ${imported.length} systems imported, ${stationsImported} stations, ${stationCounts.length - imported.length} failed`)
