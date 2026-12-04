@@ -11,10 +11,11 @@
  */
 
 import { describe, test, expect, mock, beforeEach, afterEach, beforeAll, afterAll } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import Elysia from 'elysia'
+import { cors } from '@elysiajs/cors'
 import { createTileRoutes, tileUnits, type TileFetcher } from './tiles'
 import { TILE_BUNDLES, tileSourceCount } from '../config/tile-bundles'
 import { TILE_BUNDLE_CREDITS } from '../billing/plans'
@@ -687,6 +688,66 @@ describe('portolan tile routes', () => {
       if (saved === undefined) delete process.env.BARRELMAN_API_KEY
       else process.env.BARRELMAN_API_KEY = saved
     }
+  })
+
+  describe('caching', () => {
+    // Mounted the way src/index.ts mounts it: the CORS plugin stamps
+    // `Vary: *` on every request, which makes a response unstorable.
+    function corsApp() {
+      const fetchTileJson = mock(async (_url: string) => Response.json({ tilejson: '3.0.0', tiles: [], vector_layers: [] }))
+      return new Elysia()
+        .use(cors({ credentials: false }))
+        .get('/plain', () => 'ok')
+        .use(createTileRoutes({ fetchTile: mock<TileFetcher>(), fetchTileJson, portolanTilesDir: dir }))
+    }
+
+    test('the CORS plugin still answers Vary: * where a route sets nothing', async () => {
+      expect((await corsApp().handle(get('/plain'))).headers.get('vary')).toBe('*')
+    })
+
+    test('tiles, empty tiles and the JSON beside them vary by encoding only', async () => {
+      const app = corsApp()
+      for (const path of [
+        '/tiles/portolan/embark/8/66/100',
+        '/tiles/portolan/embark/8/66/101',
+        '/tiles/portolan/index.json',
+        '/tiles/portolan/embark/tiles.json',
+        '/tiles/portolan/embark/routes.json',
+        '/tiles/portolan/embark/stops.json',
+        '/tiles/portolan/embark/style.json',
+        '/tiles/basemap.json',
+      ]) {
+        const res = await app.handle(get(path, { origin: 'https://maps.example' }))
+        expect([path, res.status < 300, res.headers.get('vary')]).toEqual([path, true, 'Accept-Encoding'])
+        expect(res.headers.get('access-control-allow-origin')).toBe('*')
+      }
+    })
+
+    test('a tile carries an ETag that answers If-None-Match with 304 until the file changes', async () => {
+      const app = corsApp()
+      const first = await app.handle(get('/tiles/portolan/embark/8/66/100'))
+      const etag = first.headers.get('etag')!
+      expect(etag).toMatch(/^W\/"[0-9a-z]+-[0-9a-z]+"$/)
+
+      const again = await app.handle(get('/tiles/portolan/embark/8/66/100', { 'if-none-match': etag }))
+      expect(again.status).toBe(304)
+      expect((await again.arrayBuffer()).byteLength).toBe(0)
+      expect(again.headers.get('etag')).toBe(etag)
+      expect(again.headers.get('vary')).toBe('Accept-Encoding')
+
+      const later = new Date(Date.now() + 60_000)
+      utimesSync(join(dir, 'embark', '8', '66', '100.mvt'), later, later)
+      const changed = await app.handle(get('/tiles/portolan/embark/8/66/100', { 'if-none-match': etag }))
+      expect(changed.status).toBe(200)
+      expect(changed.headers.get('etag')).not.toBe(etag)
+      expect(new Uint8Array(await changed.arrayBuffer())).toEqual(TILE_BYTES)
+    })
+
+    test('an empty tile has no ETag', async () => {
+      const res = await corsApp().handle(get('/tiles/portolan/embark/8/66/101'))
+      expect(res.status).toBe(204)
+      expect(res.headers.get('etag')).toBeNull()
+    })
   })
 })
 

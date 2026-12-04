@@ -101,7 +101,8 @@ services:
     #   and BARRELMAN_DB_MAINT_WORKERS=8, leaving cores for the routing engines.
     # - shared_preload_libraries + track_io_timing: per-statement timing in
     #   pg_stat_statements, with time spent reading and writing blocks. The
-    #   library only loads at server start, so this takes a restart.
+    #   library only loads at server start, so this takes a restart. The one
+    #   variable read without `:-`, so setting it empty in .env loads nothing.
     # - wal_compression / default_toast_compression: lz4 compresses about as
     #   well as pglz for a fraction of the CPU. The image's Postgres 16 is built
     #   with it. TOAST compression applies to values written from then on.
@@ -121,7 +122,7 @@ services:
       -c max_worker_processes=${BARRELMAN_DB_MAX_WORKER_PROCESSES:-8}
       -c max_parallel_workers=${BARRELMAN_DB_MAX_PARALLEL_WORKERS:-8}
       -c max_parallel_maintenance_workers=${BARRELMAN_DB_MAINT_WORKERS:-4}
-      -c shared_preload_libraries=${BARRELMAN_DB_PRELOAD_LIBRARIES:-pg_stat_statements}
+      -c shared_preload_libraries=${BARRELMAN_DB_PRELOAD_LIBRARIES-pg_stat_statements}
       -c pg_stat_statements.track=${BARRELMAN_DB_STAT_STATEMENTS_TRACK:-top}
       -c track_io_timing=${BARRELMAN_DB_TRACK_IO_TIMING:-on}
       -c wal_level=${BARRELMAN_DB_WAL_LEVEL:-replica}

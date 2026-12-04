@@ -22,6 +22,7 @@ api.example.com {
     lb_try_duration 30s
     lb_try_interval 250ms
   }
+  encode zstd gzip
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains"
     X-Content-Type-Options nosniff
@@ -116,6 +117,10 @@ for up to 30 seconds, so a restart shows up as a slow response. Caddy retries
 only connections that failed to open, so a request the API had already started
 on is never sent twice. The `Caddyfile` in the repository, which fronts
 `api.barrelman.dev` and `console.barrelman.dev`, does the same for both hosts.
+
+`encode` compresses JSON and the transit tiles, which the API sends plain.
+Caddy leaves a response that already has a `Content-Encoding` alone, so the
+basemap and overlay tiles the API gzips itself are not compressed twice.
 
 The `header` block is the baseline every public host should send. HSTS makes
 browsers refuse plain HTTP, `nosniff` stops a JSON error body being read as

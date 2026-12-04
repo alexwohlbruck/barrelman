@@ -10,6 +10,25 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* The database records per-statement timing in `pg_stat_statements`, with block I/O time. Recreate `barrelman-db` to load it; the API creates the extension at its next start.
+* `BARRELMAN_DB_MAX_WORKER_PROCESSES`, `BARRELMAN_DB_MAX_PARALLEL_WORKERS` and `BARRELMAN_DB_TOAST_COMPRESSION` set the Postgres worker pool and TOAST compression.
+* Rollback copies of the routing graph, the MOTIS dataset and the basemap are deleted after `GRAPHHOPPER_PREV_KEEP_DAYS` (7), `MOTIS_PREV_KEEP_DAYS` (2) and `BASEMAP_PREV_KEEP_DAYS` (2) days, while the live copy is serving. `--expire-prev` on each rebuild script runs the check alone.
+* `scripts/deploy.sh` removes barrelman images built over 14 days ago after a successful deploy, keeping the ones `rollback.sh` restores. `--prune-days` changes or disables it.
+* Transit tiles under `/tiles/portolan` carry an `ETag` and answer `If-None-Match` with `304`.
+
+### Changed
+
+* WAL and new TOAST values are compressed with lz4 by default. Set `BARRELMAN_DB_WAL_COMPRESSION=on` and `BARRELMAN_DB_TOAST_COMPRESSION=pglz` for the old behaviour.
+* A MOTIS rebuild remembers the feeds MOTIS could not load and leaves them out from the start until a feed's zip changes, instead of failing one import per feed every run.
+* A MOTIS rebuild with `MOTIS_STREET_ROUTING=gbfs` deletes its clipped extract once the build has read the repaired copy of it.
+* The bundled `Caddyfile` compresses API responses.
+
+### Fixed
+
+* Tiles, TileJSON, styles, glyphs, sprites and brand logos no longer answer `Vary: *`, which stopped browsers and CDNs from caching them.
+
 ## [0.10.69] - 2026-12-02
 
 ### Added

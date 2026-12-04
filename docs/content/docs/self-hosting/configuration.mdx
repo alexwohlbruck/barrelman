@@ -505,7 +505,7 @@ Elasticsearch and GraphHopper. **Production should give the database the box.**
 | `BARRELMAN_DB_MAINT_WORKERS` | `4` | `8` — what the bulk index builds at the end of a full import scale by |
 | `BARRELMAN_DB_MAX_WORKER_PROCESSES` | `8` | `16` on a 16-core host. The pool every background and parallel worker comes from |
 | `BARRELMAN_DB_MAX_PARALLEL_WORKERS` | `8` | `12` on a 16-core host, leaving cores for the routing engines. Parallel queries and index builds share it, and it caps `BARRELMAN_DB_MAINT_WORKERS` |
-| `BARRELMAN_DB_PRELOAD_LIBRARIES` | `pg_stat_statements` | `pg_stat_statements`. Sets `shared_preload_libraries`; see [query timing](#query-timing) |
+| `BARRELMAN_DB_PRELOAD_LIBRARIES` | `pg_stat_statements` | `pg_stat_statements`. Sets `shared_preload_libraries`; see [query timing](#query-timing). Set it empty to load nothing |
 | `BARRELMAN_DB_STAT_STATEMENTS_TRACK` | `top` | `top`. `all` also counts statements inside functions |
 | `BARRELMAN_DB_TRACK_IO_TIMING` | `on` | `on`. Times block reads and writes, shown in `pg_stat_statements` and `EXPLAIN (ANALYZE, BUFFERS)` |
 | `BARRELMAN_DB_WAL_LEVEL` | `replica` | `minimal` if (and only if) nothing replicates from or archives WAL off this database; index builds then skip WAL entirely. Requires `BARRELMAN_DB_MAX_WAL_SENDERS=0` — set both or Postgres refuses to start |
