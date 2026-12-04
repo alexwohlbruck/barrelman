@@ -12,6 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
+* Build Road Beds, Build Tunnel Cuts and Build Sidewalk Street Names work out several cells at once (`GENERATOR_WORKERS`, 4 unless set) and skip the cells of an area with nothing in them, so a wide area builds faster. What they store is unchanged.
 * Eleven detail tile layers are read from their own spatially ordered tables instead of being worked out from `geo_places` on every tile: `street_trees`, `parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`, `golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks` and `buildings_3d`. Tiles are unchanged. OSM Update rebuilds them after each update, and a database from an earlier release keeps serving its views until the first rebuild replaces them.
 * Refreshing `buildings_3d` builds a new table and swaps it in rather than refreshing a materialized view concurrently, so it needs one spare copy on disk instead of a copy plus a diff, and no longer keeps a unique index nothing read. "Store in spatial order" on Refresh 3D Buildings (`STORED_LAYER_SORT=0`) skips the sort where the disk cannot hold its spill.
 * "Refresh Detail Layer" in the console rebuilds one of the stored detail layers by hand.
