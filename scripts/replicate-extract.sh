@@ -371,7 +371,9 @@ BEGIN;
 DROP SCHEMA IF EXISTS osm_replay CASCADE;
 CREATE SCHEMA osm_replay;
 
-CREATE TABLE osm_replay.affected (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
+-- Scratch for this transaction only, dropped before it commits, so none of it
+-- is worth writing to the WAL.
+CREATE UNLOGGED TABLE osm_replay.affected (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
 \copy osm_replay.affected FROM '$dir/affected.tsv'
 CREATE INDEX ON osm_replay.affected (osm_type, osm_id);
 ANALYZE osm_replay.affected;
@@ -379,13 +381,13 @@ ANALYZE osm_replay.affected;
 -- The objects the diffs themselves change, as against those only rewritten
 -- because a node of theirs changed. queue-bridge-decks.sql uses it to tell a
 -- rewritten way whose tags and shape are as they were.
-CREATE TABLE osm_replay.edited (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
+CREATE UNLOGGED TABLE osm_replay.edited (osm_type char(1) NOT NULL, osm_id bigint NOT NULL);
 \copy osm_replay.edited FROM '$dir/edited.tsv'
 CREATE INDEX ON osm_replay.edited (osm_type, osm_id);
 
 -- The rows being replaced, as they were. replay-derive.sql compares them with
 -- their replacements to find intersections and parent context to redo.
-CREATE TABLE osm_replay.old_places (
+CREATE UNLOGGED TABLE osm_replay.old_places (
   id text, osm_type char(1), osm_id bigint, name text, categories text[],
   geom geometry, geom_type text, admin_level int
 );
@@ -407,7 +409,7 @@ DELETE FROM bicycle_routes b USING osm_replay.affected a
 WHERE a.osm_type = 'R' AND b.osm_id = a.osm_id;
 \copy bicycle_routes ($routes_cols) FROM '$dir/bicycle_routes.copy'
 
-CREATE TABLE osm_replay.changed AS
+CREATE UNLOGGED TABLE osm_replay.changed AS
 SELECT g.id FROM geo_places g
 JOIN osm_replay.affected a ON g.osm_type = a.osm_type AND g.osm_id = a.osm_id;
 CREATE INDEX ON osm_replay.changed (id);
