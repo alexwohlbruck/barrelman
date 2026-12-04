@@ -395,6 +395,43 @@ export const SCRIPTS: ScriptDef[] = [
       'Builds a new table and swaps it in, so 3D buildings keep serving the old rows until the new ones are ready. Needs free disk for a second copy of the table while it runs, and about a third for the sort. Minutes for a city, hours for a country.',
   },
   {
+    id: 'osm-detail-layer',
+    name: 'Refresh Detail Layer',
+    description:
+      'Rebuild one of the detail tile layers stored as its own table: trees, parking, fences and power lines, planting, woods, golf, ski, running tracks or coaster tracks.',
+    category: 'osm',
+    danger: 'safe',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bash', args: ['scripts/refresh-view.sh'] },
+    params: [
+      {
+        name: 'layer',
+        label: 'Layer',
+        type: 'select',
+        apply: 'positional',
+        required: true,
+        default: 'street_trees',
+        options: [
+          { label: 'Street trees', value: 'street_trees' },
+          { label: 'Parking areas', value: 'parking_areas' },
+          { label: 'Fences, walls and power lines', value: 'object_lines' },
+          { label: 'Solar arrays, scrub and planting', value: 'object_areas' },
+          { label: 'Tree rows', value: 'tree_rows' },
+          { label: 'Woods', value: 'woods' },
+          { label: 'Golf courses', value: 'golf_features' },
+          { label: 'Ski areas', value: 'ski_features' },
+          { label: 'Running tracks', value: 'sport_tracks' },
+          { label: 'Roller coaster tracks', value: 'coaster_tracks' },
+        ],
+      },
+    ],
+    source: 'scripts/refresh-view.sh',
+    notes:
+      'Builds a new table and swaps it in, so the layer keeps serving the old rows until the new ones are ready. Runs for every layer after each OSM update. On a database upgraded from a release that served these as views, the first run replaces the view.',
+  },
+  {
     id: 'osm-street-furniture',
     name: 'Refresh Street Furniture',
     description:

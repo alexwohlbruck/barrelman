@@ -192,11 +192,12 @@ run('stored tile layers', () => {
   }
 
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {
+    const colour = async () => (await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`)[0].colour
     await sql`UPDATE geo_places SET tags = tags || '{"colour": "green"}' WHERE name = 'Cyclone'`
     await sql.unsafe(ddl)
-    expect(await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`).toEqual([{ colour: 'red' }])
+    expect(await colour()).toBe('red')
     await sql`SELECT refresh_stored_layer('coaster_tracks')`
-    expect(await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`).toEqual([{ colour: 'green' }])
+    expect(await colour()).toBe('green')
     expect(await difference('coaster_tracks', 'coaster_tracks_live')).toBe(0)
   })
 
