@@ -120,6 +120,13 @@ host it:
    the refs it moved from and to. If any of those checks fails, it puts the
    recorded refs back, restarts again and logs that too.
 
+7. After a deploy that passed, removes images from barrelman's own three
+   repositories that were built more than 14 days ago. It keeps the refs
+   `rollback.sh` restores, whatever Compose resolves the services to, and any
+   image a container still uses, whatever their age. `--prune-days` changes the
+   age and `--prune-days 0` turns it off. Images of the engines and other
+   services are left alone.
+
 `--services` takes any of `api`, `ops` and `db`. The default is `api,ops`,
 because `db` restarts Postgres. `--path` points at a deployment that isn't in
 `/opt/barrelman`.
