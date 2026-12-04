@@ -2,34 +2,56 @@
 set -euo pipefail
 
 # =============================================================================
-# Refresh one of the map's materialized views
+# Refresh one of the map's stored layers
 # =============================================================================
 #
-# Usage: refresh-view.sh <view>
+# Usage: refresh-view.sh <layer>
 #
-# These views store their rows instead of computing them per tile request, so
+# These layers store their rows instead of computing them per tile request, so
 # an OSM edit reaches their tiles only after a refresh. update-osm.sh runs this
 # after each update; import-osm.sh refreshes them directly after an import.
 #
-# A populated view is refreshed CONCURRENTLY. Martin keeps reading the old rows
-# until the new ones are ready, so the layer stays on the map throughout. That
-# needs a unique index and room for a second copy of the view while it runs. A
-# view that has never been populated, or has no unique index, gets a plain
-# refresh, during which it cannot be read.
+# A stored layer (see "Stored layers" in import/create-detail-views.sql) is
+# built into a new table and renamed over the one being served, so tiles keep
+# serving throughout. That needs room for a second copy while it runs, and
+# about one more for the sort that puts its rows in spatial order;
+# STORED_LAYER_SORT=0 skips the sort where the disk cannot hold it.
+#
+# The rest are materialized views. A populated one is refreshed CONCURRENTLY:
+# Martin keeps reading the old rows until the new ones are ready. That needs a
+# unique index and room for a second copy of the view while it runs. A view
+# that has never been populated, or has no unique index, gets a plain refresh,
+# during which it cannot be read.
 #
 # Runs from barrelman-ops, like update-osm.sh.
 # =============================================================================
 
-VIEW="${1:?usage: refresh-view.sh <view>}"
+VIEW="${1:?usage: refresh-view.sh <layer>}"
+STORED=0
 case "$VIEW" in
-  buildings_3d|street_furniture|sport_pitches|indoor_features|fixtures|aboriginal_lands|campus_labels) ;;
-  *) echo "Unknown view: $VIEW" >&2; exit 2 ;;
+  buildings_3d|coaster_tracks|parking_areas|street_trees|tree_rows|woods|object_lines|object_areas|golf_features|\
+  ski_features|sport_tracks) STORED=1 ;;
+  street_furniture|sport_pitches|indoor_features|fixtures|aboriginal_lands|campus_labels) ;;
+  *) echo "Unknown layer: $VIEW" >&2; exit 2 ;;
 esac
 
 DB_PASS="${BARRELMAN_DB_PASSWORD:-barrelman}"
 DB_URL="postgresql://barrelman@localhost:5432/barrelman"
 psql_db() { docker exec -e PGPASSWORD="$DB_PASS" barrelman-db psql "$DB_URL" -v ON_ERROR_STOP=1 "$@"; }
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+
+if [ "$STORED" = "1" ]; then
+  if [ "$(psql_db -tAc "SELECT to_regclass('${VIEW}_live') IS NOT NULL;")" != "t" ]; then
+    log "$VIEW has no ${VIEW}_live definition yet — skipping (the API creates it on startup, from create-detail-views.sql)."
+    exit 0
+  fi
+  SORTED=true
+  [ "${STORED_LAYER_SORT:-1}" = "0" ] && SORTED=false
+  log "Building $VIEW (tiles keep serving the current rows)..."
+  ROWS=$(psql_db -qtAc "SELECT refresh_stored_layer('$VIEW', sorted => $SORTED);")
+  log "$VIEW rebuilt: $ROWS rows."
+  exit 0
+fi
 
 POPULATED=$(psql_db -tAc "SELECT relispopulated FROM pg_class WHERE relname = '$VIEW' AND relkind = 'm';")
 

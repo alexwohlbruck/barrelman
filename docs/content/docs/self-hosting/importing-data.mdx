@@ -297,27 +297,32 @@ docker compose exec -d barrelman-ops \
 docker compose exec barrelman-ops tail -f /tmp/gbfs.log
 ```
 
-Registers every GBFS **system** in the global catalog, then polls each one's feed
-and keeps the **stations** that fall inside your region's bounding box.
+Reads the global GBFS catalog, registers each **system** in a country your
+regions reach, then polls its feed and keeps the **stations** that fall inside
+your region's bounding box.
 
-<Callout type="info" title="`gbfs_systems` is a worldwide table, by design">
-The catalog it reads (`systems.csv`) carries no coordinates, so systems cannot be
-filtered by bbox — only the stations fetched from each feed can be. On the
-Colorado run that meant **1,336 systems imported and 191 stations kept**:
+<Callout type="info" title="`gbfs_systems` holds more than your region">
+The catalog it reads (`systems.csv`) carries no coordinates, only a country, so
+systems cannot be filtered by bbox — only the stations fetched from each feed
+can be. The import skips systems in countries your region boxes do not touch,
+going by the [boundary catalog](/self-hosting/regions), and fetches the rest. A
+Colorado region still registers every system in the United States, and its box
+decides which stations are kept. Filter on `gbfs_stations` when you want regional
+data.
 
-```
- country_code | count
- FR           |   266
- DE           |   239
- US           |   170
-```
+Without a boundary catalog (**Fetch Boundary Catalog** has never run) there is
+nothing to place a country with, and the import walks the whole catalog as it
+did before. `--all-countries` does the same on purpose. A global instance always
+fetches everything.
 
-Three of those 1,334 rows have coordinates inside Colorado. That is expected, not
-a mis-import — filter on `gbfs_stations` when you want regional data.
+Rows already in `gbfs_systems` for countries now skipped are left as they are.
+They have no stations and no position, so nothing serves them.
 </Callout>
 
-It costs the same whatever your region size, since it walks the whole catalog
-either way. Measured end to end on Colorado: **6 min 48 s**, with `200 failed` of
+Systems are fetched 16 at a time, 4 at most from one host, and each system's
+stations are written in batches. The figures below predate both that and the
+country filter, when the import walked the whole catalog one system at a time.
+Measured end to end on Colorado: **6 min 48 s**, with `200 failed` of
 1,536 feeds — unreachable or dead endpoints are routine and not an error worth
 chasing. Nothing else depends on this step, so skip it unless you need bikeshare.
 
@@ -892,21 +897,46 @@ inside it holding the real heights — and a 3D client must draw the parts and n
 the outline, or it draws both and they z-fight. OpenMapTiles marks the outline
 with `hide_3d`; working out which outlines contain a part is a spatial join, and
 a join cannot be pushed into Martin's per-tile filter, so this one is
-MATERIALIZED and computed once. It also carries `roof:colour`, which the
+computed once and stored. It also carries `roof:colour`, which the
 OpenMapTiles schema has no field for at all. Finding each object's nearest way
 is a join too, so `street_furniture` is stored the same way, and so is
 `sport_pitches`, whose markings are laid out per pitch.
 
-That means both come into existence empty. `scripts/import-osm.sh` refreshes
-them after an import, OSM Update after each update, and the API in the
-background on startup if one is still empty, so an instance upgrading without a
-re-import fills them once. `scripts/refresh-view.sh <view>` refreshes one by hand.
+They are stored in one of two ways.
 
-Changing a definition needs `DROP MATERIALIZED VIEW <view>` first — they are
-created `IF NOT EXISTS`, so that a restart cannot blank a populated view.
+**Stored layers** are plain tables: `buildings_3d`, `street_trees`,
+`parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`,
+`golf_features`, `ski_features`, `sport_tracks` and `coaster_tracks`. Each has a
+`<layer>_live` view that defines its rows, which nothing reads per tile. A
+refresh builds a new table from that view with its rows in spatial order,
+indexes it, and renames it over the one being served, so the layer is readable
+throughout. A new database gets an empty table, which serves empty tiles until
+the first build. A database upgraded from a release that served one of these as
+a view or a materialized view keeps serving that until the first refresh
+replaces it. Changing a definition means bumping the version passed to
+`ensure_stored_layer` beside it: the table built from the old one serves until
+the API has rebuilt it in the background.
+
+A build needs disk for a second copy of the layer, and about one more for the
+sort. Where that will not fit, `STORED_LAYER_SORT=0` (or
+`SELECT refresh_stored_layer('<layer>', sorted => false)`) builds in scan order
+instead.
+
+**Materialized views** are the rest: `street_furniture`, `sport_pitches`,
+`fixtures`, `campus_labels`, `aboriginal_lands` and `indoor_features`. These
+come into existence empty.
+
+`scripts/import-osm.sh` fills both kinds after an import, OSM Update after each
+update, and the API in the background on startup if one is still empty, so an
+instance upgrading without a re-import fills them once.
+`scripts/refresh-view.sh <layer>` refreshes one by hand.
+
+Changing a materialized view's definition needs `DROP MATERIALIZED VIEW <view>`
+first — they are created `IF NOT EXISTS`, so that a restart cannot blank a
+populated view.
 
 <Callout type="warn">
-Refresh it before you let Martin see it. Reading a materialized view that has
+Refresh a materialized view before you let Martin see it. Reading one that has
 never been refreshed raises an error rather than returning no rows, and Martin
 validates every source at startup — so on its default `--on-invalid abort` a
 view that exists but has never been filled is fatal to the *whole* tile server,

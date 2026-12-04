@@ -35,8 +35,10 @@ import {
   updateRouteShapes,
   updateBikesAllowed,
   recordFeed,
+  recordFeedVersion,
   clearFeed,
   storedLicense,
+  storedVersion,
   type GtfsFeedInfo,
 } from '../src/services/gtfs.service'
 import { refreshDirectionLabels } from '../src/services/station-labels.service'
@@ -58,7 +60,12 @@ export class NoFixedRouteService extends Error {}
  * trip patterns, agency transfers, and shapes into PostGIS, then record the
  * feed in gtfs_feeds. Validates before replacing existing rows in one transaction.
  */
-export async function importFeedFile(filepath: string, feedInfo: GtfsFeedInfo) {
+export async function importFeedFile(
+  filepath: string,
+  feedInfo: GtfsFeedInfo,
+  /** `deferLabels`: the caller refreshes direction labels itself, once for all the feeds it imports. */
+  options: { deferLabels?: boolean } = {},
+) {
   const { stops, routes, associations, patterns, transfers, shapes, routeShapes, bikesAllowed } =
     await prepareFeedFile(filepath, feedInfo)
 
@@ -71,6 +78,9 @@ export async function importFeedFile(filepath: string, feedInfo: GtfsFeedInfo) {
       const stored = await storedLicense(feedInfo.feedId, tx)
       if (stored) feedInfo = { ...feedInfo, license: stored.license, licenseFetchedAt: stored.fetchedAt }
     }
+    // Carried across clearFeed too: the caller records the new version only
+    // once the feed's zip is finished.
+    const version = await storedVersion(feedInfo.feedId, tx)
     await clearFeed(feedInfo.feedId, tx)
     const stopsImported = await importStops(stops, tx)
     const routesImported = await importRoutes(routes, tx)
@@ -82,14 +92,17 @@ export async function importFeedFile(filepath: string, feedInfo: GtfsFeedInfo) {
     await updateRouteShapes(routeShapes, feedInfo.feedId, tx)
     await updateBikesAllowed(bikesAllowed, feedInfo.feedId, tx)
     await recordFeed(feedInfo, stopsImported, routesImported, tx)
+    if (version) await recordFeedVersion(feedInfo.feedId, version, tx)
     return { stopsImported, routesImported, stopRoutesImported, patternsImported, transfersImported, shapesImported }
   })
   console.log(`  ✓ Imported ${counts.stopsImported} stops, ${counts.routesImported} routes, ${counts.stopRoutesImported} stop-route associations`)
   console.log(`  ✓ Imported ${counts.patternsImported} trip patterns, ${counts.transfersImported} agency transfers, ${counts.shapesImported} shapes`)
 
   // Enrichment, so a failure costs the feed its signed directions, not its import.
-  await refreshDirectionLabels({ feedId: feedInfo.feedId, log: (line) => console.log(line) })
-    .catch((err) => console.warn(`  ! direction labels: ${(err as Error).message}`))
+  if (!options.deferLabels) {
+    await refreshDirectionLabels({ feedIds: [feedInfo.feedId], log: (line) => console.log(line) })
+      .catch((err) => console.warn(`  ! direction labels: ${(err as Error).message}`))
+  }
   await importPathways(filepath, feedInfo.feedId)
     .catch((err) => console.warn(`  ! pathways: ${(err as Error).message}`))
 }

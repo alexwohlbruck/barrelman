@@ -17,7 +17,7 @@ import { dbUrl, onnotice } from '../src/db'
 import { argValue } from '../src/lib/cli-args'
 import type { Bbox } from '../src/config/regions'
 import { parseBbox, regionAreas } from '../src/lib/bridge-decks/areas'
-import { generatorWorkers, pooled } from '../src/lib/pool'
+import { generatorWorkers, pooled } from '../src/lib/ordered-pool'
 import { cellsToBuild, LOCK, storeZones, tableMissing, zonesIn } from './sidewalk-street-name-cells'
 
 const args = process.argv.slice(2)

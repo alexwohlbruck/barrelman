@@ -25,7 +25,14 @@ CREATE INDEX IF NOT EXISTS geo_places_centroid_idx ON geo_places USING GIST(cent
 CREATE INDEX IF NOT EXISTS geo_places_admin_geom_idx ON geo_places USING GIST(geom) WHERE geom_type = 'area' AND (admin_level IS NOT NULL OR categories && ARRAY['place/neighbourhood', 'place/suburb', 'place/quarter', 'place/city_block']::text[]);
 
 CREATE INDEX IF NOT EXISTS geo_places_tags_idx ON geo_places USING GIN(tags jsonb_path_ops);
-CREATE INDEX IF NOT EXISTS geo_places_geom_type_idx ON geo_places(geom_type);
+
+-- Two indexes no query needs. geom_type has three values, so nothing selective
+-- reads its index, and osm_type alone is the leading column of the id index
+-- osm2pgsql builds (ensured below for a table that came without it).
+-- CONCURRENTLY, so a database that has them gives them up without blocking.
+DROP INDEX CONCURRENTLY IF EXISTS geo_places_geom_type_idx;
+DROP INDEX CONCURRENTLY IF EXISTS geo_places_osm_type_idx;
+CREATE INDEX IF NOT EXISTS geo_places_osm_type_osm_id_idx ON geo_places(osm_type, osm_id);
 
 -- The GiST trigram index that serves fuzzy search is created by db.ts
 -- (ensureSchema) with siglen=128, because drizzle cannot express the opclass
@@ -55,7 +62,6 @@ CREATE INDEX IF NOT EXISTS geo_places_large_area_cell_idx ON geo_places USING GI
 -- Search layer (codes and abbreviation lookups)
 CREATE INDEX IF NOT EXISTS geo_places_codes_idx ON geo_places USING GIN(codes) WHERE codes IS NOT NULL;
 CREATE INDEX IF NOT EXISTS geo_places_name_abbrev_idx ON geo_places(name_abbrev) WHERE name_abbrev IS NOT NULL;
-CREATE INDEX IF NOT EXISTS geo_places_osm_type_idx ON geo_places(osm_type);
 
 -- Semantic search (HNSW, approximate nearest-neighbor). Partial on a column
 -- the optional embed-places step fills later, so it is empty and instant here.
