@@ -193,6 +193,10 @@ echo "[$(date '+%H:%M:%S')] Placing campus labels..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW campus_labels;"
 echo "[$(date '+%H:%M:%S')] Splitting Indigenous lands into parcels..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW aboriginal_lands;"
+echo "[$(date '+%H:%M:%S')] Storing the detail layers..."
+for layer in coaster_tracks; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('$layer');"
+done
 
 # street_furniture was the last consumer of geo_places' spatial indexes until the
 # API takes over: the intersections and parent-context joins below both probe

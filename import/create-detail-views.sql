@@ -23,6 +23,70 @@
 -- than being cast: OSM heights are written "12", "12 m" and "~10" alike, and a
 -- cast turns one bad value into a failed tile. The client parses leniently.
 
+-- ─── Stored layers ───────────────────────────────────────────────────────────
+--
+-- A layer worked out ahead of the tile request. `<layer>_live` is the view that
+-- defines it and `<layer>` the table Martin reads. The table is built beside
+-- the one being served and renamed over it, so a layer is never unreadable:
+-- a relation from before this scheme, or a table built from an older
+-- definition, serves until its replacement is ready.
+
+-- Records the definition's version and, on a database with no such layer yet,
+-- gives Martin an empty table to read until the first build.
+CREATE OR REPLACE FUNCTION ensure_stored_layer(layer text, version text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  live regclass := to_regclass(layer || '_live');
+  nsp text := (SELECT quote_ident(n.nspname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = live);
+BEGIN
+  EXECUTE format('COMMENT ON VIEW %s IS %L', live, version);
+  IF to_regclass(nsp || '.' || quote_ident(layer)) IS NULL THEN
+    EXECUTE format('CREATE TABLE %s.%I AS SELECT * FROM %s WITH NO DATA', nsp, layer, live);
+  END IF;
+END
+$$;
+
+-- Rows are stored along a Hilbert curve (PostGIS orders geometry that way), so
+-- a tile reads neighbouring pages. The sort spills about one more copy of the
+-- layer to disk; `sorted => false` builds in scan order where that will not fit.
+CREATE OR REPLACE FUNCTION refresh_stored_layer(layer text, sorted boolean DEFAULT true) RETURNS bigint
+LANGUAGE plpgsql AS $$
+DECLARE
+  live regclass := to_regclass(layer || '_live');
+  nsp text;
+  key text;
+  next text;
+  served regclass;
+  n bigint;
+BEGIN
+  IF live IS NULL THEN RAISE EXCEPTION '% is not a stored layer', layer; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('refresh_stored_layer'), hashtext(layer));
+  SELECT quote_ident(ns.nspname) INTO nsp FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace WHERE c.oid = live;
+  SELECT attname INTO STRICT key FROM pg_attribute
+  WHERE attrelid = live AND atttypid = 'geometry'::regtype AND attnum > 0 ORDER BY attnum LIMIT 1;
+  next := nsp || '.' || quote_ident(layer || '_next');
+
+  IF to_regclass(next) IS NOT NULL THEN EXECUTE format('DROP TABLE %s', next); END IF;
+  EXECUTE format('CREATE TABLE %s AS SELECT * FROM %s %s', next, live,
+                 CASE WHEN sorted THEN format('ORDER BY %I', key) ELSE '' END);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  EXECUTE format('CREATE INDEX %I ON %s USING GIST (%I)', layer || '_next_' || key || '_idx', next, key);
+  EXECUTE format('ANALYZE %s', next);
+
+  served := to_regclass(nsp || '.' || quote_ident(layer));
+  IF served IS NOT NULL THEN
+    EXECUTE format('DROP %s %s',
+                   (SELECT CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END
+                    FROM pg_class WHERE oid = served),
+                   served);
+  END IF;
+  EXECUTE format('ALTER TABLE %s RENAME TO %I', next, layer);
+  EXECUTE format('ALTER INDEX %s.%I RENAME TO %I', nsp, layer || '_next_' || key || '_idx', layer || '_' || key || '_idx');
+  EXECUTE format('COMMENT ON TABLE %s.%I IS %L', nsp, layer, obj_description(live, 'pg_class'));
+  RETURN n;
+END
+$$;
+
 -- Administrative boundaries, the one geo_places layer that genuinely belongs at
 -- LOW zoom.
 --
@@ -635,16 +699,12 @@ WHERE geom_type IN ('area', 'line') AND tags->>'leisure' = 'track'
 -- among its `replaces`, and a client hides exactly those, matched on `id`, the
 -- way it hides buildings.
 --
--- Driven off the tags GIN index, not the spatial one. `@>` is what
--- `jsonb_path_ops` can answer, where `tags->>'roller_coaster' = 'track'` would
--- leave the planner nothing but the envelope: every feature in the tile, read
--- and thrown away. There are only a few hundred tracks in a continent, so
--- fetching them all and dropping those outside the tile is cheaper than any
--- spatial index, and needs no new one. It also sidesteps the CASE below, which
--- no index on `geom` could answer anyway. A Coney Island z14 tile: 7 ms on
--- production, 11 features, 895 bytes.
-DROP VIEW IF EXISTS coaster_tracks CASCADE;
-CREATE VIEW coaster_tracks AS
+-- Stored: the geometry is an expression no index on `geom` answers, and the
+-- few hundred tracks in a continent were otherwise fetched through the tags
+-- GIN index on every detail tile, coaster in view or not. `@>` is what lets
+-- the build use that index.
+DROP VIEW IF EXISTS coaster_tracks_live;
+CREATE VIEW coaster_tracks_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, name,
        CASE WHEN geom_type = 'area' THEN ST_Boundary(geom) ELSE geom END as geom,
@@ -657,6 +717,7 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
 FROM geo_places
 WHERE geom_type IN ('line', 'area')
   AND (tags @> '{"roller_coaster": "track"}' OR tags @> '{"railway": "roller_coaster"}');
+SELECT ensure_stored_layer('coaster_tracks', 'v1');
 
 -- ─── 3D buildings ────────────────────────────────────────────────────────────
 --
