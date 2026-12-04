@@ -90,6 +90,21 @@ services:
     #   BARRELMAN_DB_WAL_LEVEL=minimal + BARRELMAN_DB_MAX_WAL_SENDERS=0 and
     #   every CREATE INDEX skips WAL entirely — tens of GB on a large import.
     #   Set BOTH or Postgres refuses to start.
+    # - effective_cache_size: the kernel's page cache for this container is
+    #   charged to mem_limit below, so a value above mem_limit promises the
+    #   planner cache the cgroup can never hold. Keep it at or under mem_limit.
+    # - max_worker_processes / max_parallel_workers: the pool every parallel
+    #   query and index build draws from. max_parallel_maintenance_workers is
+    #   capped by it, so raising BARRELMAN_DB_MAINT_WORKERS past these does
+    #   nothing. 8 suits a laptop; on a 16-core box set
+    #   BARRELMAN_DB_MAX_WORKER_PROCESSES=16, BARRELMAN_DB_MAX_PARALLEL_WORKERS=12
+    #   and BARRELMAN_DB_MAINT_WORKERS=8, leaving cores for the routing engines.
+    # - shared_preload_libraries + track_io_timing: per-statement timing in
+    #   pg_stat_statements, with time spent reading and writing blocks. The
+    #   library only loads at server start, so this takes a restart.
+    # - wal_compression / default_toast_compression: lz4 compresses about as
+    #   well as pglz for a fraction of the CPU. The image's Postgres 16 is built
+    #   with it. TOAST compression applies to values written from then on.
     command: >
       postgres
       -c shared_buffers=${BARRELMAN_DB_SHARED_BUFFERS:-1GB}
@@ -101,8 +116,14 @@ services:
       -c jit=off
       -c max_wal_size=${BARRELMAN_DB_MAX_WAL_SIZE:-4GB}
       -c checkpoint_timeout=${BARRELMAN_DB_CHECKPOINT_TIMEOUT:-15min}
-      -c wal_compression=${BARRELMAN_DB_WAL_COMPRESSION:-on}
+      -c wal_compression=${BARRELMAN_DB_WAL_COMPRESSION:-lz4}
+      -c default_toast_compression=${BARRELMAN_DB_TOAST_COMPRESSION:-lz4}
+      -c max_worker_processes=${BARRELMAN_DB_MAX_WORKER_PROCESSES:-8}
+      -c max_parallel_workers=${BARRELMAN_DB_MAX_PARALLEL_WORKERS:-8}
       -c max_parallel_maintenance_workers=${BARRELMAN_DB_MAINT_WORKERS:-4}
+      -c shared_preload_libraries=${BARRELMAN_DB_PRELOAD_LIBRARIES:-pg_stat_statements}
+      -c pg_stat_statements.track=${BARRELMAN_DB_STAT_STATEMENTS_TRACK:-top}
+      -c track_io_timing=${BARRELMAN_DB_TRACK_IO_TIMING:-on}
       -c wal_level=${BARRELMAN_DB_WAL_LEVEL:-replica}
       -c max_wal_senders=${BARRELMAN_DB_MAX_WAL_SENDERS:-10}
     environment:

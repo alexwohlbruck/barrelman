@@ -496,13 +496,41 @@ Elasticsearch and GraphHopper. **Production should give the database the box.**
 | `BARRELMAN_DB_RANDOM_PAGE_COST` | `1.1` | `1.1` (SSD); raise toward `4` on spinning disks |
 | `BARRELMAN_DB_MAX_WAL_SIZE` | `4GB` | `16GB` on an import-heavy box — the stock 1GB checkpoints per gigabyte of WAL, which during an import is constant, and each checkpoint re-arms full-page writes |
 | `BARRELMAN_DB_CHECKPOINT_TIMEOUT` | `15min` | `15min` |
-| `BARRELMAN_DB_WAL_COMPRESSION` | `on` | `on` |
+| `BARRELMAN_DB_WAL_COMPRESSION` | `lz4` | `lz4`. `on` is the older pglz, which costs more CPU for about the same size |
+| `BARRELMAN_DB_TOAST_COMPRESSION` | `lz4` | `lz4`. Compression for large column values; applies to values written after the change, and older `pglz` values stay readable |
 | `BARRELMAN_DB_MAINT_WORKERS` | `4` | `8` — what the bulk index builds at the end of a full import scale by |
+| `BARRELMAN_DB_MAX_WORKER_PROCESSES` | `8` | `16` on a 16-core host. The pool every background and parallel worker comes from |
+| `BARRELMAN_DB_MAX_PARALLEL_WORKERS` | `8` | `12` on a 16-core host, leaving cores for the routing engines. Parallel queries and index builds share it, and it caps `BARRELMAN_DB_MAINT_WORKERS` |
+| `BARRELMAN_DB_PRELOAD_LIBRARIES` | `pg_stat_statements` | `pg_stat_statements`. Sets `shared_preload_libraries`; see [query timing](#query-timing) |
+| `BARRELMAN_DB_STAT_STATEMENTS_TRACK` | `top` | `top`. `all` also counts statements inside functions |
+| `BARRELMAN_DB_TRACK_IO_TIMING` | `on` | `on`. Times block reads and writes, shown in `pg_stat_statements` and `EXPLAIN (ANALYZE, BUFFERS)` |
 | `BARRELMAN_DB_WAL_LEVEL` | `replica` | `minimal` if (and only if) nothing replicates from or archives WAL off this database; index builds then skip WAL entirely. Requires `BARRELMAN_DB_MAX_WAL_SENDERS=0` — set both or Postgres refuses to start |
 | `BARRELMAN_DB_MAX_WAL_SENDERS` | `10` | `0` alongside `wal_level=minimal` |
 
 Rules of thumb: ~25% of host RAM in `shared_buffers`, 50–75% in
-`effective_cache_size`.
+`effective_cache_size`. The page cache the database fills is charged to its
+container, so keep `BARRELMAN_DB_CACHE_SIZE` at or under
+`BARRELMAN_DB_MEM_LIMIT`: above it, the planner counts on cache the container
+can never hold.
+
+All of these are server start options, so a change takes
+`docker compose up -d barrelman-db`, which restarts the database.
+
+### Query timing
+
+The database preloads `pg_stat_statements`, and the API creates the extension
+at startup where the library is loaded. It records calls, time and block I/O
+per statement:
+
+```sql
+SELECT calls, round(mean_exec_time) AS mean_ms, round(total_exec_time) AS total_ms,
+       blk_read_time AS read_ms, left(query, 100) AS query
+FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20;
+```
+
+An existing deployment picks this up when `barrelman-db` is recreated with the
+new compose file, then the API is restarted. `SELECT pg_stat_statements_reset()`
+clears the counters.
 
 ### The one that bites
 
