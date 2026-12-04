@@ -16,12 +16,18 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 * OSM Update refreshes the map's stored views three at a time. Set `VIEW_REFRESH_JOBS`, or "Views refreshed at once" in the console, to change that.
 * Without middle tables, each replication cycle reads the full extract three fewer times, from a relations-only copy kept beside it.
 * `geo_places_geom_type_idx` and `geo_places_osm_type_idx` are no longer built. Nothing read them; drop them from an existing database to get about 4 GB back on a US import.
+* **Check for GTFS Updates** re-imports only the feeds whose upstream version changed, not every feed in their region. `GTFS_FEED_IDS` (or `--feed-ids`) does the same for a manual import.
+* **Import GBFS Systems** skips systems in countries your regions do not reach, fetches 16 systems at a time and writes stations in batches. It needs the boundary catalog to tell countries apart; `--all-countries` fetches everything as before.
+* **Check for GTFS Updates** now runs its checks in `barrelman-ops` itself, so run it there by hand: `docker compose exec barrelman-ops bash scripts/gtfs-watch.sh`.
 
 ### Fixed
 
 * Console tasks that run SQL in the API (Post-import, Generate Codes, Generate Abbreviations, Rebuild Tsvectors, parent context, and the SQL-file tasks) no longer stop at the 10-second query timeout.
 * An index task interrupted mid-build no longer leaves an invalid index that later runs skip. Run **Build Map Detail Tile Indexes** again and it is rebuilt.
 * Refreshing `fixtures` and `campus_labels` no longer reads the whole of `geo_places`. Run **Build Map Detail Tile Indexes** once to build their indexes.
+* A feed that fails to download or import is no longer marked as up to date, so the next nightly check tries it again.
+* A MOTIS rebuild that fails after a GTFS update is retried on the next check, even when no feed has changed since.
+* A rate-limited or hung Transitland lookup no longer reads as "no update" for that feed, and the check fails outright when Transitland answers for no feed at all.
 
 ## [0.10.69] - 2026-12-02
 

@@ -297,27 +297,32 @@ docker compose exec -d barrelman-ops \
 docker compose exec barrelman-ops tail -f /tmp/gbfs.log
 ```
 
-Registers every GBFS **system** in the global catalog, then polls each one's feed
-and keeps the **stations** that fall inside your region's bounding box.
+Reads the global GBFS catalog, registers each **system** in a country your
+regions reach, then polls its feed and keeps the **stations** that fall inside
+your region's bounding box.
 
-<Callout type="info" title="`gbfs_systems` is a worldwide table, by design">
-The catalog it reads (`systems.csv`) carries no coordinates, so systems cannot be
-filtered by bbox — only the stations fetched from each feed can be. On the
-Colorado run that meant **1,336 systems imported and 191 stations kept**:
+<Callout type="info" title="`gbfs_systems` holds more than your region">
+The catalog it reads (`systems.csv`) carries no coordinates, only a country, so
+systems cannot be filtered by bbox — only the stations fetched from each feed
+can be. The import skips systems in countries your region boxes do not touch,
+going by the [boundary catalog](/self-hosting/regions), and fetches the rest. A
+Colorado region still registers every system in the United States, and its box
+decides which stations are kept. Filter on `gbfs_stations` when you want regional
+data.
 
-```
- country_code | count
- FR           |   266
- DE           |   239
- US           |   170
-```
+Without a boundary catalog (**Fetch Boundary Catalog** has never run) there is
+nothing to place a country with, and the import walks the whole catalog as it
+did before. `--all-countries` does the same on purpose. A global instance always
+fetches everything.
 
-Three of those 1,334 rows have coordinates inside Colorado. That is expected, not
-a mis-import — filter on `gbfs_stations` when you want regional data.
+Rows already in `gbfs_systems` for countries now skipped are left as they are.
+They have no stations and no position, so nothing serves them.
 </Callout>
 
-It costs the same whatever your region size, since it walks the whole catalog
-either way. Measured end to end on Colorado: **6 min 48 s**, with `200 failed` of
+Systems are fetched 16 at a time, 4 at most from one host, and each system's
+stations are written in batches. The figures below predate both that and the
+country filter, when the import walked the whole catalog one system at a time.
+Measured end to end on Colorado: **6 min 48 s**, with `200 failed` of
 1,536 feeds — unreachable or dead endpoints are routine and not an error worth
 chasing. Nothing else depends on this step, so skip it unless you need bikeshare.
 

@@ -245,6 +245,39 @@ export async function getBoundary(id: string): Promise<Boundary | null> {
   return row ? rowToBoundary(row) : null
 }
 
+export interface RegionCountries {
+  /** Every ISO 3166-1 code the catalog has a boundary for. */
+  known: ReadonlySet<string>
+  /** Those whose boundary meets one of the boxes asked about. */
+  touching: ReadonlySet<string>
+}
+
+/**
+ * Which countries a set of region boxes reaches into. A subdivision counts for
+ * its country ("US-HI" for "US"), since a country's own extract can leave its
+ * outlying parts to theirs. Null when the catalog has not been fetched.
+ */
+export async function countriesTouching(boxes: Bbox[]): Promise<RegionCountries | null> {
+  await ensureBoundarySchema()
+  const rows = await sql<{ code: string; touching: boolean }[]>`
+    WITH boxes AS (
+      SELECT ST_MakeEnvelope((b->>0)::float8, (b->>1)::float8, (b->>2)::float8, (b->>3)::float8, 4326) AS box
+      FROM jsonb_array_elements(${JSON.stringify(boxes)}::jsonb) b
+    )
+    SELECT codes.code, bool_or(EXISTS (SELECT 1 FROM boxes WHERE ST_Intersects(c.geom, boxes.box))) AS touching
+    FROM boundary_catalog c
+    CROSS JOIN LATERAL unnest(
+      c.iso3166_1 || ARRAY(SELECT split_part(s, '-', 1) FROM unnest(c.iso3166_2) s)
+    ) AS codes(code)
+    WHERE c.geom IS NOT NULL
+    GROUP BY codes.code`
+  if (!rows.length) return null
+  return {
+    known: new Set(rows.map((r) => r.code)),
+    touching: new Set(rows.filter((r) => r.touching).map((r) => r.code)),
+  }
+}
+
 // ── OpenAddresses discovery ──────────────────────────────────────────────────
 
 export interface OaLookup {
