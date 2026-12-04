@@ -7,16 +7,20 @@
  *   bun run import/generate-road-beds.ts --bbox w,s,e,n   one area
  *
  * Built cell by cell (--cell degrees), each replacing the beds of every road
- * crossing it, so a run can be stopped and started again.
+ * crossing it, so a run can be stopped and started again. GENERATOR_WORKERS
+ * cells are worked out at once and stored in the cells' order; cells holding
+ * neither a road nor a bed are passed over.
  */
 import postgres from 'postgres'
 import { dbUrl, onnotice } from '../src/db'
 import { argValue } from '../src/lib/cli-args'
-import { resolveRegions } from '../src/config/regions'
-import { parseBbox, regionAreas } from '../src/lib/bridge-decks/areas'
+import { resolveRegions, type Bbox } from '../src/config/regions'
+import { occupiedCells, parseBbox, regionAreas } from '../src/lib/bridge-decks/areas'
 import { Dem, DEM_TILES, demConfigured } from '../src/lib/bridge-decks/dem'
-import { mercator, metresPerUnit, unprojected, type Point } from '../src/lib/bridge-mesh/decks'
+import { mercator, unprojected, type Point } from '../src/lib/bridge-mesh/decks'
+import { generatorWorkers, pooled } from '../src/lib/pool'
 import { beds, type BedRoad } from '../src/lib/road-beds/beds'
+import { overhead, type Above } from '../src/lib/road-beds/overhead'
 import { nodeHeights } from './bridge-deck-cells'
 
 /**
@@ -26,6 +30,7 @@ import { nodeHeights } from './bridge-deck-cells'
  */
 const LANE: Record<string, number> = { motorway: 3.65, trunk: 3.5, primary: 3.3 }
 
+type Sql = postgres.Sql
 type Row = { id: string; highway: string; road: string; width: string | null; lanes: string | null; layer: string | null; covered: boolean; coords: number[][] }
 
 /** Metres of shoulder each side of a carriageway's lanes. */
@@ -65,48 +70,60 @@ export function roadsOf<T extends Pick<Row, 'road' | 'coords'>>(ways: T[]): T[][
 /** Metres past a higher way's own half width that a road's terrain is still that way's: a map's terrain tiles blur a deck the lidar took for ground this far past its edge. */
 const UNDER_REACH = 5
 
-const roadRows = (sql: postgres.Sql, where: postgres.PendingQuery<postgres.Row[]>) => sql<Row[]>`
+/** Beds per INSERT. */
+const INSERT_BATCH = 500
+
+/** The ways beds are built for. Names the highway tag so the index over highway lines serves it. */
+const isRoad = (sql: Sql) => sql`
+  osm_type = 'W' AND geom_type = 'line' AND tags ? 'highway' AND tags->>'highway' = ANY(${Object.keys(LANE)})
+  AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'`
+
+// In a fixed order: ways join into roads in the order read, so the planner's choice of scan would change the beds.
+const roadRows = (sql: Sql, where: postgres.PendingQuery<postgres.Row[]>) => sql<Row[]>`
   SELECT osm_id::text AS id, tags->>'highway' AS highway,
          tags->>'highway' || '/' || COALESCE(tags->>'ref', tags->>'name', '') || '/' || COALESCE(tags->>'oneway', '') AS road,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'layer' AS layer,
          COALESCE(tags->>'covered', 'no') NOT IN ('no') AS covered, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
   FROM geo_places
-  WHERE osm_type = 'W' AND geom_type = 'line' AND ${where}
-    AND tags->>'highway' = ANY(${Object.keys(LANE)})
-    AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'`
+  WHERE ${where} AND ${isRoad(sql)}
+  ORDER BY osm_id`
 
-export async function buildArea(sql: postgres.Sql, dem: Dem, [w, s, e, n]: [number, number, number, number]): Promise<number> {
-  const box = sql`ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+type StoredBed = { id: string; way: number; half: number; floor: number[]; level: boolean; line: string }
+/** What a cell's build stores: the beds of the roads crossing it, and those roads' ways, whose old beds they replace. */
+type CellBeds = { ways: string[]; beds: StoredBed[] }
+
+const envelope = (sql: Sql, [w, s, e, n]: Bbox) => sql`ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+
+/** The beds of every road crossing one cell. */
+export async function bedsIn(sql: Sql, dem: Dem, cell: Bbox): Promise<CellBeds> {
+  const box = envelope(sql, cell)
   const rows = await roadRows(sql, sql`geom && ${box}`)
-  if (!rows.length) {
-    await sql`DELETE FROM road_beds WHERE geom && ${box}`
-    return 0
-  }
+  if (!rows.length) return { ways: [], beds: [] }
   // The ways joining each end, so a road's beds run on the same whichever cell builds them.
   const ends = rows.flatMap(r => [r.coords[0], r.coords[r.coords.length - 1]])
   const beyond = await roadRows(sql, sql`geom && ST_Expand(${box}, 0.005) AND ST_Intersects(geom, ST_SetSRID(ST_Collect(ARRAY(
     SELECT ST_MakePoint(x, y) FROM unnest(${ends.map(c => c[0])}::float8[], ${ends.map(c => c[1])}::float8[]) AS t(x, y))), 4326))`)
   const ways = [...new Map([...rows, ...beyond].map(r => [r.id, r])).values()]
   // Every way above one of them: a road's terrain beneath one is the structure's, not its own.
-  const above: Array<{ layer: number; half: number; points: Point[] }> = (await sql<Row[]>`
+  const above: Above[] = (await sql<Row[]>`
     SELECT osm_id::text AS id, tags->>'highway' AS highway, tags->>'width' AS width, tags->>'lanes' AS lanes, tags->>'layer' AS layer,
            ST_AsGeoJSON(geom)::json->'coordinates' AS coords
     FROM geo_places
     WHERE osm_type = 'W' AND geom_type = 'line' AND geom && ST_Expand(${box}, 0.005) AND tags ? 'highway'
       AND COALESCE(tags->>'tunnel', 'no') = 'no' AND (COALESCE(tags->>'layer', '0') <> '0' OR COALESCE(tags->>'bridge', 'no') <> 'no')
       AND GeometryType(geom) = 'LINESTRING'`).map(r => ({ layer: Math.max(1, layerOf(r)), half: halfWidth(r), points: r.coords.map(c => mercator(c)) }))
+  const beneath = overhead(above, UNDER_REACH)
   const pins = await nodeHeights(sql, ways.map(r => r.id))
-  const built = new Set(rows.map(r => r.id))
+  const built = new Map(rows.map(r => [r.id, r]))
   const roads: BedRoad[] = roadsOf(ways).map(road => ({
     ways: road.map(r => {
       const own = layerOf(r)
-      const higher = above.filter(a => a.layer > own)
       return {
         id: Number(r.id),
         points: r.coords.map(c => mercator(c)),
         half: halfWidth(r),
         pins: r.coords.map(c => pins.get(key(c)) ?? null),
-        under: r.covered || ((p: Point) => higher.some(a => nearer(a.points, p, (a.half + UNDER_REACH) / metresPerUnit(p[1])))),
+        under: r.covered || ((p: Point) => beneath(p, own)),
       }
     }),
   }))
@@ -116,50 +133,67 @@ export async function buildArea(sql: postgres.Sql, dem: Dem, [w, s, e, n]: [numb
     return Number.isFinite(h) ? h : null
   }
   const counts = new Map<number, number>()
-  const found = roads.flatMap(r => beds(r, at)).filter(b => built.has(String(b.way))).map(b => {
+  const found: StoredBed[] = roads.flatMap(r => beds(r, at)).filter(b => built.has(String(b.way))).map(b => {
     const k = counts.get(b.way) ?? 0
     counts.set(b.way, k + 1)
-    const half = halfWidth(rows.find(r => r.id === String(b.way))!)
+    const half = halfWidth(built.get(String(b.way))!)
     return { id: `bed:${b.way}:${k}`, way: b.way, half, floor: b.floor, level: b.level, line: `LINESTRING(${b.points.map(p => unprojected(p).join(' ')).join(',')})` }
   })
-  await sql.begin(async tx => {
-    // Beds in the cell of a way now a bridge, tunnel or gone go too.
-    await tx`DELETE FROM road_beds WHERE way = ANY(${rows.map(r => r.id)}::bigint[]) OR geom && ${box}`
-    for (const b of found)
-      await tx`INSERT INTO road_beds (id, way, half, floor, level, geom) VALUES (${b.id}, ${b.way}, ${b.half}, ${b.floor}, ${b.level}, ST_GeomFromText(${b.line}, 4326))`
-  })
-  return found.length
+  return { ways: rows.map(r => r.id), beds: found }
 }
 
-/** Whether a point lies within `reach` mercator units of a line. */
-function nearer(points: Point[], [x, y]: Point, reach: number): boolean {
-  for (let i = 1; i < points.length; i++) {
-    const [a, b] = [points[i - 1], points[i]]
-    const [ex, ey] = [b[0] - a[0], b[1] - a[1]]
-    const length2 = ex * ex + ey * ey
-    const t = length2 ? Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / length2)) : 0
-    if (Math.hypot(a[0] + ex * t - x, a[1] + ey * t - y) < reach) return true
-  }
-  return false
+/** Swaps a cell's beds in for those its roads and its box held. */
+export async function storeBeds(sql: Sql, cell: Bbox, { ways, beds }: CellBeds): Promise<void> {
+  await sql.begin(async rawTx => {
+    const tx = rawTx as unknown as Sql
+    if (ways.length) await tx`DELETE FROM road_beds WHERE way = ANY(${ways}::bigint[])`
+    // Beds in the cell of a way now a bridge, tunnel or gone go too.
+    await tx`DELETE FROM road_beds WHERE geom && ${envelope(tx, cell)}`
+    for (let i = 0; i < beds.length; i += INSERT_BATCH)
+      await tx`
+        INSERT INTO road_beds (id, way, half, floor, level, geom)
+        SELECT r.id, r.way, r.half, r.floor, r.level, ST_GeomFromText(r.line, 4326)
+        FROM jsonb_to_recordset(${tx.json(beds.slice(i, i + INSERT_BATCH))}::jsonb) AS r(id text, way bigint, half real, floor real[], level boolean, line text)`
+  })
+}
+
+/**
+ * Rebuilds every `size`-degree cell of `area` that holds a road or a bed,
+ * `workers` worked out at once. Returns the beds stored.
+ */
+export async function buildArea(sql: Sql, dem: () => Dem, workers: number, area: Bbox, size: number, started = Date.now()): Promise<number> {
+  const [w, s, e, n] = area
+  const box = envelope(sql, area)
+  const found = await occupiedCells(
+    sql,
+    sql`SELECT geom FROM geo_places WHERE geom && ${box} AND ${isRoad(sql)} UNION ALL SELECT geom FROM road_beds WHERE geom && ${box}`,
+    { origin: [w, s], size, from: [0, 0], to: [Math.ceil((e - w) / size) - 1, Math.ceil((n - s) / size) - 1] },
+  )
+  const cells = found.map(([i, j]): Bbox => [w + i * size, s + j * size, Math.min(e, w + (i + 1) * size), Math.min(n, s + (j + 1) * size)])
+  let [done, total] = [0, 0]
+  // Terrain read afresh per cell: only the tiles under a cell's vertices are loaded, and a sample
+  // on any other reads as unknown, which a tile kept from an earlier cell would give a height.
+  await pooled(cells, workers, cell => bedsIn(sql, dem(), cell), async (built, cell) => {
+    await storeBeds(sql, cell, built)
+    done++
+    total += built.beds.length
+    if (built.beds.length) console.log(`[${done}/${cells.length}] cell ${cell[0].toFixed(2)},${cell[1].toFixed(2)}: ${built.beds.length} beds (${Math.round((Date.now() - started) / 1000)} s)`)
+  })
+  return total
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const bbox = argValue(args, 'bbox')
   const cell = Number(argValue(args, 'cell') ?? 0.25)
+  if (!(cell > 0)) throw new Error(`--cell must be a positive number of degrees, got ${argValue(args, 'cell')}`)
   if (!demConfigured(DEM_TILES)) throw new Error(`BRIDGE_DECKS_DEM_TILES is "${DEM_TILES}": road beds need a terrain source`)
+  const workers = generatorWorkers()
   const areas = bbox ? [parseBbox(bbox)] : regionAreas(await resolveRegions())
-  const sql = postgres(dbUrl, { onnotice, max: 2, max_lifetime: null })
+  const sql = postgres(dbUrl, { onnotice, max: workers + 1, max_lifetime: null })
   const started = Date.now()
   let total = 0
-  for (const [w, s, e, n] of areas)
-    for (let x = w; x < e; x += cell)
-      for (let y = s; y < n; y += cell) {
-        // Terrain read afresh per cell, so a region's tiles are not all held at once.
-        const count = await buildArea(sql, new Dem(), [x, y, Math.min(e, x + cell), Math.min(n, y + cell)])
-        total += count
-        if (count) console.log(`cell ${x.toFixed(2)},${y.toFixed(2)}: ${count} beds (${Math.round((Date.now() - started) / 1000)} s)`)
-      }
+  for (const area of areas) total += await buildArea(sql, () => new Dem(), workers, area, cell, started)
   console.log(`Road beds: ${total} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
   await sql.end()
 }

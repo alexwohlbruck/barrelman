@@ -1378,6 +1378,8 @@ CREATE TABLE IF NOT EXISTS road_beds (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS road_beds_geom_idx ON road_beds USING gist (geom);
+-- A cell's build drops its ways' beds by way.
+CREATE INDEX IF NOT EXISTS road_beds_way_idx ON road_beds (way);
 -- A bed whose terrain is not the road's is levelled both ways, lowered as well as filled.
 ALTER TABLE road_beds ADD COLUMN IF NOT EXISTS level boolean NOT NULL DEFAULT false;
 
