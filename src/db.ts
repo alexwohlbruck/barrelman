@@ -492,6 +492,12 @@ export async function ensureGtfsSchema() {
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS license_attribution_instructions TEXT;
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS license_fetched_at TIMESTAMPTZ;
 
+    -- The upstream version last imported, which the nightly drift check compares
+    -- against Transitland's, and whether MOTIS has yet to be rebuilt with it.
+    ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS feed_version_sha TEXT;
+    ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS feed_version_fetched_at TIMESTAMPTZ;
+    ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS motis_pending BOOLEAN NOT NULL DEFAULT FALSE;
+
     CREATE TABLE IF NOT EXISTS gtfs_stops (
       id SERIAL PRIMARY KEY,
       stop_id TEXT NOT NULL,

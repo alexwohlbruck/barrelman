@@ -10,6 +10,18 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* **Check for GTFS Updates** re-imports only the feeds whose upstream version changed, not every feed in their region. `GTFS_FEED_IDS` (or `--feed-ids`) does the same for a manual import.
+* **Import GBFS Systems** skips systems in countries your regions do not reach, fetches 16 systems at a time and writes stations in batches. It needs the boundary catalog to tell countries apart; `--all-countries` fetches everything as before.
+* **Check for GTFS Updates** now runs its checks in `barrelman-ops` itself, so run it there by hand: `docker compose exec barrelman-ops bash scripts/gtfs-watch.sh`.
+
+### Fixed
+
+* A feed that fails to download or import is no longer marked as up to date, so the next nightly check tries it again.
+* A MOTIS rebuild that fails after a GTFS update is retried on the next check, even when no feed has changed since.
+* A rate-limited or hung Transitland lookup no longer reads as "no update" for that feed, and the check fails outright when Transitland answers for no feed at all.
+
 ## [0.10.69] - 2026-12-02
 
 ### Added

@@ -8,20 +8,25 @@ set -euo pipefail
 # GTFS static feeds are republished by agencies on no fixed cadence, and nothing
 # refreshes them automatically — download-gtfs.sh is only ever run by hand. This
 # job closes that gap: it detects which imported feeds have a newer version
-# upstream (via Transitland's per-feed sha1), re-imports only the regions that
-# changed, then rebuilds the MOTIS dataset so the new schedules go live.
+# upstream (via Transitland's per-feed sha1), re-imports only those feeds, then
+# rebuilds the MOTIS dataset so the new schedules go live.
 #
 # Flow:
-#   1. Detect drift (scripts/gtfs-watch.ts, run inside the barrelman container).
+#   1. Detect drift (scripts/gtfs-watch.ts).
 #   2. First run  -> just record the current shas as a baseline; no re-import.
-#      No changes  -> exit (the common case; no expensive work).
-#      Changes     -> re-import each changed region (download-gtfs.sh), record
-#                     the new shas, then rebuild MOTIS (scripts/rebuild-motis.sh).
+#      Changes     -> re-import the changed feeds, region by region. The import
+#                     records each feed's new sha once that feed is done, so a
+#                     feed that failed is tried again the next night.
+#   3. Rebuild MOTIS (scripts/rebuild-motis.sh) when a feed has been imported
+#      since the last successful rebuild — including on an earlier night whose
+#      rebuild failed. Nothing changed and nothing pending is the common case
+#      and exits here.
 #
-# Runs in barrelman-ops (it needs the docker socket to reach its siblings).
+# Runs in barrelman-ops (it needs the docker socket to reach its siblings, and
+# bun for the watcher and the import).
 # Scheduled nightly from the console — Schedules → "Check for GTFS Updates" —
 # which enqueues it as a tracked job. Also runnable by hand:
-#   ./scripts/gtfs-watch.sh
+#   docker compose exec barrelman-ops bash scripts/gtfs-watch.sh
 #
 # Skips silently if the barrelman container is not present.
 # =============================================================================
@@ -42,22 +47,16 @@ if [ -z "${TRANSITLAND_API_KEY:-}" ]; then
   exit 0
 fi
 
-# Detection runs the repo script inside the container with the baked image, so
-# no redeploy is needed to update watcher logic — just re-copy it each run.
-run_watch() { # args passed through to gtfs-watch.ts (e.g. --record)
-  docker cp "$SCRIPT_DIR/gtfs-watch.ts" barrelman:/tmp/gtfs-watch.ts >/dev/null
-  docker exec -w /app -e TRANSITLAND_API_KEY="$TRANSITLAND_API_KEY" \
-    barrelman bun /tmp/gtfs-watch.ts "$@"
-}
+run_watch() { bun "$SCRIPT_DIR/gtfs-watch.ts" "$@"; }
 
 log "Checking upstream feed versions..."
 OUT="$(run_watch --check)"
-echo "$OUT" | grep -v '^BASELINE=\|^CHANGED_REGION=' || true
+echo "$OUT" | grep -v '^BASELINE=\|^CHANGED_FEEDS=' || true
 
 BASELINE="$(echo "$OUT" | sed -n 's/^BASELINE=//p' | tail -1)"
-# One line per region: a region can be a bbox ("w,s,e,n") or several joined
-# by ";", so no separator inside a single line is safe to split on.
-mapfile -t REGION_LIST < <(echo "$OUT" | sed -n 's/^CHANGED_REGION=//p')
+# One line per region, "<feed ids><tab><region>". The region is everything
+# after the tab: it can be a bbox ("w,s,e,n") or several joined by ";".
+mapfile -t CHANGED < <(echo "$OUT" | sed -n 's/^CHANGED_FEEDS=//p')
 
 if [ "${BASELINE:-0}" = "1" ]; then
   log "First run — recording current feed versions as baseline (no re-import)."
@@ -66,30 +65,44 @@ if [ "${BASELINE:-0}" = "1" ]; then
   exit 0
 fi
 
-if [ "${#REGION_LIST[@]}" -eq 0 ]; then
-  log "No feed updates. Nothing to do."
-  exit 0
-fi
-
-log "Updated regions: ${REGION_LIST[*]} — re-importing."
-for region in "${REGION_LIST[@]}"; do
-  [ -z "$region" ] && continue
-  log "Re-importing GTFS for region: $region"
+# download-gtfs.sh exits 3 when the import finished but too many of its feeds
+# failed. What it did import is complete, so that still gets published.
+IMPORT_STATUS=0
+for line in "${CHANGED[@]}"; do
+  feed_ids="${line%%$'\t'*}"
+  region="${line#*$'\t'}"
+  if [ -z "$feed_ids" ] || [ -z "$region" ]; then continue; fi
+  log "Re-importing changed feeds for region $region: $feed_ids"
   # Runs here in barrelman-ops, NOT `docker exec barrelman`: both containers
-  # mount ./data/gtfs, but the API's copy is :ro. Exec'd into barrelman, every
-  # feed died on "EROFS: read-only file system" and the run still ended
-  # "Processed 0 feeds" with status 0 — so the new shas got recorded below and
-  # the drift was never retried.
-  GTFS_REGION="$region" TRANSITLAND_API_KEY="$TRANSITLAND_API_KEY" \
-    bash "$SCRIPT_DIR/download-gtfs.sh"
+  # mount ./data/gtfs, but the API's copy is :ro.
+  rc=0
+  GTFS_REGION="$region" GTFS_FEED_IDS="$feed_ids" TRANSITLAND_API_KEY="$TRANSITLAND_API_KEY" \
+    bash "$SCRIPT_DIR/download-gtfs.sh" || rc=$?
+  if [ "$rc" != 0 ] && [ "$IMPORT_STATUS" != 1 ]; then
+    IMPORT_STATUS=$([ "$rc" = 3 ] && echo 3 || echo 1)
+  fi
 done
 
-log "Recording new feed versions."
-run_watch --record
+# An import that died can leave a feed's zip half prepared. Its sha is not
+# recorded, so tomorrow imports it again, and MOTIS waits for that.
+if [ "$IMPORT_STATUS" = 1 ]; then
+  log "ERROR: an import failed — not rebuilding MOTIS. The feeds it did not finish stay marked as changed."
+  exit 1
+fi
+
+if [ "$(run_watch --pending)" != "MOTIS_PENDING=1" ]; then
+  log "No feed imported since the last MOTIS rebuild. Nothing to do."
+  exit "$IMPORT_STATUS"
+fi
 
 log "Rebuilding MOTIS to publish the updated schedules."
 # Invoked through bash rather than executed: the file's mode is not something
-# this script should have to depend on.
+# this script should have to depend on. A rebuild that fails leaves its feeds
+# pending, so the next run rebuilds even if no feed changes by then.
 bash "$SCRIPT_DIR/rebuild-motis.sh"
 
+if [ "$IMPORT_STATUS" != 0 ]; then
+  log "ERROR: schedules published, but too many of the changed feeds failed to import. See the import log above."
+  exit 1
+fi
 log "GTFS update complete."
