@@ -1,15 +1,12 @@
 /**
  * In-process handlers for manifest scripts whose `exec.kind === 'internal'`.
  *
- * These run inside the API process using the existing Drizzle/postgres client
- * rather than spawning `psql`, so they work regardless of whether psql is on
- * the host PATH. Each handler receives a `log` callback to stream progress into
- * the job's log stream, and either resolves (success) or throws (failure).
+ * These run inside the API process rather than spawning `psql`, so they work
+ * regardless of whether psql is on the host PATH. Each handler receives a `log`
+ * callback to stream progress into the job's log stream, and either resolves
+ * (success) or throws (failure).
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { sql } from 'drizzle-orm'
-import { db } from '../db'
+import { readImportSql, runStatements, splitStatements, withMaintenanceConnection } from '../lib/maintenance-sql'
 import {
   runPostImport,
   runGenerateCodes,
@@ -28,8 +25,6 @@ import { refreshFeedLicenses } from './gtfs.service'
 import { invalidateFeedTerms } from './feed-license.service'
 import { backfillLogoLicences } from '../lib/brand-logos'
 
-const IMPORT_DIR = join(import.meta.dir, '../../import')
-
 export type LogFn = (text: string) => void
 
 function reportSkipped(log: LogFn, result: ImportResult) {
@@ -47,50 +42,28 @@ function reportTask(log: LogFn, result: AdminTaskResult) {
 
 /** Run a raw SQL file from import/ in-process, streaming basic timing. */
 async function runSqlFile(log: LogFn, filename: string) {
-  const path = join(IMPORT_DIR, filename)
   log(`Reading ${filename} …`)
-  const content = readFileSync(path, 'utf-8')
+  const content = readImportSql(filename)
   log(`Executing ${filename} (${content.split('\n').length} lines) …`)
   const start = performance.now()
-  await db.execute(sql.raw(content))
+  await withMaintenanceConnection((client) => client.unsafe(content))
   const ms = Math.round(performance.now() - start)
   log(`✓ ${filename} completed in ${ms} ms`)
 }
 
-/**
- * Run a SQL file one statement at a time, rather than as one string.
- *
- * `runSqlFile` above sends the whole file in a single call, and Postgres wraps a
- * multi-statement query in an implicit transaction — which `CREATE INDEX
- * CONCURRENTLY` refuses to run inside. A file of concurrent index builds has to
- * arrive statement by statement, the way psql sends it.
- *
- * The split is deliberately naive (semicolon at end of line) because the files
- * that use this are deliberately simple. Anything with a function body or a
- * dollar-quoted string belongs in `runSqlFile`.
- */
+/** Run a file of concurrent index builds, which `runSqlFile` cannot: see `runStatements`. */
 async function runSqlStatements(log: LogFn, filename: string) {
-  const path = join(IMPORT_DIR, filename)
   log(`Reading ${filename} …`)
-  const statements = readFileSync(path, 'utf-8')
-    .split(/;\s*$/m)
-    .map((chunk) =>
-      chunk
-        .split('\n')
-        .filter((line) => !line.trim().startsWith('--'))
-        .join('\n')
-        .trim(),
-    )
-    .filter(Boolean)
+  const statements = splitStatements(readImportSql(filename))
 
   log(`Executing ${statements.length} statement(s) from ${filename} …`)
   const start = performance.now()
-  for (const [i, statement] of statements.entries()) {
-    const label = statement.replace(/\s+/g, ' ').slice(0, 70)
-    const stepStart = performance.now()
-    await db.execute(sql.raw(statement))
-    log(`  [${i + 1}/${statements.length}] ${label} — ${Math.round(performance.now() - stepStart)} ms`)
-  }
+  await withMaintenanceConnection((client) =>
+    runStatements(client, statements, (i, statement, ms) => {
+      const label = statement.replace(/\s+/g, ' ').slice(0, 70)
+      log(`  [${i + 1}/${statements.length}] ${label} — ${ms} ms`)
+    }),
+  )
   log(`✓ ${filename} completed in ${Math.round(performance.now() - start)} ms`)
 }
 
