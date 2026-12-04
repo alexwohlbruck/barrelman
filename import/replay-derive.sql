@@ -264,31 +264,47 @@ EXCEPTION WHEN OTHERS THEN
   RETURN ST_Collect(old_geom, new_geom);
 END $$;
 
+-- The zone is cut into pieces, as the boundaries are below. Left whole, a
+-- country's two changed edges share one country-sized box, and every centroid
+-- in that box is tested against the full outline.
+CREATE OR REPLACE FUNCTION pg_temp.zone_pieces(zone geometry)
+RETURNS SETOF geometry LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN QUERY SELECT ST_Subdivide(ST_CollectionExtract(ST_MakeValid(zone), 3), 255);
+EXCEPTION WHEN OTHERS THEN
+  RETURN NEXT zone;
+END $$;
+
 CREATE TEMP TABLE _context_zone AS
-SELECT pg_temp.changed_area(o.geom, n.geom) AS geom
-FROM _old_boundaries o
-JOIN _new_boundaries n ON n.osm_type = o.osm_type AND n.osm_id = o.osm_id AND n.name = o.name
--- Byte comparison, not ST_Equals: it needs no GEOS call, so an invalid
--- outline cannot raise here.
-WHERE ST_AsBinary(o.geom) <> ST_AsBinary(n.geom)
-UNION ALL
-SELECT o.geom FROM _old_boundaries o
-WHERE NOT EXISTS (SELECT 1 FROM _new_boundaries n
-                  WHERE n.osm_type = o.osm_type AND n.osm_id = o.osm_id AND n.name = o.name)
-UNION ALL
-SELECT n.geom FROM _new_boundaries n
-WHERE NOT EXISTS (SELECT 1 FROM _old_boundaries o
-                  WHERE o.osm_type = n.osm_type AND o.osm_id = n.osm_id AND o.name = n.name);
+SELECT pg_temp.zone_pieces(z.geom) AS geom
+FROM (
+  SELECT pg_temp.changed_area(o.geom, n.geom) AS geom
+  FROM _old_boundaries o
+  JOIN _new_boundaries n ON n.osm_type = o.osm_type AND n.osm_id = o.osm_id AND n.name = o.name
+  -- Byte comparison, not ST_Equals: it needs no GEOS call, so an invalid
+  -- outline cannot raise here.
+  WHERE ST_AsBinary(o.geom) <> ST_AsBinary(n.geom)
+  UNION ALL
+  SELECT o.geom FROM _old_boundaries o
+  WHERE NOT EXISTS (SELECT 1 FROM _new_boundaries n
+                    WHERE n.osm_type = o.osm_type AND n.osm_id = o.osm_id AND n.name = o.name)
+  UNION ALL
+  SELECT n.geom FROM _new_boundaries n
+  WHERE NOT EXISTS (SELECT 1 FROM _old_boundaries o
+                    WHERE o.osm_type = n.osm_type AND o.osm_id = n.osm_id AND o.name = n.name)
+) z;
+ANALYZE _context_zone;
 
 CREATE TEMP TABLE _recontext AS
-SELECT c.id FROM osm_replay.changed c
-UNION
-SELECT p.id FROM _context_zone z
+SELECT DISTINCT c.id, true AS fresh FROM osm_replay.changed c
+UNION ALL
+SELECT DISTINCT p.id, false FROM _context_zone z
 JOIN geo_places p
   ON p.centroid && z.geom
  AND p.name IS NOT NULL
  AND ST_Intersects(z.geom, p.centroid)
-WHERE NOT ST_IsEmpty(z.geom);
+WHERE NOT ST_IsEmpty(z.geom)
+  AND NOT EXISTS (SELECT 1 FROM osm_replay.changed c WHERE c.id = p.id);
 CREATE INDEX ON _recontext (id);
 ANALYZE _recontext;
 
@@ -297,7 +313,7 @@ ANALYZE _recontext;
 -- points against it directly ran at about 160 rows a second. Only the
 -- boundaries whose box holds one of the rows are subdivided.
 CREATE TEMP TABLE _context_points AS
-SELECT p.id, p.centroid FROM _recontext r
+SELECT p.id, p.centroid, r.fresh FROM _recontext r
 JOIN geo_places p ON p.id = r.id AND p.name IS NOT NULL;
 CREATE INDEX ON _context_points USING gist (centroid);
 ANALYZE _context_points;
@@ -324,40 +340,44 @@ ANALYZE _boundary_pieces;
 -- another boundary nested with it, rows outside that area keep the old order
 -- until they are next touched. Both names are still there.
 --
--- Same result as resolve-parent-context.sql's two passes: the address parts
--- and the containing boundaries, smallest first; just the address when no
--- boundary contains the row; NULL when it has neither.
-UPDATE geo_places p
-SET parent_context = CASE
-      WHEN sub.boundary_names IS NOT NULL OR p.address IS NOT NULL THEN trim(
-        coalesce(p.address->>'street', '') || ' ' ||
-        coalesce(p.address->>'city', '') || ' ' ||
-        coalesce(p.address->>'state', '') || ' ' ||
-        coalesce(p.address->>'postcode', '') || ' ' ||
-        coalesce(sub.boundary_names, ''))
-    END
-FROM (
-  SELECT pt.id, names.boundary_names
-  FROM _context_points pt
-  LEFT JOIN (
-    SELECT poi_id, string_agg(bname, ' ' ORDER BY barea ASC, bname ASC) AS boundary_names
-    FROM (
-      SELECT DISTINCT pt2.id AS poi_id, b.id AS bid, b.name AS bname, b.area_m2 AS barea
-      FROM _context_points pt2
-      JOIN _boundary_pieces b ON ST_Contains(b.geom, pt2.centroid)
-    ) pieces
-    GROUP BY poi_id
-  ) names ON names.poi_id = pt.id
-) sub
-WHERE p.id = sub.id;
+-- Same result as resolve-parent-context.sql's passes: the address parts and
+-- the containing boundaries, smallest first; just the address when no boundary
+-- contains the row; NULL when it has neither.
+CREATE TEMP TABLE _context AS
+SELECT pt.id, pt.fresh, CASE
+    WHEN names.boundary_names IS NOT NULL OR p.address IS NOT NULL THEN trim(
+      coalesce(p.address->>'street', '') || ' ' ||
+      coalesce(p.address->>'city', '') || ' ' ||
+      coalesce(p.address->>'state', '') || ' ' ||
+      coalesce(p.address->>'postcode', '') || ' ' ||
+      coalesce(names.boundary_names, ''))
+  END AS parent_context
+FROM _context_points pt
+JOIN geo_places p ON p.id = pt.id
+LEFT JOIN (
+  SELECT poi_id, string_agg(bname, ' ' ORDER BY barea ASC, bname ASC) AS boundary_names
+  FROM (
+    SELECT DISTINCT pt2.id AS poi_id, b.id AS bid, b.name AS bname, b.area_m2 AS barea
+    FROM _context_points pt2
+    JOIN _boundary_pieces b ON ST_Contains(b.geom, pt2.centroid)
+  ) pieces
+  GROUP BY poi_id
+) names ON names.poi_id = pt.id;
 
 -- ── Search document (rebuild-tsvectors.sql) ───────────────────────────────
--- Last, because it reads name_abbrev and parent_context.
-UPDATE geo_places g
-SET ts = build_ts(g.osm_type, g.name, g.names, g.name_abbrev, g.categories, g.parent_context, g.tags)
-FROM _recontext r
-WHERE g.id = r.id AND g.name IS NOT NULL;
+-- Written with parent_context, which it reads, so a row gets one new version
+-- rather than two. A row the swap did not insert is only written when either
+-- value comes out different: every write goes through all of the table's
+-- indexes, and a state-sized zone holds millions of rows that still agree.
+UPDATE geo_places p
+SET parent_context = c.parent_context,
+    ts = build_ts(p.osm_type, p.name, p.names, p.name_abbrev, p.categories, c.parent_context, p.tags)
+FROM _context c
+WHERE p.id = c.id
+  AND (c.fresh
+       OR p.parent_context IS DISTINCT FROM c.parent_context
+       OR p.ts IS DISTINCT FROM build_ts(p.osm_type, p.name, p.names, p.name_abbrev, p.categories, c.parent_context, p.tags));
 
 DROP TABLE _named_road_kinds, _touched_roads, _cleared, _redo_zone, _redo_roads,
   _new_intersections, _old_boundaries, _new_boundaries, _context_zone, _recontext,
-  _context_points, _boundary_pieces;
+  _context_points, _boundary_pieces, _context;
