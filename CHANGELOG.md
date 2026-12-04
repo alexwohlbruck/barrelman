@@ -12,6 +12,9 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
+* Eleven detail tile layers are read from their own spatially ordered tables instead of being worked out from `geo_places` on every tile: `street_trees`, `parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`, `golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks` and `buildings_3d`. Tiles are unchanged. OSM Update rebuilds them after each update, and a database from an earlier release keeps serving its views until the first rebuild replaces them.
+* Refreshing `buildings_3d` builds a new table and swaps it in rather than refreshing a materialized view concurrently, so it needs one spare copy on disk instead of a copy plus a diff, and no longer keeps a unique index nothing read. "Store in spatial order" on Refresh 3D Buildings (`STORED_LAYER_SORT=0`) skips the sort where the disk cannot hold its spill.
+* "Refresh Detail Layer" in the console rebuilds one of the stored detail layers by hand.
 * OSM Update no longer rewrites every place inside a boundary whose relation was replaced by an identical one, such as a state that arrived broken one night and whole the next. Only places whose search context actually changes are written.
 * OSM Update refreshes the map's stored views three at a time. Set `VIEW_REFRESH_JOBS`, or "Views refreshed at once" in the console, to change that.
 * Without middle tables, each replication cycle reads the full extract three fewer times, from a relations-only copy kept beside it.

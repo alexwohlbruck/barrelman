@@ -182,7 +182,7 @@ with several entries, all **disabled** until you turn them on.
 | Check for GTFS Updates | Daily 04:00 | Compares each feed's version against Transitland and re-imports only the feeds that changed, then rebuilds MOTIS |
 | Import GBFS Systems | Sunday 05:30 | Re-fetches the GBFS systems in the countries your regions reach |
 | Rebuild Basemap | Sunday 06:00 | Re-renders the PMTiles basemap. Only needed when OSM Update has "Rebuild basemap" off |
-| Refresh 3D Buildings | Sunday 09:00 | Refreshes the `buildings_3d` view. Only needed when OSM Update has "Refresh 3D buildings" off |
+| Refresh 3D Buildings | Sunday 09:00 | Rebuilds the `buildings_3d` table. Only needed when OSM Update has "Refresh 3D buildings" off |
 | Reconcile Billing | Daily 02:45 | Used by the hosted service only. Billing is off on a self-hosted instance, so it does nothing there |
 
 Any script under **Scripts** can be scheduled, with the same parameters you'd
@@ -296,8 +296,9 @@ On a country-sized import, three of the things an update triggers take hours:
   street routing down meanwhile unless it builds alongside, and needs a second
   graph's worth of disk (see [rebuilding the routing engines](#rebuilding-the-routing-engines)).
 - **Rebuild basemap.** planetiler re-renders the whole archive.
-- **Refresh 3D buildings.** The `buildings_3d` view is rebuilt from every
-  building in the database.
+- **Refresh 3D buildings.** The `buildings_3d` table is rebuilt from every
+  building in the database, beside the one being served, so it needs disk for
+  a second copy and about a third for the sort.
 
 The map's stored views refresh three at a time after an update. Set
 `VIEW_REFRESH_JOBS` (**Views refreshed at once**) lower if the database server

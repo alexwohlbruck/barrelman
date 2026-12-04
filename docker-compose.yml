@@ -181,7 +181,7 @@ services:
     # so the basemap and every other layer go down along with the broken one.
     # A materialized view that exists but has never been refreshed is exactly
     # such a source — reading one raises rather than returning no rows — so
-    # `buildings_3d` puts the whole tile server into a crash loop between the
+    # `street_furniture` puts the whole tile server into a crash loop between the
     # deploy that creates it and the import that first fills it. With `warn`
     # the unreadable source is dropped from the catalog, answers 404, and
     # everything else keeps serving.

@@ -892,21 +892,46 @@ inside it holding the real heights — and a 3D client must draw the parts and n
 the outline, or it draws both and they z-fight. OpenMapTiles marks the outline
 with `hide_3d`; working out which outlines contain a part is a spatial join, and
 a join cannot be pushed into Martin's per-tile filter, so this one is
-MATERIALIZED and computed once. It also carries `roof:colour`, which the
+computed once and stored. It also carries `roof:colour`, which the
 OpenMapTiles schema has no field for at all. Finding each object's nearest way
 is a join too, so `street_furniture` is stored the same way, and so is
 `sport_pitches`, whose markings are laid out per pitch.
 
-That means both come into existence empty. `scripts/import-osm.sh` refreshes
-them after an import, OSM Update after each update, and the API in the
-background on startup if one is still empty, so an instance upgrading without a
-re-import fills them once. `scripts/refresh-view.sh <view>` refreshes one by hand.
+They are stored in one of two ways.
 
-Changing a definition needs `DROP MATERIALIZED VIEW <view>` first — they are
-created `IF NOT EXISTS`, so that a restart cannot blank a populated view.
+**Stored layers** are plain tables: `buildings_3d`, `street_trees`,
+`parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`,
+`golf_features`, `ski_features`, `sport_tracks` and `coaster_tracks`. Each has a
+`<layer>_live` view that defines its rows, which nothing reads per tile. A
+refresh builds a new table from that view with its rows in spatial order,
+indexes it, and renames it over the one being served, so the layer is readable
+throughout. A new database gets an empty table, which serves empty tiles until
+the first build. A database upgraded from a release that served one of these as
+a view or a materialized view keeps serving that until the first refresh
+replaces it. Changing a definition means bumping the version passed to
+`ensure_stored_layer` beside it: the table built from the old one serves until
+the API has rebuilt it in the background.
+
+A build needs disk for a second copy of the layer, and about one more for the
+sort. Where that will not fit, `STORED_LAYER_SORT=0` (or
+`SELECT refresh_stored_layer('<layer>', sorted => false)`) builds in scan order
+instead.
+
+**Materialized views** are the rest: `street_furniture`, `sport_pitches`,
+`fixtures`, `campus_labels`, `aboriginal_lands` and `indoor_features`. These
+come into existence empty.
+
+`scripts/import-osm.sh` fills both kinds after an import, OSM Update after each
+update, and the API in the background on startup if one is still empty, so an
+instance upgrading without a re-import fills them once.
+`scripts/refresh-view.sh <layer>` refreshes one by hand.
+
+Changing a materialized view's definition needs `DROP MATERIALIZED VIEW <view>`
+first — they are created `IF NOT EXISTS`, so that a restart cannot blank a
+populated view.
 
 <Callout type="warn">
-Refresh it before you let Martin see it. Reading a materialized view that has
+Refresh a materialized view before you let Martin see it. Reading one that has
 never been refreshed raises an error rather than returning no rows, and Martin
 validates every source at startup — so on its default `--on-invalid abort` a
 view that exists but has never been filled is fatal to the *whole* tile server,
