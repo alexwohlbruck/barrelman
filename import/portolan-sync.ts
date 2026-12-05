@@ -202,6 +202,26 @@ export function mapExportedZips(
   return { mapped, unmapped }
 }
 
+/**
+ * Drop exports built from a feed version portolan has since seen replaced: a
+ * feed that changed upstream but failed to rebuild still has its previous
+ * corrected zip on disk, and landing that would put last month's schedule
+ * over the raw feed the GTFS watcher just imported.
+ */
+export function freshExports(result: Pick<PortolanSyncResult, 'changed' | 'rebuilt' | 'exported'>): {
+  fresh: string[]
+  stale: string[]
+} {
+  const rebuilt = new Set(result.rebuilt)
+  const outdated = new Set(result.changed.filter(key => !rebuilt.has(key)))
+  const fresh: string[] = []
+  const stale: string[] = []
+  for (const zip of result.exported) {
+    ;(outdated.has(zip.replace(/\.zip$/, '')) ? stale : fresh).push(zip)
+  }
+  return { fresh, stale }
+}
+
 // ── CLI ─────────────────────────────────────────────────────────────
 
 if (import.meta.main) {
@@ -355,7 +375,11 @@ if (import.meta.main) {
         if (row.onestopId) onestopToFeedId.set(row.onestopId, row.feedId)
       }
 
-      const { mapped, unmapped } = mapExportedZips(result.exported, keyToOnestop, onestopToFeedId)
+      const { fresh, stale } = freshExports(result)
+      for (const zip of stale) {
+        console.error(`  ✗ skipping ${zip}: the feed changed upstream and did not rebuild, so this export is out of date`)
+      }
+      const { mapped, unmapped } = mapExportedZips(fresh, keyToOnestop, onestopToFeedId)
       for (const u of unmapped) {
         console.log(`  ⚠ skipping ${u.zip}: ${u.reason}`)
       }
