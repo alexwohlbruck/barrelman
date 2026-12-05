@@ -11,6 +11,7 @@ import {
   buildSyncArgs,
   keyToOnestopFromConfig,
   mapExportedZips,
+  freshExports,
 } from './portolan-sync'
 
 // ── RESULT parsing ───────────────────────────────────────────────────────────
@@ -198,6 +199,21 @@ describe('mapExportedZips', () => {
 // and landed in `skipped`, the plan came out empty, and the run exited 0: a
 // global import that reported success and rebuilt nothing. This drives the
 // real wrapper against a stub binary and asserts the directory it was given.
+
+describe('freshExports', () => {
+  test('lands every export when nothing changed', () => {
+    expect(freshExports({ changed: [], rebuilt: [], exported: ['rtd.zip', 'via.zip'] })).toEqual({
+      fresh: ['rtd.zip', 'via.zip'],
+      stale: [],
+    })
+  })
+
+  test('holds back a changed feed that did not rebuild', () => {
+    expect(
+      freshExports({ changed: ['rtd', 'via'], rebuilt: ['via', 'bustang'], exported: ['rtd.zip', 'via.zip', 'bustang.zip'] }),
+    ).toEqual({ fresh: ['via.zip', 'bustang.zip'], stale: ['rtd.zip'] })
+  })
+})
 
 describe('the wrapper runs portolan in the workspace', () => {
   test('a global run starts portolan with cwd = workspace', async () => {

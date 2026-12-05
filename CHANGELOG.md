@@ -33,6 +33,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* **Check for GTFS Updates** re-applies Portolan's corrections after it re-imports a region. It used to leave every feed in that region on the raw upstream zip, losing corrected stop names, stop positions and shapes until the next Portolan import.
+* A Portolan import no longer lands the previous corrected zip for a feed that changed upstream but failed to rebuild.
 * "Build Road Markings" no longer fails after ten seconds when started from the console.
 * A junction GEOS cannot node no longer fails the road-markings build around it: its corner goes unfilled, and a cell that still cannot be built is reported on its own.
 * Tiles, TileJSON, styles, glyphs, sprites and brand logos no longer answer `Vary: *`, which stopped browsers and CDNs from caching them.
