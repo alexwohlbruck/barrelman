@@ -49,6 +49,7 @@ import { initJobHistory } from './services/job-history.service'
 import { ensureSearchEnrichment } from './lib/search-enrichment'
 import { ensureLocalityIndexes } from './services/locality-search.service'
 import { ensureLargeAreaIndex } from './services/large-area-search.service'
+import { ensureNeighbourhoodIndex } from './services/spatial.service'
 import { ensureBrandLogos } from './lib/brand-logos'
 import { updateRouteCentroids } from './services/gtfs.service'
 import { syncPortolanStopLinks } from './services/portolan-links.service'
@@ -138,7 +139,7 @@ void importLandmarks({ log: (line) => console.log(`[landmarks] ${line}`) })
 // The locality and large-area indexes cover `ts`, so they are built once
 // enrichment has filled it — one after the other, as each scans the table.
 void ensureSearchEnrichment().then(() => {
-  void ensureLocalityIndexes().then(ensureLargeAreaIndex)
+  void ensureLocalityIndexes().then(ensureLargeAreaIndex).then(ensureNeighbourhoodIndex)
   return ensureBrandLogos()
 })
 

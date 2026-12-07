@@ -33,6 +33,8 @@ export function createContainsRoutes(deps = { findContainingAreas: _findContaini
 
 Typical use: reverse-geocode a coordinate to its administrative hierarchy (building → neighbourhood → city → county → state → country) or find which venue/campus a point is inside.
 
+Neighbourhoods mapped only as a point have no polygon to contain anything, so when no neighbourhood polygon covers the coordinate, the nearest neighbourhood point within 1.5 km is added just above the first town, borough or county.
+
 Only areas with names are returned. \`building:part\` features are excluded. Both centroid and full GeoJSON geometry are included in the response.`,
           tags: ['Search'],
         },
