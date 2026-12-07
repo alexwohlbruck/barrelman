@@ -29,7 +29,7 @@ mock.module('../lib/cache', () => ({
   embeddingCache: noop,
 }))
 
-const { findContainingAreas, findChildren } = await import('./spatial.service')
+const { findContainingAreas, findChildren, setNeighbourhoodIndexReady } = await import('./spatial.service')
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -83,6 +83,21 @@ describe('findContainingAreas', () => {
 
   test('does not throw when exclude is undefined', async () => {
     await expect(findContainingAreas({ lat: 36.2, lng: -81.6, exclude: undefined })).resolves.toBeDefined()
+  })
+
+  test('slots the nearest neighbourhood node in above the borough', async () => {
+    setNeighbourhoodIndexReady(true)
+    mockExecute
+      .mockImplementationOnce(async () => [
+        { id: 'relation/9691750', name: 'Brooklyn', admin_level: 7, tags: { boundary: 'administrative' } },
+      ])
+      .mockImplementationOnce(async () => [
+        { id: 'node/2511020426', name: 'Crown Heights', tags: { place: 'neighbourhood' }, distance_m: 243 },
+      ])
+    const results = await findContainingAreas({ lat: 40.6694, lng: -73.9422 })
+    setNeighbourhoodIndexReady(false)
+    expect(results.map((r) => r.name)).toEqual(['Crown Heights', 'Brooklyn'])
+    expect(results[0]).not.toHaveProperty('distance_m')
   })
 
   test('REGRESSION: lat=0 lng=0 is a valid coordinate (not falsy)', async () => {

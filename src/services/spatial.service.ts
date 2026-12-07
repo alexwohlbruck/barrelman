@@ -1,6 +1,65 @@
 import { db } from '../db'
 import { sql } from 'drizzle-orm'
 import { spatialCache } from '../lib/cache'
+import { buildPartialIndexes } from '../lib/partial-indexes'
+import { insertNearbyNeighbourhood } from '../lib/containing-areas'
+
+/** Must match geo_places_neighbourhood_centroid_idx exactly, or the planner won't use it. */
+const NEIGHBOURHOOD_POINT_PREDICATE = `geom_type = 'point' AND tags->>'place' IN ('quarter', 'neighbourhood') AND name IS NOT NULL`
+const NEIGHBOURHOOD_RADIUS_M = 1500
+
+let neighbourhoodIndexReady = false
+
+/** Without it, the nearest-neighbourhood lookup walks every POI around the point. */
+export async function ensureNeighbourhoodIndex(): Promise<void> {
+  try {
+    await buildPartialIndexes([
+      ['geo_places_neighbourhood_centroid_idx', `USING gist (centroid) WHERE ${NEIGHBOURHOOD_POINT_PREDICATE}`],
+    ])
+    neighbourhoodIndexReady = true
+  } catch (err) {
+    console.error('[schema] could not build the neighbourhood index:', err)
+  }
+}
+
+/** Test hook. */
+export function setNeighbourhoodIndexReady(ready: boolean): void {
+  neighbourhoodIndexReady = ready
+}
+
+const PLACE_COLUMNS = sql.raw(`id, osm_type, osm_id, name, categories, tags,
+      address, admin_level, area_m2, geom_type,
+      ST_AsGeoJSON(centroid)::jsonb AS geometry,
+      ST_AsGeoJSON(geom)::jsonb AS full_geometry`)
+
+/**
+ * Nearest neighbourhood node, preferring ones with a Wikidata entry: GNIS
+ * imported many tiny named spots as neighbourhoods, and those shouldn't win
+ * over the area people actually call it by being a few metres closer.
+ */
+async function findNearbyNeighbourhood(lat: number, lng: number, exclude?: string): Promise<any | undefined> {
+  if (!neighbourhoodIndexReady) return undefined
+  const point = sql`ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)`
+  const excludeFilter = exclude ? sql`AND id != ${exclude}` : sql``
+  const results = await db.execute(sql`
+    SELECT * FROM (
+      SELECT ${PLACE_COLUMNS},
+        ST_Distance(centroid::geography, ${point}::geography) AS distance_m
+      FROM geo_places
+      WHERE ${sql.raw(NEIGHBOURHOOD_POINT_PREDICATE)}
+      ${excludeFilter}
+      ORDER BY centroid <-> ${point}
+      LIMIT 5
+    ) near
+    WHERE distance_m <= ${NEIGHBOURHOOD_RADIUS_M}
+    ORDER BY distance_m * CASE WHEN tags ? 'wikidata' THEN 1 ELSE 2 END
+    LIMIT 1
+  `)
+  const [row] = Array.from(results as any[])
+  if (!row) return undefined
+  const { distance_m: _, ...place } = row
+  return place
+}
 
 export interface ContainingAreasParams {
   lat: number
@@ -19,12 +78,8 @@ export async function findContainingAreas({
 
   const excludeFilter = exclude ? sql`AND id != ${exclude}` : sql``
 
-  const results = await db.execute(sql`
-    SELECT
-      id, osm_type, osm_id, name, categories, tags,
-      address, admin_level, area_m2, geom_type,
-      ST_AsGeoJSON(centroid)::jsonb AS geometry,
-      ST_AsGeoJSON(geom)::jsonb AS full_geometry
+  const containing = db.execute(sql`
+    SELECT ${PLACE_COLUMNS}
     FROM geo_places
     WHERE geom_type = 'area'
     AND name IS NOT NULL
@@ -36,8 +91,9 @@ export async function findContainingAreas({
     )
     ORDER BY area_m2 ASC NULLS LAST
   `)
+  const [results, neighbourhood] = await Promise.all([containing, findNearbyNeighbourhood(lat, lng, exclude)])
 
-  const rows = Array.from(results as any[])
+  const rows = insertNearbyNeighbourhood(Array.from(results as any[]), neighbourhood)
   spatialCache.set(cacheKey, rows)
   return rows
 }
