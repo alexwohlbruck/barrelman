@@ -1600,7 +1600,16 @@ export const SCRIPTS: ScriptDef[] = [
     confirm: false,
     exclusive: true,
     exec: { kind: 'process', command: 'nice', args: ['-n', '10', 'bun', 'run', 'import/merge-portolan.ts'] },
-    params: [],
+    params: [
+      {
+        name: 'if-stale',
+        label: 'Only if a pyramid changed',
+        type: 'boolean',
+        apply: 'flag',
+        default: false,
+        description: 'Exit at once when no per-feed pyramid or index.json changed since the last merge.',
+      },
+    ],
     source: 'import/merge-portolan.ts',
     notes: 'Rewrites only tiles whose inputs changed. A feed whose max zoom or mode widths differ from the rest of its tier stays out and draws from its own pyramid; the run lists them.',
   },
