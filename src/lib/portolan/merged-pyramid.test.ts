@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { encodeLayer, readLayer } from '../line-elevation/mvt'
-import { canonicalJson, mergePyramids, planMerge, TIERS, unionBounds } from './merged-pyramid'
+import { canonicalJson, mergeIsStale, mergePyramids, planMerge, TIERS, unionBounds } from './merged-pyramid'
 
 const MODES = { bus: { width: 0.5, opacity: 0.9 }, metro: { width: 1, opacity: 1 } }
 
@@ -143,5 +143,42 @@ describe('mergePyramids', () => {
     index([a])
     mergePyramids(dir)
     expect(existsSync(join(dir, TIERS.intercity))).toBe(false)
+  })
+
+  describe('mergeIsStale', () => {
+    const later = (path: string) => {
+      const t = new Date(Date.now() + 60_000)
+      utimesSync(path, t, t)
+    }
+
+    test('is stale until a merge runs, then until a member pyramid is rebuilt', () => {
+      const a = feed('a', [0, 0, 1, 1])
+      index([a])
+      put('a', 0, 0, 0, tile('A'))
+      expect(mergeIsStale(dir)).toBe(true)
+
+      mergePyramids(dir)
+      expect(mergeIsStale(dir)).toBe(false)
+
+      later(join(dir, 'a', 'tiles.json'))
+      expect(mergeIsStale(dir)).toBe(true)
+    })
+
+    test('is stale when index.json moves, as when a feed joins', () => {
+      index([feed('a', [0, 0, 1, 1])])
+      put('a', 0, 0, 0, tile('A'))
+      mergePyramids(dir)
+
+      later(join(dir, 'index.json'))
+      expect(mergeIsStale(dir)).toBe(true)
+    })
+
+    test('retries a merge that left failed tiles', () => {
+      index([feed('a', [0, 0, 1, 1])])
+      put('a', 0, 0, 0, new Uint8Array([0xff, 0xff, 0xff]))
+      const [tally] = mergePyramids(dir)
+      expect(tally.failed).toBeGreaterThan(0)
+      expect(mergeIsStale(dir)).toBe(true)
+    })
   })
 })

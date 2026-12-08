@@ -3,7 +3,7 @@
  * single source, next to the per-feed pyramids they are made from. Rebuilds
  * only the tiles whose inputs changed since the last run.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'fs'
 import { basename, dirname, join } from 'path'
 import { mergeTiles } from './merge-tiles'
 
@@ -136,15 +136,46 @@ export type MergeTally = { tier: TierName; feeds: number; tiles: number; written
 
 const TIER_NAMES: Record<TierName, string> = { local: 'Local transit', intercity: 'Intercity rail' }
 
+function planLive(tilesDir: string): { index: IndexEntry[]; plan: MergePlan } {
+  const index = readJson<IndexEntry[]>(join(tilesDir, 'index.json')) ?? []
+  return { index, plan: planMerge(index, feed => readJson<{ modes?: unknown }>(join(tilesDir, feed, 'style.json'))?.modes) }
+}
+
+const mtime = (path: string) => {
+  try {
+    return statSync(path).mtimeMs
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether any merged pyramid is older than the live pyramids it is made from.
+ * A merged `tiles.json` carries the start of the run that wrote it as its
+ * mtime, and a failed run leaves it at the epoch so the next check retries.
+ */
+export function mergeIsStale(tilesDir: string): boolean {
+  const { plan } = planLive(tilesDir)
+  const index = mtime(join(tilesDir, 'index.json')) ?? 0
+  return plan.tiers.some(tier => {
+    const merged = mtime(join(tilesDir, tier.dir, 'tiles.json'))
+    if (!tier.feeds.length) return existsSync(join(tilesDir, tier.dir))
+    if (merged === undefined || merged < index) return true
+    return tier.feeds.some(feed =>
+      ['tiles.json', 'style.json'].some(file => (mtime(join(tilesDir, feed, file)) ?? 0) > merged),
+    )
+  })
+}
+
 /** Brings every merged pyramid under `tilesDir` up to date with the live pyramids that `index.json` lists. */
 export function mergePyramids(tilesDir: string, log: (line: string) => void = () => {}): MergeTally[] {
-  const index = readJson<IndexEntry[]>(join(tilesDir, 'index.json')) ?? []
-  const plan = planMerge(index, feed => readJson<{ modes?: unknown }>(join(tilesDir, feed, 'style.json'))?.modes)
+  const { index, plan } = planLive(tilesDir)
   for (const { feed, reason } of plan.left) log(`${feed}: own pyramid (${reason})`)
   return plan.tiers.map(tier => mergeTier(tilesDir, index, tier, log))
 }
 
 function mergeTier(tilesDir: string, index: IndexEntry[], plan: TierPlan, log: (line: string) => void): MergeTally {
+  const started = new Date()
   const out = join(tilesDir, plan.dir)
   const tally: MergeTally = { tier: plan.name, feeds: plan.feeds.length, tiles: 0, written: 0, removed: 0, failed: 0, version: '' }
   if (!plan.feeds.length) {
@@ -186,6 +217,8 @@ function mergeTier(tilesDir: string, index: IndexEntry[], plan: TierPlan, log: (
   }
   replace(join(out, 'style.json'), JSON.stringify({ modes: plan.modes ?? {} }))
   replace(tilesPath, JSON.stringify(tileJson))
+  const asOf = tally.failed ? new Date(0) : started
+  utimesSync(tilesPath, asOf, asOf)
   return tally
 }
 

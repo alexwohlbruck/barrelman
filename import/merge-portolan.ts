@@ -3,14 +3,16 @@
  * pyramids a map draws city systems and intercity rail from. Rewrites only
  * tiles whose inputs changed.
  *
- *   bun run import/merge-portolan.ts [--dir <tiles dir>]
+ *   bun run import/merge-portolan.ts [--dir <tiles dir>] [--if-stale]
  *
  * portolan-sync and elevate-portolan run it after they change the pyramids.
+ * `--if-stale` exits at once when no live pyramid changed since the last
+ * merge; the hourly schedule uses it to catch builds made outside those two.
  */
 import { join } from 'path'
 import { resolvePortolanTilesDir } from '../src/config/portolan'
 import { argValue } from '../src/lib/cli-args'
-import { mergePyramids } from '../src/lib/portolan/merged-pyramid'
+import { mergeIsStale, mergePyramids } from '../src/lib/portolan/merged-pyramid'
 
 export function liveTilesDir(): string {
   const workspace = process.env.PORTOLAN_WORKSPACE
@@ -31,6 +33,11 @@ export function mergeLive(dir = liveTilesDir()): boolean {
 }
 
 if (import.meta.main) {
-  const dir = argValue(process.argv.slice(2), 'dir')
-  process.exit(mergeLive(dir ?? undefined) ? 0 : 1)
+  const argv = process.argv.slice(2)
+  const dir = argValue(argv, 'dir') ?? liveTilesDir()
+  if (argv.includes('--if-stale') && !mergeIsStale(dir)) {
+    console.log('Merged pyramids are up to date')
+    process.exit(0)
+  }
+  process.exit(mergeLive(dir) ? 0 : 1)
 }
