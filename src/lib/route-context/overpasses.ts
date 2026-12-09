@@ -53,8 +53,13 @@ export function wayLevel(tags: { layer?: string; bridge?: string; tunnel?: strin
   return 0
 }
 
-function atVertex(line: LonLat[], point: LonLat): boolean {
-  return line.some(v => haversine(v, point) <= JUNCTION_METERS)
+function atVertex(line: LonLat[], point: LonLat, from = 0, to = line.length - 1): boolean {
+  const start = Math.max(0, from)
+  const end = Math.min(line.length - 1, to)
+  for (let i = start; i <= end; i++) {
+    if (haversine(line[i], point) <= JUNCTION_METERS) return true
+  }
+  return false
 }
 
 export interface StructureCrossing {
@@ -74,7 +79,7 @@ export function structureCrossings(path: RoutePath, structures: Structure[]): St
     if (!kind) continue
     for (const c of crossings(path, s.coordinates, s.firstSegment, s.lastSegment)) {
       if (c.angle < MIN_ANGLE_DEG) continue
-      if (atVertex(s.coordinates, c.coordinate) && atVertex(path.coordinates, c.coordinate)) continue
+      if (atVertex(s.coordinates, c.coordinate) && atVertex(path.coordinates, c.coordinate, s.firstSegment, s.lastSegment + 1)) continue
       out.push({ distance: c.distance, kind, level: wayLevel(s.tags), osmId: s.osmId, ...(s.tags.name && { name: s.tags.name }) })
     }
   }

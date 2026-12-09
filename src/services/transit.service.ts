@@ -11,6 +11,7 @@ import { exactCall, fits, refineTime, staticTripId, type LiveFeed } from '../lib
 import { runStart } from '../lib/rt-normalize/untracked-runs'
 import { liveCalls } from './rt-normalize.service'
 import { db } from '../db'
+import { interchangeableRoutesCache } from '../lib/cache'
 import { haversine } from './route.service'
 import { sql, type SQL } from 'drizzle-orm'
 import {
@@ -43,7 +44,7 @@ export interface TransitRouteRequest {
   arriveBy?: boolean
   /** Number of itinerary alternatives to return */
   numItineraries?: number
-  /** Search window in minutes */
+  /** Search window in seconds (MOTIS default when omitted) */
   searchWindow?: number
   /** Transit modes to include */
   transitModes?: TransitMode[]
@@ -1285,13 +1286,16 @@ export async function getIntermodalRoute(
 
   const result = await plan(request, fetchFn)
   const padSeconds = (request.additionalTransferTime ?? DEFAULT_TRANSFER_PAD_MIN) * 60
-  const outOfSystem = await relocateOutOfSystemTransfers(result.itineraries, padSeconds, fetchFn)
+  // Drop excluded feeds before transfer relocation so we don't fetch trips or
+  // transfers for itineraries that will be discarded anyway.
+  const servable = await withoutExcludedFeeds(result.itineraries)
+  const outOfSystem = await relocateOutOfSystemTransfers(servable, padSeconds, fetchFn)
     .catch((err) => {
       console.warn(`[transit] transfer relocation: ${(err as Error).message}`)
       return new Map<TransitItinerary, OutOfSystem>()
     })
   result.itineraries = rankItineraries(
-    await withoutExcludedFeeds(result.itineraries),
+    servable,
     request.numItineraries ?? 5,
     request.arriveBy,
     outOfSystem,
@@ -1299,11 +1303,14 @@ export async function getIntermodalRoute(
 
   await refineLiveLegs(result).catch((err) => console.warn(`[transit] exact live times: ${(err as Error).message}`))
 
-  // Attach the full set of interchangeable lines to each transit leg, so the
-  // rider sees every train that runs the segment directly — independent of
-  // which ones MOTIS's time-optimal search happened to surface.
-  await enrichInterchangeableRoutes(result.itineraries)
-  await enrichDirectionLabels(result.itineraries).catch(() => {})
+  // Attribution only depends on which feeds survived; run it alongside the
+  // enrichment stages. Station guidance reads interchangeableRoutes and
+  // directionLabel, so those two run in parallel before guidance.
+  const attribution = itineraryAttribution(result.itineraries)
+  await Promise.all([
+    enrichInterchangeableRoutes(result.itineraries),
+    enrichDirectionLabels(result.itineraries).catch(() => {}),
+  ])
   await enrichStationGuidance(result.itineraries, {
     profile: request.wheelchair ? 'wheelchair' : 'foot',
     walkMps: WALK_MPS,
@@ -1312,7 +1319,7 @@ export async function getIntermodalRoute(
   }).catch((err) => console.warn(`[transit] station guidance: ${(err as Error).message}`))
   for (const it of result.itineraries) settleTransferWalks(it, padSeconds)
 
-  result.attribution = await itineraryAttribution(result.itineraries)
+  result.attribution = await attribution
   if (!result.itineraries.length) {
     result.warnings = noItineraryWarnings(plan !== planFromCoordinates, await motisStreetRouting())
   }
@@ -1405,6 +1412,35 @@ function itineraryAttribution(itineraries: TransitItinerary[]): Promise<FeedAttr
     }
   }
   return attributionFor(feedIds, agencies)
+}
+
+/**
+ * Lightweight MOTIS-only warm-up query: exercises MOTIS's timetable and RAPTOR
+ * search structures without running live GTFS-RT refinement, transfer
+ * relocation, station guidance, or Postgres enrichment that would be discarded.
+ */
+export async function warmTransitSearch(
+  request: IntermodalRouteRequest,
+  fetchFn: FetchFn = globalThis.fetch,
+): Promise<void> {
+  const walkOnly =
+    !request.directModes?.length &&
+    (request.preTransitModes ?? ['WALK']).every((m) => m === 'WALK') &&
+    (request.postTransitModes ?? ['WALK']).every((m) => m === 'WALK')
+
+  if (walkOnly) {
+    const [origins, dests] = await Promise.all([
+      stopsWithin(request.from, walkRadius(request.maxPreTransitTime)),
+      stopsWithin(request.to, walkRadius(request.maxPostTransitTime)),
+    ])
+    if (!origins.length || !dests.length) return
+    await searchBetween(request, fetchFn, {
+      fromOffsets: walkOffsets(origins, request.from),
+      toOffsets: walkOffsets(dests, request.to),
+    })
+  } else {
+    await planFromCoordinates(request, fetchFn)
+  }
 }
 
 /**
@@ -1757,20 +1793,44 @@ function splitMotisStopId(motisId: string): { feedId: string; stopId: string } {
  * that skips either endpoint (or a route that branches away mid-segment) simply
  * has no pattern containing the run, so it is excluded.
  */
-export async function getRoutesForStopSequence(
-  feedId: string,
-  rawStopIds: string[],
-): Promise<InterchangeableRoute[]> {
-  if (rawStopIds.length < 2) return []
+/** Normalise a sequence of raw stop ids using a stop→parent map, dropping consecutive duplicates. */
+function normaliseStopSequence(rawStopIds: string[], normMap: Map<string, string>): string | null {
+  const seq: string[] = []
+  for (const id of rawStopIds) {
+    const n = normMap.get(id) ?? id
+    if (seq[seq.length - 1] !== n) seq.push(n)
+  }
+  // A comma in an id would make the delimiter ambiguous (it can't, for sane
+  // GTFS, but guard symmetrically with the pattern derivation).
+  if (seq.length < 2 || seq.some((n) => n.includes(','))) return null
+  return `,${seq.join(',')},`
+}
 
-  // Normalise each distinct leg stop to its parent station. The id list is a
-  // variable-length IN, so it is built from one parametrized fragment per entry
-  // rather than by quoting — `sql.join` keeps each value a bind parameter.
-  const uniq = [...new Set(rawStopIds)]
-  const inList = sql.join(
-    uniq.map((s) => sql`${s}`),
-    sql`, `,
-  )
+function mapInterchangeableRow(row: any): InterchangeableRoute {
+  return {
+    routeId: row.route_id,
+    shortName: row.route_short_name ?? undefined,
+    longName: row.route_long_name ?? undefined,
+    routeType: row.route_type ?? undefined,
+    color: row.route_color ?? undefined,
+    textColor: row.route_text_color ?? undefined,
+  }
+}
+
+/**
+ * Batch-resolve interchangeable routes for many stop sequences within one feed
+ * in at most two DB queries (one parent-station lookup + one pattern scan),
+ * instead of two queries per leg.
+ */
+async function getRoutesForStopSequencesBatch(
+  feedId: string,
+  entries: Array<{ key: string; rawIds: string[] }>,
+): Promise<Map<string, InterchangeableRoute[]>> {
+  const out = new Map<string, InterchangeableRoute[]>()
+  if (!entries.length) return out
+
+  const uniqStops = [...new Set(entries.flatMap((e) => e.rawIds))]
+  const inList = sql.join(uniqStops.map((s) => sql`${s}`), sql`, `)
   const normRows = await db.execute(sql`
     SELECT stop_id, COALESCE(NULLIF(parent_station, ''), stop_id) AS norm
     FROM gtfs_stops
@@ -1779,35 +1839,62 @@ export async function getRoutesForStopSequence(
   const normMap = new Map<string, string>()
   for (const r of normRows as any[]) normMap.set(r.stop_id, r.norm)
 
-  const seq: string[] = []
-  for (const id of rawStopIds) {
-    const n = normMap.get(id) ?? id
-    if (seq[seq.length - 1] !== n) seq.push(n) // drop consecutive dups
+  const needleToKeys = new Map<string, string[]>()
+  for (const { key, rawIds } of entries) {
+    const needle = normaliseStopSequence(rawIds, normMap)
+    if (!needle) {
+      out.set(key, [])
+      continue
+    }
+    const list = needleToKeys.get(needle)
+    if (list) list.push(key)
+    else needleToKeys.set(needle, [key])
   }
-  // A comma in an id would make the delimiter ambiguous (it can't, for sane
-  // GTFS, but guard symmetrically with the pattern derivation).
-  if (seq.length < 2 || seq.some((n) => n.includes(','))) return []
-  const needle = `,${seq.join(',')},`
 
+  const needles = [...needleToKeys.keys()]
+  if (!needles.length) return out
+
+  const needleValues = sql.join(needles.map((n) => sql`(${n}::text)`), sql`, `)
   const rows = await db.execute(sql`
     SELECT DISTINCT
+      q.needle,
       r.route_id, r.route_short_name, r.route_long_name,
       r.route_type, r.route_color, r.route_text_color
-    FROM gtfs_trip_patterns p
-    JOIN gtfs_routes r ON r.feed_id = p.feed_id AND r.route_id = p.route_id
-    WHERE p.feed_id = ${feedId}
-      AND strpos(p.stop_seq, ${needle}) > 0
-    ORDER BY r.route_type, r.route_short_name
+    FROM (VALUES ${needleValues}) AS q(needle)
+    JOIN gtfs_trip_patterns p
+      ON p.feed_id = ${feedId} AND strpos(p.stop_seq, q.needle) > 0
+    JOIN gtfs_routes r
+      ON r.feed_id = p.feed_id AND r.route_id = p.route_id
+    ORDER BY q.needle, r.route_type, r.route_short_name
   `)
 
-  return (rows as any[]).map((row) => ({
-    routeId: row.route_id,
-    shortName: row.route_short_name ?? undefined,
-    longName: row.route_long_name ?? undefined,
-    routeType: row.route_type ?? undefined,
-    color: row.route_color ?? undefined,
-    textColor: row.route_text_color ?? undefined,
-  }))
+  const byNeedle = new Map<string, InterchangeableRoute[]>()
+  for (const row of rows as any[]) {
+    const list = byNeedle.get(row.needle)
+    const mapped = mapInterchangeableRow(row)
+    if (list) list.push(mapped)
+    else byNeedle.set(row.needle, [mapped])
+  }
+
+  for (const [needle, keys] of needleToKeys) {
+    const routes = byNeedle.get(needle) ?? []
+    for (const key of keys) out.set(key, routes)
+  }
+  return out
+}
+
+export async function getRoutesForStopSequence(
+  feedId: string,
+  rawStopIds: string[],
+): Promise<InterchangeableRoute[]> {
+  if (rawStopIds.length < 2) return []
+  const key = `${feedId}|${rawStopIds.join(',')}`
+  const cached = interchangeableRoutesCache.get(key) as InterchangeableRoute[] | undefined
+  if (cached) return cached
+  const map = await getRoutesForStopSequencesBatch(feedId, [{ key, rawIds: rawStopIds }])
+  const routes = map.get(key) ?? []
+  interchangeableRoutesCache.set(key, routes)
+  return routes
 }
 
 /** Ensure the leg's own (planned) route is in its interchangeable set. The GTFS
@@ -1836,12 +1923,12 @@ function withSelfRoute(routes: InterchangeableRoute[], leg: TransitLeg): Interch
 /**
  * Annotate each transit leg with the full set of interchangeable routes that
  * run its board→…→alight sequence directly. Mutates the legs in place;
- * memoised per call so repeated sequences across itineraries hit the DB once,
- * and resilient — any failure leaves the leg unenriched (old behaviour).
+ * checks the process LRU cache first, batches remaining sequences per feed so
+ * each feed hits the DB at most twice regardless of itinerary count, and stays
+ * resilient — any failure leaves the leg unenriched.
  */
 async function enrichInterchangeableRoutes(itineraries: TransitItinerary[]): Promise<void> {
-  const cache = new Map<string, Promise<InterchangeableRoute[]>>()
-  const tasks: Promise<void>[] = []
+  const legsByKey = new Map<string, { feedId: string; rawIds: string[]; legs: TransitLeg[] }>()
 
   for (const it of itineraries) {
     for (const leg of it.legs) {
@@ -1856,21 +1943,48 @@ async function enrichInterchangeableRoutes(itineraries: TransitItinerary[]): Pro
       if (!feedId || parsed.some((p) => p.feedId !== feedId)) continue
       const rawIds = parsed.map((p) => p.stopId)
       const key = `${feedId}|${rawIds.join(',')}`
-      let pending = cache.get(key)
-      if (!pending) {
-        pending = getRoutesForStopSequence(feedId, rawIds).catch(() => [])
-        cache.set(key, pending)
-      }
-      tasks.push(
-        pending.then((routes) => {
-          const merged = withSelfRoute(routes, leg)
-          if (merged.length >= 2) leg.interchangeableRoutes = merged
-        }),
-      )
+      const existing = legsByKey.get(key)
+      if (existing) existing.legs.push(leg)
+      else legsByKey.set(key, { feedId, rawIds, legs: [leg] })
     }
   }
 
-  await Promise.all(tasks)
+  const apply = (legs: TransitLeg[], routes: InterchangeableRoute[]) => {
+    for (const leg of legs) {
+      const merged = withSelfRoute(routes, leg)
+      if (merged.length >= 2) leg.interchangeableRoutes = merged
+    }
+  }
+
+  const uncachedByFeed = new Map<string, Array<{ key: string; rawIds: string[]; legs: TransitLeg[] }>>()
+  for (const [key, entry] of legsByKey) {
+    const cached = interchangeableRoutesCache.get(key) as InterchangeableRoute[] | undefined
+    if (cached) {
+      apply(entry.legs, cached)
+      continue
+    }
+    const list = uncachedByFeed.get(entry.feedId)
+    const item = { key, ...entry }
+    if (list) list.push(item)
+    else uncachedByFeed.set(entry.feedId, [item])
+  }
+
+  if (!uncachedByFeed.size) return
+
+  await Promise.all(
+    [...uncachedByFeed.entries()].map(async ([feedId, items]) => {
+      try {
+        const resolved = await getRoutesForStopSequencesBatch(feedId, items)
+        for (const item of items) {
+          const routes = resolved.get(item.key) ?? []
+          interchangeableRoutesCache.set(item.key, routes)
+          apply(item.legs, routes)
+        }
+      } catch {
+        // Leave legs unenriched on transient DB failure; do not cache failures.
+      }
+    }),
+  )
 }
 
 /** A MOTIS trip's every stop and its whole shape; null when MOTIS can't say. */

@@ -120,6 +120,6 @@ run('route context queries', () => {
   test('edge nodes are the tagged ones the route runs through', async () => {
     const along = routePath([[-80.6, 34.5], [-80.6, 34.501]])
     const nodes = await source.edgeNodes(routePieces(along, 150), toleranceDegrees(1.5, 34.5))
-    expect(nodes).toEqual([{ tags: { railway: 'subway_entrance', name: '125 St', ref: 'B' }, coordinate: [-80.6, 34.5005] }])
+    expect(nodes).toEqual([{ tags: { railway: 'subway_entrance', name: '125 St', ref: 'B' }, coordinate: [-80.6, 34.5005], pieces: [0] }])
   })
 })

@@ -215,6 +215,15 @@ describe('MOTIS memory in the config', () => {
     expect(await generateMotisConfig({ threads: 8 })).toContain('server:\n  n_threads: 8\n')
     expect(await generateMotisConfig()).not.toContain('n_threads')
   })
+
+  test('defaults to 60 days and 7-minute transfer footpaths', async () => {
+    resolved = { isGlobal: true, boxes: [] }
+    feedRows = [{ feed_id: '5', rt_urls: [] }]
+    const yaml = await generateMotisConfig()
+    expect(yaml).toContain('  num_days: 60\n')
+    expect(yaml).toContain('  max_footpath_length: 7\n')
+    feedRows = []
+  })
 })
 
 describe('the licence policy in the MOTIS config', () => {

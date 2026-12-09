@@ -276,35 +276,60 @@ export async function getRouteHazards(request: RouteHazardsRequest, source: Haza
     })
   }
 
+  /** Merge matched piece indexes into disjoint contiguous [firstSegment, lastSegment] ranges. */
+  const segmentRangesOf = (indices: number[]): Array<[number, number]> => {
+    const intervals: Array<[number, number]> = []
+    for (const i of indices) {
+      const piece = pieces[i]
+      if (piece) intervals.push([piece.firstSegment, piece.lastSegment])
+    }
+    if (intervals.length <= 1) return intervals
+    intervals.sort((a, b) => a[0] - b[0])
+    const merged: Array<[number, number]> = [intervals[0]]
+    for (let i = 1; i < intervals.length; i++) {
+      const prev = merged[merged.length - 1]
+      const cur = intervals[i]
+      if (cur[0] <= prev[1] + 1) prev[1] = Math.max(prev[1], cur[1])
+      else merged.push(cur)
+    }
+    return merged
+  }
+
   for (const way of wayRows) {
-    const segments = [...segmentsOf(way.pieces)]
-    if (segments.length === 0) continue
-    const first = Math.min(...segments)
-    const last = Math.max(...segments)
-    const from = path.cumulative[first]
-    const to = path.cumulative[last + 1] ?? path.length
+    const ranges = segmentRangesOf(way.pieces)
+    if (ranges.length === 0) continue
     const kinds = wayHazards(way.tags).filter(h => wanted(h.kind))
     const tram = wanted('tram_crossing') && isCrossableTram(way.tags)
     if (kinds.length === 0 && !tram) continue
-    const along = runsAlong(path, way.coordinates, from, to)
-    const runs = way.tags.railway === 'tram' ? along.filter(r => r.to - r.from >= TRAM_RIDE_METERS) : along
-    for (const run of runs) {
-      for (const h of kinds) {
-        hazards.push({
-          kind: h.kind,
-          distance: round1(run.from),
-          endDistance: round1(run.to),
-          coordinate: path.at(run.from),
-          osm: `way/${way.osmId}`,
-          ...(h.detail && { detail: h.detail }),
-        })
+    // Evaluate each disjoint matched range separately so a loop or out-and-back
+    // route doesn't sample kilometres of unrelated middle route at 5 m steps.
+    const runs: Array<{ from: number; to: number }> = []
+    for (const [first, last] of ranges) {
+      const from = path.cumulative[first]
+      const to = path.cumulative[last + 1] ?? path.length
+      const along = runsAlong(path, way.coordinates, from, to)
+      const kept = way.tags.railway === 'tram' ? along.filter(r => r.to - r.from >= TRAM_RIDE_METERS) : along
+      for (const run of kept) {
+        runs.push(run)
+        for (const h of kinds) {
+          hazards.push({
+            kind: h.kind,
+            distance: round1(run.from),
+            endDistance: round1(run.to),
+            coordinate: path.at(run.from),
+            osm: `way/${way.osmId}`,
+            ...(h.detail && { detail: h.detail }),
+          })
+        }
       }
     }
     if (tram) {
-      for (const c of crossings(path, way.coordinates, first, last)) {
-        if (c.angle >= SHALLOW_TRAM_DEG) continue
-        if (runs.some(r => c.distance >= r.from - JOIN_METERS && c.distance <= r.to + JOIN_METERS)) continue
-        hazards.push({ kind: 'tram_crossing', distance: round1(c.distance), coordinate: c.coordinate, osm: `way/${way.osmId}`, detail: String(Math.round(c.angle)) })
+      for (const [first, last] of ranges) {
+        for (const c of crossings(path, way.coordinates, first, last)) {
+          if (c.angle >= SHALLOW_TRAM_DEG) continue
+          if (runs.some(r => c.distance >= r.from - JOIN_METERS && c.distance <= r.to + JOIN_METERS)) continue
+          hazards.push({ kind: 'tram_crossing', distance: round1(c.distance), coordinate: c.coordinate, osm: `way/${way.osmId}`, detail: String(Math.round(c.angle)) })
+        }
       }
     }
   }

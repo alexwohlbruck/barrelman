@@ -108,16 +108,31 @@ export interface NameableSegment {
 /** Splits segments where a named stretch starts or ends inside one, and names the parts it covers. */
 export function nameSegments<T extends NameableSegment>(segments: T[], stretches: StreetStretch[]): T[] {
   if (!stretches.length) return segments
+  const sortedStretches = stretches.slice().sort((a, b) => a.startDistance - b.startDistance)
   const out: T[] = []
+  let startCursor = 0
   for (const segment of segments) {
+    while (startCursor < sortedStretches.length && sortedStretches[startCursor].endDistance < segment.startDistance) {
+      startCursor++
+    }
+    const overlap: StreetStretch[] = []
     const cuts = [segment.startDistance, segment.endDistance]
-    for (const s of stretches)
-      for (const d of [s.startDistance, s.endDistance]) if (d > segment.startDistance && d < segment.endDistance) cuts.push(d)
+    for (let j = startCursor; j < sortedStretches.length && sortedStretches[j].startDistance <= segment.endDistance; j++) {
+      const s = sortedStretches[j]
+      if (s.endDistance < segment.startDistance) continue
+      overlap.push(s)
+      if (s.startDistance > segment.startDistance && s.startDistance < segment.endDistance) cuts.push(s.startDistance)
+      if (s.endDistance > segment.startDistance && s.endDistance < segment.endDistance) cuts.push(s.endDistance)
+    }
+    if (!overlap.length) {
+      out.push(segment)
+      continue
+    }
     const sorted = [...new Set(cuts)].sort((a, b) => a - b)
     for (let i = 0; i < sorted.length - 1; i++) {
       const [startDistance, endDistance] = [sorted[i], sorted[i + 1]]
       const mid = (startDistance + endDistance) / 2
-      const stretch = stretches.find(s => s.startDistance <= mid && mid <= s.endDistance)
+      const stretch = overlap.find(s => s.startDistance <= mid && mid <= s.endDistance)
       out.push({
         ...segment,
         startDistance,

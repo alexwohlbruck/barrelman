@@ -1,7 +1,7 @@
 /** What guidance can say about each edge of a walking or cycling route, from the tags of the ways it runs and the nodes it passes. */
 import { STREETS, type DrivingSide } from '../lanes/cross-section'
 import { drivingSideFor } from '../lanes/driving-side'
-import { distanceAlong } from '../lanes/lane-geometry'
+import { distancesAlong } from '../lanes/lane-geometry'
 import type { LonLat, RoutePath } from '../route-hazards/route-path'
 import type { CrossingSpan } from './crossing-names'
 
@@ -73,8 +73,16 @@ const first = (...values: (string | undefined)[]) => values.find(v => v != null)
 const opposite = (side: DrivingSide): DrivingSide => (side === 'left' ? 'right' : 'left')
 
 function detailAt(entries: unknown[] | undefined, index: number): unknown {
-  for (const e of entries ?? []) {
-    if (Array.isArray(e) && e[0] <= index && index < e[1]) return e[2]
+  if (!entries?.length) return undefined
+  let lo = 0
+  let hi = entries.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const e = entries[mid]
+    if (!Array.isArray(e)) return undefined
+    if (index < e[0]) hi = mid - 1
+    else if (index >= e[1]) lo = mid + 1
+    else return e[2]
   }
   return undefined
 }
@@ -156,7 +164,8 @@ export function cyclewaySide(tags: Tags, along: boolean, drivingSide: DrivingSid
 /** Whether the route runs a way's stretch in the direction of its nodes. */
 export function runsAlong(way: LonLat[], path: RoutePath, from: number, to: number): boolean {
   const inset = Math.min(1, (to - from) / 4)
-  return distanceAlong(way, path.at(to - inset)) >= distanceAlong(way, path.at(from + inset))
+  const [startAlong, endAlong] = distancesAlong(way, [path.at(from + inset), path.at(to - inset)])
+  return endAlong >= startAlong
 }
 
 export function wayStretches(ways: RouteWay[], records: Map<number, WayRecord>, path: RoutePath): EdgeTagStretch[] {
@@ -213,21 +222,53 @@ export function tagEdgeSegments<T extends { startDistance: number; endDistance: 
   stretches: EdgeTagStretch[],
   marks: EdgeTagMark[],
 ): (T & EdgeTags)[] {
-  if (!stretches.length && !marks.length) return segments
+  if ((!stretches.length && !marks.length) || !segments.length) return segments
   const marked = new Map<number, EdgeTags>()
   for (const { distance, ...tags } of marks) {
+    // Binary search for the segment whose startDistance is closest to `distance`.
+    let lo = 0
+    let hi = segments.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (segments[mid].startDistance < distance) lo = mid + 1
+      else hi = mid
+    }
     let best = -1
-    for (let i = 0; i < segments.length; i++) {
-      const off = Math.abs(segments[i].startDistance - distance)
-      if (off <= MARK_METERS && (best < 0 || off < Math.abs(segments[best].startDistance - distance))) best = i
+    let bestOff = MARK_METERS + 1
+    for (const idx of [lo - 1, lo]) {
+      if (idx < 0 || idx >= segments.length) continue
+      const off = Math.abs(segments[idx].startDistance - distance)
+      if (off <= MARK_METERS && off < bestOff) {
+        best = idx
+        bestOff = off
+      }
     }
     if (best >= 0) marked.set(best, { ...marked.get(best), ...tags })
   }
+
+  // Sweep stretches in startDistance order, keeping an active list of stretches
+  // whose endDistance hasn't fallen behind the current segment's midpoint.
+  const sortedStretches = stretches.slice().sort((a, b) => a.startDistance - b.startDistance)
+  let nextStretch = 0
+  const active: Array<{ endDistance: number; tags: EdgeTags }> = []
+
   return segments.map((seg, i) => {
     const mid = (seg.startDistance + seg.endDistance) / 2
-    const over = stretches.filter(s => s.startDistance - 0.1 <= mid && mid <= s.endDistance + 0.1)
+    while (nextStretch < sortedStretches.length && sortedStretches[nextStretch].startDistance - 0.1 <= mid) {
+      const { startDistance: _s, endDistance, ...tags } = sortedStretches[nextStretch++]
+      if (endDistance + 0.1 >= mid) active.push({ endDistance, tags })
+    }
+    let write = 0
+    for (let k = 0; k < active.length; k++) {
+      if (active[k].endDistance + 0.1 >= mid) active[write++] = active[k]
+    }
+    active.length = write
+
     const mark = marked.get(i)
-    if (!over.length && !mark) return seg
-    return Object.assign({ ...seg }, ...over.map(({ startDistance, endDistance, ...tags }) => tags), mark)
+    if (!active.length && !mark) return seg
+    const out: T & EdgeTags = { ...seg }
+    for (const a of active) Object.assign(out, a.tags)
+    if (mark) Object.assign(out, mark)
+    return out
   })
 }

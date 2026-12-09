@@ -62,11 +62,23 @@ describe('getRouteContext', () => {
     expect(edgeTags).toEqual([{ startDistance: 0, endDistance: 600, cyclewaySide: 'left' }])
   })
 
+  test('reuses edgeWays tags for overpass levels on foot and bike instead of querying wayLevels', async () => {
+    const bridge = { osmId: 9, firstSegment: 0, lastSegment: 1, tags: { highway: 'primary', bridge: 'yes' }, coordinates: [at(150, -50), at(150, 50)] }
+    const details = { osm_way_id: [[0, 2, 42]], road_environment: [[0, 2, 'road']] }
+    const s = source({
+      structures: async () => [bridge],
+      edgeWays: async () => new Map([[42, { tags: { highway: 'footway', layer: '1' } }]]),
+    })
+    const { overpasses } = await getRouteContext({ coordinates, distances, details, profile: 'foot' }, s)
+    expect(overpasses).toEqual([])
+    expect(s.asked).not.toContain('wayLevels')
+  })
+
   test('a push button on the signal mid-crossing marks that crossing alone', async () => {
     const details = { crossing: [[0, 1, 'traffic_signals'], [1, 2, 'missing']] }
     const short = [at(0), at(20), at(300)]
     const { edgeTags } = await getRouteContext({ coordinates: short, distances: [0, 20, 300], details, profile: 'foot' }, source({
-      edgeNodes: async () => [{ tags: { highway: 'traffic_signals', button_operated: 'yes' }, coordinate: at(10, 0.5) }],
+      edgeNodes: async () => [{ tags: { highway: 'traffic_signals', button_operated: 'yes' }, coordinate: at(10, 0.5), pieces: [0] }],
     }))
     expect(edgeTags).toEqual([{ startDistance: 0, endDistance: 20, buttonOperated: true }])
   })

@@ -69,6 +69,16 @@ describe('sidewalk street names', () => {
     const { paths } = await getEnrichedRoute(request, fetchFn, lookup, nothing)
     expect(paths[0].edge_segments.map(s => [s.osmWayId, s.streetName, s.streetNameSource])).toEqual([[42, 'W 3rd St', 'geometry']])
   })
+  test('skips sidewalk street-name lookup on car routes with only road classes', async () => {
+    const coordinates = [[-73.99, 40.74, 10], [-73.9888, 40.74, 10]]
+    const fetchFn: FetchFn = async url => url.endsWith('/info')
+      ? Response.json({ encoded_values: { osm_way_id: [] } })
+      : Response.json({ paths: [{ points: { coordinates }, details: { osm_way_id: [[0, 1, 42]], road_class: [[0, 1, 'primary']] } }] })
+    let called = false
+    const lookup = async () => { called = true; return new Map() }
+    await getEnrichedRoute(request, fetchFn, lookup, nothing)
+    expect(called).toBe(false)
+  })
 })
 
 describe('route context', () => {
