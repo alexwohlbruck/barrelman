@@ -10,11 +10,18 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.71] - 2026-12-09
 
 ### Changed
 
 * Tile serving negotiates Brotli alongside gzip across Martin proxy tiles, Portolan tiles, landmark tiles/models and bridge-mesh indexes, forwards Martin's Brotli or gzip bytes untouched, requests uncompressed tiles from Martin before splicing `?decks=1` meshes (compressing once on the way out), preserves empty `204` responses from Martin, and adds `ETag` / `Vary: Accept-Encoding` to landmark tiles and bridge indexes.
 * Detail tile layers drop redundant per-feature string `id` properties where native MVT `fid` is already served, omit absent tags as `NULL` instead of empty strings, filter non-surface parking lots in SQL, raise `object_lines` to `minzoom: 16`, store `woods` as bounding envelopes, and bound `buildings_3d.group_id` while omitting `render_min_height = 0`.
+
+## [0.10.70] - 2026-12-09
+
+
+### Changed
+
 * Transit routing runs its post-search enrichment (interchangeable routes, direction labels and feed attribution) in parallel, batches and caches interchangeable-route lookups per feed, and uses a lightweight MOTIS-only warm-up query instead of the full itinerary pipeline. MOTIS config generation now defaults to 60 timetable days and 7-minute transfer footpaths to keep the transfer graph compact and cache-resident.
 * Directions (`/route`, `/route/hazards`, `/route/lanes`) reuse precomputed route polylines, share OSM way tags between edge-tagging and overpass checks, skip sidewalk-name lookups on car-only routes, scope edge-node and hazard matching to matched route pieces, and replace quadratic segment/lane sweeps with linear passes.
 * "Build Road Markings" builds several blocks at a time and carries on where it left off when stopped, so the whole US takes most of a day rather than several; `ROAD_MARKINGS_WORKERS` sets how many.
