@@ -16,6 +16,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import Elysia from 'elysia'
 import { cors } from '@elysiajs/cors'
+import { brotliCompressSync, brotliDecompressSync } from 'node:zlib'
 import { createTileRoutes, tileUnits, type TileFetcher } from './tiles'
 import { TILE_BUNDLES, tileSourceCount } from '../config/tile-bundles'
 import { TILE_BUNDLE_CREDITS } from '../billing/plans'
@@ -88,27 +89,27 @@ describe('GET /tiles/:source/:z/:x/:y', () => {
     expect(body).toEqual(tileData)
   })
 
-  /**
-   * Martin gzips its tiles and `fetch()` silently decompresses them, so without
-   * this every tile left the API at roughly twice the size Martin produced.
-   */
-  test('gzips the tile when the caller accepts it, and says so', async () => {
+  test('compresses an uncompressed upstream tile with br when accepted, and gzip for gzip-only callers', async () => {
     const tileData = new Uint8Array(4096).fill(0x42)
     const mockFetch = mock<TileFetcher>(async () =>
       new Response(tileData, { status: 200, headers: { 'content-type': 'application/x-protobuf' } }),
     )
 
     const app = new Elysia().use(createTileRoutes({ fetchTile: mockFetch }))
-    const res = await app.handle(
+    const brRes = await app.handle(
       get('/tiles/basemap/10/500/300', { 'accept-encoding': 'gzip, deflate, br' }),
     )
+    expect(brRes.headers.get('content-encoding')).toBe('br')
+    expect(brRes.headers.get('vary')).toBe('Accept-Encoding')
+    const brSent = new Uint8Array(await brRes.arrayBuffer())
+    expect(brSent.byteLength).toBeLessThan(tileData.byteLength)
+    expect(new Uint8Array(brotliDecompressSync(brSent))).toEqual(tileData)
 
-    expect(res.headers.get('content-encoding')).toBe('gzip')
-    expect(res.headers.get('vary')).toBe('Accept-Encoding')
-
-    const sent = new Uint8Array(await res.arrayBuffer())
-    expect(sent.byteLength).toBeLessThan(tileData.byteLength)
-    expect(new Uint8Array(Bun.gunzipSync(sent))).toEqual(tileData)
+    const gzRes = await app.handle(
+      get('/tiles/basemap/10/500/300', { 'accept-encoding': 'gzip' }),
+    )
+    expect(gzRes.headers.get('content-encoding')).toBe('gzip')
+    expect(new Uint8Array(Bun.gunzipSync(new Uint8Array(await gzRes.arrayBuffer())))).toEqual(tileData)
   })
 
   test('sends the tile uncompressed to a caller that did not ask', async () => {
@@ -124,16 +125,48 @@ describe('GET /tiles/:source/:z/:x/:y', () => {
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(tileData)
   })
 
-  test("forwards Martin's gzip byte for byte rather than zipping it again", async () => {
+  test("forwards Martin's gzip byte for byte rather than recompressing, even when br is accepted", async () => {
     const zipped = Bun.gzipSync(new Uint8Array(4096).fill(0x1a))
     const mockFetch = mock<TileFetcher>(async () =>
       new Response(zipped, { status: 200, headers: { 'content-type': 'application/x-protobuf' } }),
     )
     const app = new Elysia().use(createTileRoutes({ fetchTile: mockFetch }))
-    const res = await app.handle(get('/tiles/basemap/10/500/300', { 'accept-encoding': 'gzip' }))
+    const res = await app.handle(get('/tiles/basemap/10/500/300', { 'accept-encoding': 'gzip, deflate, br' }))
 
     expect(res.headers.get('content-encoding')).toBe('gzip')
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(zipped)
+  })
+
+  test("forwards Martin's brotli byte for byte and decodes it when caller only accepts gzip", async () => {
+    const tileData = new Uint8Array(4096).fill(0x1a)
+    const brotlied = new Uint8Array(brotliCompressSync(tileData))
+    const mockFetch = mock<TileFetcher>(async () =>
+      new Response(brotlied, {
+        status: 200,
+        headers: { 'content-type': 'application/x-protobuf', 'content-encoding': 'br' },
+      }),
+    )
+    const app = new Elysia().use(createTileRoutes({ fetchTile: mockFetch }))
+
+    const pass = await app.handle(get('/tiles/detail/14/4825/6156', { 'accept-encoding': 'gzip, br' }))
+    expect(pass.headers.get('content-encoding')).toBe('br')
+    expect(new Uint8Array(await pass.arrayBuffer())).toEqual(brotlied)
+    expect(mockFetch.mock.calls[0][1]).toEqual({ acceptEncoding: 'br, gzip' })
+
+    const fallback = await app.handle(get('/tiles/detail/14/4825/6156', { 'accept-encoding': 'gzip' }))
+    expect(fallback.headers.get('content-encoding')).toBe('gzip')
+    expect(new Uint8Array(Bun.gunzipSync(new Uint8Array(await fallback.arrayBuffer())))).toEqual(tileData)
+  })
+
+  test('preserves empty 204 responses from Martin instead of gzipping zero bytes into 200', async () => {
+    const mockFetch = mock<TileFetcher>(async () => new Response(null, { status: 204 }))
+    const app = new Elysia().use(createTileRoutes({ fetchTile: mockFetch }))
+    const res = await app.handle(get('/tiles/detail/14/1/1', { 'accept-encoding': 'gzip, br' }))
+
+    expect(res.status).toBe(204)
+    expect(res.headers.get('content-encoding')).toBeNull()
+    expect(res.headers.get('vary')).toBe('Accept-Encoding')
+    expect((await res.arrayBuffer()).byteLength).toBe(0)
   })
 
   test("unzips Martin's gzip for a caller that cannot read it", async () => {
@@ -748,6 +781,19 @@ describe('portolan tile routes', () => {
       expect(res.status).toBe(204)
       expect(res.headers.get('etag')).toBeNull()
     })
+
+    test('compresses portolan tiles with br or gzip when accepted and revalidates per encoding', async () => {
+      const app = corsApp()
+      const brRes = await app.handle(get('/tiles/portolan/embark/8/66/100', { 'accept-encoding': 'gzip, br' }))
+      expect(brRes.status).toBe(200)
+      expect(brRes.headers.get('content-encoding')).toBe('br')
+      expect(new Uint8Array(brotliDecompressSync(new Uint8Array(await brRes.arrayBuffer())))).toEqual(TILE_BYTES)
+
+      const reval = await app.handle(
+        get('/tiles/portolan/embark/8/66/100', { 'accept-encoding': 'gzip, br', 'if-none-match': brRes.headers.get('etag')! }),
+      )
+      expect(reval.status).toBe(304)
+    })
   })
 })
 
@@ -771,6 +817,18 @@ describe('deck pieces in detail tiles', () => {
     const { app: a } = app()
     expect((await a.handle(get('/tiles/detail/15/9648/12320?decks=1'))).headers.get('cache-control')).toBe('no-store')
     expect((await a.handle(get('/tiles/detail/16/19296/24640?decks=1'))).headers.get('cache-control')).toContain('max-age')
+  })
+
+  test('asks Martin for identity when splicing decks and encodes once for the client', async () => {
+    const fetchTile = mock<TileFetcher>(async () => new Response(Uint8Array.of(0x1a, 0)))
+    const deckTile = mock(async () => ({ bytes: payload, complete: true }))
+    const a = new Elysia().use(createTileRoutes({ fetchTile, deckTile }))
+    const res = await a.handle(get('/tiles/detail/16/19296/24640?decks=1', { 'accept-encoding': 'gzip, br' }))
+    expect(fetchTile.mock.calls[0][1]).toEqual({ acceptEncoding: 'identity' })
+    expect(res.headers.get('content-encoding')).toBe('br')
+    const decoded = new Uint8Array(brotliDecompressSync(new Uint8Array(await res.arrayBuffer())))
+    expect([...decoded.subarray(0, 2)]).toEqual([0x1a, 0])
+    expect([...decoded.subarray(-payload.length)]).toEqual([...payload])
   })
 
   test('stay out when not asked, below the deck zooms, or for another source', async () => {

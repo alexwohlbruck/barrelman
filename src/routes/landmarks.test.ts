@@ -11,6 +11,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { mkdtempSync, writeFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { brotliDecompressSync } from 'node:zlib'
 import Elysia from 'elysia'
 import { createLandmarkRoutes } from './landmarks'
 import { createTileRoutes } from './tiles'
@@ -61,9 +62,25 @@ describe('landmark tiles', () => {
     expect(calls).toEqual([[14, 8296, 5636]])
   })
 
-  test('an empty tile is 204, not an error', async () => {
+  test('compresses landmark tiles and revalidates with ETag / 304', async () => {
+    const payload = new Uint8Array(512).fill(0x1a)
+    const { app: a } = app(async () => payload)
+    const res = await a.handle(get('/tiles/landmarks/14/8296/5636', { 'accept-encoding': 'gzip, br' }))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-encoding')).toBe('br')
+    expect(res.headers.get('vary')).toBe('Accept-Encoding')
+    expect(new Uint8Array(brotliDecompressSync(new Uint8Array(await res.arrayBuffer())))).toEqual(payload)
+
+    const reval = await a.handle(
+      get('/tiles/landmarks/14/8296/5636', { 'accept-encoding': 'gzip, br', 'if-none-match': res.headers.get('etag')! }),
+    )
+    expect(reval.status).toBe(304)
+  })
+
+  test('an empty tile is 204 with Vary: Accept-Encoding, not an error', async () => {
     const res = await app().app.handle(get('/tiles/landmarks/14/1/1'))
     expect(res.status).toBe(204)
+    expect(res.headers.get('vary')).toBe('Accept-Encoding')
   })
 
   test('accepts a format suffix on y', async () => {
@@ -98,6 +115,20 @@ describe('landmark models', () => {
     expect(res.headers.get('content-type')).toBe('model/gltf-binary')
     expect(res.headers.get('cache-control')).toContain('immutable')
     expect(await res.text()).toBe('glTF-bytes')
+  })
+
+  test('serves models with Brotli or gzip when accepted, honouring q=0 refusals', async () => {
+    const br = await app().app.handle(get(`/tiles/landmarks/models/${MODEL}`, { 'accept-encoding': 'gzip, br' }))
+    expect(br.headers.get('content-encoding')).toBe('br')
+    expect(new TextDecoder().decode(brotliDecompressSync(new Uint8Array(await br.arrayBuffer())))).toBe('glTF-bytes')
+
+    const gz = await app().app.handle(get(`/tiles/landmarks/models/${MODEL}`, { 'accept-encoding': 'gzip' }))
+    expect(gz.headers.get('content-encoding')).toBe('gzip')
+    expect(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await gz.arrayBuffer())))).toBe('glTF-bytes')
+
+    const refused = await app().app.handle(get(`/tiles/landmarks/models/${MODEL}`, { 'accept-encoding': 'gzip;q=0, br;q=0' }))
+    expect(refused.headers.get('content-encoding')).toBeNull()
+    expect(await refused.text()).toBe('glTF-bytes')
   })
 
   test('404s a name it does not serve', async () => {

@@ -8,6 +8,18 @@ import { createDeckTiles, DECK_TILE_ZOOMS, encodeDeckTile, withDeckField, worker
 import { bridgeMeshDirectory } from '../lib/bridge-mesh/files'
 import { deckFilesIn } from '../lib/bridge-mesh/deck-lookup'
 import { createTileJsonService, TileJsonError, urlKeyFor, type MartinFetcher } from '../services/tilejson.service'
+import {
+  acceptsEncoding,
+  acceptsGzip,
+  compressBytes,
+  decompressBytes,
+  etagMatches,
+  negotiateEncoding,
+  weakEtag,
+  type ContentEncoding,
+} from '../lib/http-encoding'
+
+export { acceptsGzip, etagMatches }
 
 function getMartinUrl() {
   return process.env.MARTIN_URL || 'http://barrelman-martin:3000'
@@ -51,7 +63,7 @@ const meteredTileAuth = apiAuth('tiles', { units: tileUnits })
 export const tileAuthHandler = meteredTileAuth
 
 export interface TileFetcher {
-  (url: string): Promise<Response>
+  (url: string, opts?: { acceptEncoding?: string }): Promise<Response>
 }
 
 /**
@@ -93,38 +105,13 @@ const CORS = 'access-control-allow-origin'
  */
 const VARY = 'Accept-Encoding'
 
+const TILE_CACHE_CONTROL = 'public, max-age=86400, stale-while-revalidate=604800'
+
 function cacheableJson(set: { headers: Record<string, string | number> }) {
   set.headers['content-type'] = 'application/json'
   set.headers['cache-control'] = 'public, max-age=60'
   set.headers[CORS] = '*'
   set.headers['vary'] = VARY
-}
-
-/**
- * Whether the caller can read a gzipped tile. Deliberately lenient — this is a
- * token list, and `gzip;q=0` means "not gzip", which is the one case a plain
- * substring match gets wrong.
- */
-export function acceptsGzip(header: string | undefined): boolean {
-  if (!header) return false
-  return header
-    .split(',')
-    .map((token) => token.trim().toLowerCase())
-    .some((token) => {
-      const [name, ...params] = token.split(';').map((part) => part.trim())
-      if (name !== 'gzip' && name !== '*') return false
-      return !params.some((param) => param.replace(/\s/g, '') === 'q=0')
-    })
-}
-
-/** Whether an If-None-Match header names this ETag (or `*`), compared weakly. */
-export function etagMatches(ifNoneMatch: string | undefined, etag: string): boolean {
-  if (!ifNoneMatch) return false
-  const bare = etag.replace(/^W\//, '')
-  return ifNoneMatch
-    .split(',')
-    .map((tag) => tag.trim())
-    .some((tag) => tag === '*' || tag.replace(/^W\//, '') === bare)
 }
 
 export function createTileRoutes(
@@ -135,13 +122,16 @@ export function createTileRoutes(
     deckTile?: (z: number, x: number, y: number) => Promise<DeckTile>
   } = {},
 ) {
-  // `decompress: false` keeps Martin's gzip as it arrived, so the common case can
-  // forward it untouched; see the tile route. Bun honours it at runtime, and
-  // bun-types does not declare it.
+  // `decompress: false` keeps Martin's br/gzip as it arrived, so the common
+  // case can forward it untouched; see the tile route. Bun honours it at
+  // runtime, and bun-types does not declare it.
   const fetchTile: TileFetcher =
     deps.fetchTile ||
-    ((url: string) =>
-      fetch(url, { headers: { 'accept-encoding': 'gzip' }, decompress: false } as RequestInit & { decompress: false }))
+    ((url: string, opts?: { acceptEncoding?: string }) =>
+      fetch(url, {
+        headers: { 'accept-encoding': opts?.acceptEncoding ?? 'gzip' },
+        decompress: false,
+      } as RequestInit & { decompress: false }))
   // Plain fetch for TileJSON: it is small, and the body has to be read as JSON.
   const tileJsons = createTileJsonService({ fetchMartin: deps.fetchTileJson ?? ((url) => fetch(url)), martinUrl: getMartinUrl })
   const deckTile = deps.deckTile ?? createDeckTiles(deckFilesIn, workerDeckTileBuilder(bridgeMeshDirectory()))
@@ -346,19 +336,24 @@ export function createTileRoutes(
           })
         }
 
-        // Portolan writes raw (uncompressed) MVT; a proxy in front compresses it.
+        // Portolan writes raw (uncompressed) MVT on disk; encode directly when
+        // the caller accepts br or gzip so browsers get Brotli even behind
+        // Caddy (which ships zstd+gzip) and non-proxy deployments stay small.
+        const encoding = negotiateEncoding(headers['accept-encoding'])
         set.headers['content-type'] = 'application/x-protobuf'
         set.headers['cache-control'] = 'public, max-age=3600'
         set.headers[CORS] = '*'
         set.headers['vary'] = VARY
-        // Weak: a sync rewrites a tile it changes, and the proxy may encode the bytes.
-        const etag = `W/"${file.size.toString(36)}-${Math.floor(file.lastModified).toString(36)}"`
+        // Weak: a sync rewrites a tile it changes, and the bytes differ by encoding.
+        const etag = `W/"${file.size.toString(36)}-${Math.floor(file.lastModified).toString(36)}${encoding ? `-${encoding}` : ''}"`
         set.headers['etag'] = etag
         if (etagMatches(headers['if-none-match'], etag)) {
           set.status = 304
           return null
         }
-        return file
+        if (!encoding) return file
+        set.headers['content-encoding'] = encoding
+        return compressBytes(new Uint8Array(await file.arrayBuffer()), encoding, { brQuality: 4, gzipLevel: 6 })
       },
       {
         params: t.Object({
@@ -432,12 +427,56 @@ export function createTileRoutes(
         const martinSource = resolveTileBundle(source)
 
         const martinUrl = `${getMartinUrl()}/${martinSource}/${z}/${x}/${y}`
+        const zoom = Number(z)
+        // Deck meshes ride in the tile they are drawn with, for a client that asks: see lib/bridge-mesh/tile-pieces.ts.
+        const withDecks =
+          query.decks === '1' && zoom >= DECK_TILE_ZOOMS.min && zoom <= DECK_TILE_ZOOMS.max && martinSource.split(',').includes('bridge_decks')
+        const preferred = negotiateEncoding(headers['accept-encoding'])
 
-        const response = await fetchTile(martinUrl)
+        // Ask Martin for the caller's best encoding when we can forward it
+        // untouched: Martin returns br for PostGIS layers and pre-gzipped bytes
+        // for PMTiles, and either passes straight through with 0 ms API CPU.
+        // When decks must be spliced in, ask Martin for identity so neither
+        // Martin nor the API wastes CPU compressing and decompressing the MVT
+        // across the local Docker bridge before splicing field 20.
+        const upstreamAccept = withDecks
+          ? 'identity'
+          : preferred === 'br'
+            ? 'br, gzip'
+            : preferred === 'gzip'
+              ? 'gzip'
+              : 'identity'
+
+        const response = await fetchTile(martinUrl, { acceptEncoding: upstreamAccept })
 
         if (!response.ok) {
           set.status = response.status
           return { error: `Tile fetch failed: ${response.statusText}` }
+        }
+
+        // Preserve empty 204 tiles from Martin rather than wrapping zero bytes
+        // in a 20-byte gzip/brotli header and returning 200 OK.
+        if (response.status === 204 && !withDecks) {
+          return new Response(null, {
+            status: 204,
+            headers: {
+              'cache-control': TILE_CACHE_CONTROL,
+              [CORS]: '*',
+              vary: VARY,
+            },
+          })
+        }
+
+        const raw = new Uint8Array(await response.arrayBuffer())
+        if (raw.byteLength === 0 && !withDecks) {
+          return new Response(null, {
+            status: 204,
+            headers: {
+              'cache-control': TILE_CACHE_CONTROL,
+              [CORS]: '*',
+              vary: VARY,
+            },
+          })
         }
 
         set.headers['content-type'] =
@@ -446,41 +485,37 @@ export function createTileRoutes(
         // of stale-while-revalidate means the tile after expiry is served from
         // the edge while it refreshes behind the request, rather than making a
         // user wait out the full origin round trip for a byte-identical tile.
-        set.headers['cache-control'] =
-          'public, max-age=86400, stale-while-revalidate=604800'
+        set.headers['cache-control'] = TILE_CACHE_CONTROL
         set.headers['access-control-allow-origin'] = '*'
 
         /**
-         * Forward Martin's gzip as it came whenever nothing has to change.
+         * Forward Martin's br or gzip untouched whenever nothing has to change
+         * and the caller accepts what Martin sent.
          *
-         * This route used to read the body through `fetch()`'s transparent
-         * unzip and gzip it again on the way out: ~10 ms of synchronous CPU for
-         * a dense tile, on the one thread serving every request, to rebuild
-         * bytes Martin had already produced. Now only a tile that has to be
-         * edited (decks spliced in) or sent plain is unzipped, and only a tile
-         * Martin sent plain is zipped here.
-         *
-         * Judged by the gzip magic number, never the header: an MVT opens with
-         * 0x1a, so the two cannot be confused.
+         * Gzip is still recognised by its magic bytes (an MVT opens with 0x1a),
+         * while Brotli is read from Martin's Content-Encoding header (Brotli
+         * has no fixed magic number, and Bun keeps the header when
+         * `decompress: false`).
          *
          * Vary on every answer, because the bytes differ by Accept-Encoding and
-         * a shared cache must not hand a gzipped tile to a client that cannot
+         * a shared cache must not hand an encoded tile to a client that cannot
          * read it.
          */
         set.headers['vary'] = VARY
-        const raw = new Uint8Array(await response.arrayBuffer())
-        const arrivedGzipped = raw[0] === 0x1f && raw[1] === 0x8b
-        const gzipOk = acceptsGzip(headers['accept-encoding'])
-        const zoom = Number(z)
-        // Deck meshes ride in the tile they are drawn with, for a client that asks: see lib/bridge-mesh/tile-pieces.ts.
-        const withDecks =
-          query.decks === '1' && zoom >= DECK_TILE_ZOOMS.min && zoom <= DECK_TILE_ZOOMS.max && martinSource.split(',').includes('bridge_decks')
+        const arrived: ContentEncoding | null =
+          raw[0] === 0x1f && raw[1] === 0x8b
+            ? 'gzip'
+            : response.headers.get('content-encoding')?.toLowerCase().trim() === 'br'
+              ? 'br'
+              : null
 
         let sent: Uint8Array
-        if (!withDecks && arrivedGzipped && gzipOk) {
+        let sentEncoding: ContentEncoding | null
+        if (!withDecks && arrived && acceptsEncoding(headers['accept-encoding'], arrived)) {
           sent = raw
+          sentEncoding = arrived
         } else {
-          let body = arrivedGzipped ? new Uint8Array(Bun.gunzipSync(raw)) : raw
+          let body = arrived ? decompressBytes(raw, arrived) : raw
           if (withDecks) {
             let decks: DeckTile
             try {
@@ -493,14 +528,15 @@ export function createTileRoutes(
             // A tile missing some of its decks must not stand in for the whole one in any cache.
             if (!decks.complete) set.headers['cache-control'] = 'no-store'
           }
-          sent = gzipOk ? Bun.gzipSync(body) : body
+          sentEncoding = preferred
+          sent = sentEncoding ? compressBytes(body, sentEncoding, { brQuality: 4, gzipLevel: 6 }) : body
         }
-        if (gzipOk) set.headers['content-encoding'] = 'gzip'
+        if (sentEncoding) set.headers['content-encoding'] = sentEncoding
 
         // A validator, so a browser or edge holding an expired tile revalidates
         // with a 304 instead of fetching it again. Weak, because it is taken
         // over the encoded bytes.
-        const etag = `W/"${Bun.hash(sent).toString(36)}"`
+        const etag = weakEtag(sent)
         set.headers['etag'] = etag
         if (etagMatches(headers['if-none-match'], etag)) {
           set.status = 304
@@ -520,7 +556,7 @@ export function createTileRoutes(
           tags: ['Tiles'],
           summary: 'Vector tile (Martin proxy)',
           description:
-            'Proxies Mapbox Vector Tiles from the Martin tile server. Authenticates with an ordinary API key, via Bearer header or `?api_key=` for map libraries that cannot set headers.\n\nWith `?decks=1`, a tile at zoom 14–16 that includes `bridge_decks` also carries the 3D bridge deck meshes drawn over it, cut to the tile, in protobuf field 20 (skipped by MVT readers).\n\nA `bicycle_ways` feature on a bridge deck or in a tunnel carries an `elevation` property, computed at import: its heights along that stretch, for drawing it in 3D. Runs are separated by `;`; each is comma-separated integer triples: the first `lng×1e7,lat×1e7,decimetres`, each later one the change in `lng×1e7,lat×1e7` from the point before and its own height in decimetres. Heights are metres in the terrain datum, or over the terrain for a run prefixed `~`. Points lie on the feature line; heights are interpolated between the points of a run, and the line is on the ground outside every run.\n\n`cycling_tiles` serves the same `bicycle_ways` layer with every rideable street added from zoom 12, each feature carrying `score`, 0 (avoid) to 100 (anyone would ride it), and `facility`; from zoom 14 the ends of each way are cut into short pieces whose scores step towards the score of the next way.\n\nSeveral sources can be served as one tile, either by naming a bundle (`detail`) or by joining source names with commas (`buildings_3d,parking_areas`). One request carrying five overlays beats five requests carrying one each: a map view is thirty to sixty tiles per source. A member below its own minzoom contributes nothing; the tile 404s only when every member is above its maxzoom.\n\nTiles are gzipped for a caller that accepts it and cacheable for a day, with a week of `stale-while-revalidate`. Each carries a weak `ETag`; send it back as `If-None-Match` to get a bodyless `304` while the tile is unchanged.',
+            'Proxies Mapbox Vector Tiles from the Martin tile server. Authenticates with an ordinary API key, via Bearer header or `?api_key=` for map libraries that cannot set headers.\n\nWith `?decks=1`, a tile at zoom 14–16 that includes `bridge_decks` also carries the 3D bridge deck meshes drawn over it, cut to the tile, in protobuf field 20 (skipped by MVT readers).\n\nA `bicycle_ways` feature on a bridge deck or in a tunnel carries an `elevation` property, computed at import: its heights along that stretch, for drawing it in 3D. Runs are separated by `;`; each is comma-separated integer triples: the first `lng×1e7,lat×1e7,decimetres`, each later one the change in `lng×1e7,lat×1e7` from the point before and its own height in decimetres. Heights are metres in the terrain datum, or over the terrain for a run prefixed `~`. Points lie on the feature line; heights are interpolated between the points of a run, and the line is on the ground outside every run.\n\n`cycling_tiles` serves the same `bicycle_ways` layer with every rideable street added from zoom 12, each feature carrying `score`, 0 (avoid) to 100 (anyone would ride it), and `facility`; from zoom 14 the ends of each way are cut into short pieces whose scores step towards the score of the next way.\n\nSeveral sources can be served as one tile, either by naming a bundle (`detail`) or by joining source names with commas (`buildings_3d,parking_areas`). One request carrying five overlays beats five requests carrying one each: a map view is thirty to sixty tiles per source. A member below its own minzoom contributes nothing; the tile 404s only when every member is above its maxzoom.\n\nTiles are compressed with Brotli or gzip for a caller that accepts it and cacheable for a day, with a week of `stale-while-revalidate`. Empty tiles answer `204`. Each carries a weak `ETag`; send it back as `If-None-Match` to get a bodyless `304` while the tile is unchanged.',
         },
       },
     )
