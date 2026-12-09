@@ -14,12 +14,12 @@ DROP VIEW IF EXISTS transit_station_buildings CASCADE;
 CREATE VIEW transit_station_buildings AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, name, geom, geom_type,
-       COALESCE(tags->>'railway', '') as railway,
-       COALESCE(tags->>'public_transport', '') as public_transport,
-       COALESCE(tags->>'building', '') as building_type,
-       COALESCE(tags->>'station', '') as station_type,
-       COALESCE(tags->>'network', '') as network,
-       COALESCE(tags->>'operator', '') as operator
+       NULLIF(tags->>'railway', '') as railway,
+       NULLIF(tags->>'public_transport', '') as public_transport,
+       NULLIF(tags->>'building', '') as building_type,
+       NULLIF(tags->>'station', '') as station_type,
+       NULLIF(tags->>'network', '') as network,
+       NULLIF(tags->>'operator', '') as operator
 FROM geo_places
 WHERE geom_type = 'area'
   AND (
@@ -33,11 +33,11 @@ DROP VIEW IF EXISTS transit_platforms CASCADE;
 CREATE VIEW transit_platforms AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, name, geom, geom_type,
-       COALESCE(tags->>'railway', '') as railway,
-       COALESCE(tags->>'public_transport', '') as public_transport,
-       COALESCE(tags->>'ref', '') as ref,
-       COALESCE(tags->>'wheelchair', '') as wheelchair,
-       COALESCE(tags->>'level', '') as level
+       NULLIF(tags->>'railway', '') as railway,
+       NULLIF(tags->>'public_transport', '') as public_transport,
+       NULLIF(tags->>'ref', '') as ref,
+       NULLIF(tags->>'wheelchair', '') as wheelchair,
+       NULLIF(tags->>'level', '') as level
 FROM geo_places
 WHERE (tags->>'public_transport' = 'platform' OR tags->>'railway' = 'platform')
   AND geom_type IN ('area', 'line');
@@ -47,14 +47,14 @@ DROP VIEW IF EXISTS transit_entrances CASCADE;
 CREATE VIEW transit_entrances AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, name, centroid, 'point'::text as geom_type,
-       COALESCE(tags->>'railway', '') as railway_type,
-       COALESCE(tags->>'entrance', '') as entrance_type,
-       COALESCE(tags->>'wheelchair', '') as wheelchair,
-       COALESCE(tags->>'level', '') as level,
-       COALESCE(tags->>'description', '') as description,
-       COALESCE(tags->>'ref', '') as ref,
-       COALESCE(tags->>'network', '') as network,
-       COALESCE(tags->>'operator', '') as operator
+       NULLIF(tags->>'railway', '') as railway_type,
+       NULLIF(tags->>'entrance', '') as entrance_type,
+       NULLIF(tags->>'wheelchair', '') as wheelchair,
+       NULLIF(tags->>'level', '') as level,
+       NULLIF(tags->>'description', '') as description,
+       NULLIF(tags->>'ref', '') as ref,
+       NULLIF(tags->>'network', '') as network,
+       NULLIF(tags->>'operator', '') as operator
 FROM geo_places
 WHERE tags->>'railway' IN ('subway_entrance', 'train_station_entrance');
 
