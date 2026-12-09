@@ -164,19 +164,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS aboriginal_lands_fid_idx ON aboriginal_lands (
 CREATE INDEX IF NOT EXISTS aboriginal_lands_geom_idx ON aboriginal_lands USING GIST (geom);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_label_idx ON aboriginal_lands USING GIST (label);
 
--- Parking: the paved surface, as a polygon
+-- Parking: the paved surface, as a polygon. Non-surface lots (multi-storey,
+-- underground, rooftop, sheds, carports, garage boxes) are dropped here rather
+-- than shipped to every client to filter out, and absent `parking` tags stay
+-- NULL so MVT omits the key on ordinary surface lots.
 DROP VIEW IF EXISTS parking_areas_live;
 CREATE VIEW parking_areas_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
-       -- Multi-storey, underground and rooftop parking are not ground you can
-       -- see from above, and the client drops them on this tag. It has to be
-       -- served raw for that filter to work.
-       COALESCE(tags->>'parking', '') as parking
+       NULLIF(tags->>'parking', '') as parking
 FROM geo_places
 WHERE geom_type = 'area'
-  AND tags->>'amenity' = 'parking';
-SELECT ensure_stored_layer('parking_areas', 'v1');
+  AND tags->>'amenity' = 'parking'
+  AND COALESCE(tags->>'parking', '') NOT IN ('multi-storey', 'underground', 'rooftop', 'sheds', 'carports', 'garage_boxes');
+SELECT ensure_stored_layer('parking_areas', 'v2');
 
 -- Neighbourhood labels below z14, where the OpenMapTiles basemap has none.
 -- Label nodes only, as the basemap uses: area neighbourhoods are mostly
@@ -197,7 +198,9 @@ WHERE geom_type = 'point'
   AND tags->>'place' IN ('quarter', 'neighbourhood')
   AND name IS NOT NULL;
 
--- Street trees: one node per tree, with whatever the surveyor recorded
+-- Street trees: one node per tree, with whatever the surveyor recorded.
+-- Sparse tags stay NULL rather than '' so MVT omits absent keys instead of
+-- writing two tag varints per missing attribute on every tree.
 DROP VIEW IF EXISTS street_trees_live;
 CREATE VIEW street_trees_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
@@ -205,23 +208,23 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
        -- Which of the three families the model comes from. leaf_type is the one
        -- tag with real coverage; genus and species carry the palms, which
        -- leaf_type has no value for.
-       COALESCE(tags->>'leaf_type', '') as leaf_type,
-       COALESCE(tags->>'genus', '') as genus,
-       COALESCE(tags->>'species', '') as species,
-       COALESCE(tags->>'taxon', '') as taxon,
+       NULLIF(tags->>'leaf_type', '') as leaf_type,
+       NULLIF(tags->>'genus', '') as genus,
+       NULLIF(tags->>'species', '') as species,
+       NULLIF(tags->>'taxon', '') as taxon,
        -- Size. A measured height is rare (well under 1% of trees), so the
        -- estimate and the trunk girth both matter: girth correlates strongly
        -- enough with height to narrow a guess.
-       COALESCE(tags->>'height', '') as height,
-       COALESCE(tags->>'est_height', '') as est_height,
-       COALESCE(tags->>'diameter_crown', '') as diameter_crown,
-       COALESCE(tags->>'circumference', '') as circumference,
+       NULLIF(tags->>'height', '') as height,
+       NULLIF(tags->>'est_height', '') as est_height,
+       NULLIF(tags->>'diameter_crown', '') as diameter_crown,
+       NULLIF(tags->>'circumference', '') as circumference,
        -- A street tree stands differently from one in a wood.
-       COALESCE(tags->>'denotation', '') as denotation
+       NULLIF(tags->>'denotation', '') as denotation
 FROM geo_places
 WHERE geom_type = 'point'
   AND tags->>'natural' = 'tree';
-SELECT ensure_stored_layer('street_trees', 'v1');
+SELECT ensure_stored_layer('street_trees', 'v2');
 
 -- Tree rows: an avenue is one line in OSM, not a tree per node. The client
 -- plants along it, so it takes the same attributes a single tree does.
@@ -229,24 +232,30 @@ DROP VIEW IF EXISTS tree_rows_live;
 CREATE VIEW tree_rows_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
        id, geom,
-       COALESCE(tags->>'leaf_type', '') as leaf_type,
-       COALESCE(tags->>'genus', '') as genus,
-       COALESCE(tags->>'species', '') as species,
-       COALESCE(tags->>'taxon', '') as taxon,
-       COALESCE(tags->>'height', '') as height,
-       COALESCE(tags->>'est_height', '') as est_height,
-       COALESCE(tags->>'diameter_crown', '') as diameter_crown,
-       COALESCE(tags->>'circumference', '') as circumference,
-       COALESCE(tags->>'denotation', '') as denotation
+       NULLIF(tags->>'leaf_type', '') as leaf_type,
+       NULLIF(tags->>'genus', '') as genus,
+       NULLIF(tags->>'species', '') as species,
+       NULLIF(tags->>'taxon', '') as taxon,
+       NULLIF(tags->>'height', '') as height,
+       NULLIF(tags->>'est_height', '') as est_height,
+       NULLIF(tags->>'diameter_crown', '') as diameter_crown,
+       NULLIF(tags->>'circumference', '') as circumference,
+       NULLIF(tags->>'denotation', '') as denotation
 FROM geo_places
 WHERE geom_type = 'line'
   AND tags->>'natural' = 'tree_row';
-SELECT ensure_stored_layer('tree_rows', 'v1');
+SELECT ensure_stored_layer('tree_rows', 'v2');
 
 -- Woods that say what grows in them. The basemap's landcover carries only
 -- class/subclass, so a client planting a wood joins on the feature id instead:
 -- `fid` is Planetiler's own OSM id encoding (id * 10 + 1/2/3 for node/way/
 -- relation), the id the basemap's landcover feature already has.
+--
+-- Clients never draw this geometry — they only read `leaf_type`/`genus` keyed
+-- by `fid` — so storing the bounding box (`ST_Envelope`) keeps every tile the
+-- wood touches covered while replacing multi-thousand-vertex forest polygons
+-- with 4-vertex boxes. Because `woods` is a stored table with its own GIST
+-- index on `geom`, tile queries still plan straight to that index.
 --
 -- Only tagged woods are served — about one in five in the US. An untagged one
 -- has nothing to add to the basemap's polygon. `leaf_type` falls back to the
@@ -254,23 +263,21 @@ SELECT ensure_stored_layer('tree_rows', 'v1');
 DROP VIEW IF EXISTS woods_live;
 CREATE VIEW woods_live AS
 SELECT (osm_id * 10 + CASE osm_type WHEN 'N' THEN 1 WHEN 'W' THEN 2 ELSE 3 END) as fid,
-       geom,
+       ST_Envelope(geom) as geom,
        CASE
          WHEN tags->>'leaf_type' IN ('broadleaved', 'needleleaved', 'mixed', 'leafless') THEN tags->>'leaf_type'
          WHEN tags->>'wood' = 'coniferous' THEN 'needleleaved'
          WHEN tags->>'wood' = 'deciduous' THEN 'broadleaved'
          WHEN tags->>'wood' = 'mixed' THEN 'mixed'
-         ELSE ''
        END as leaf_type,
        COALESCE(NULLIF(tags->>'genus', ''),
                 NULLIF(split_part(tags->>'species', ' ', 1), ''),
-                NULLIF(split_part(tags->>'taxon', ' ', 1), ''),
-                '') as genus
+                NULLIF(split_part(tags->>'taxon', ' ', 1), '')) as genus
 FROM geo_places
 WHERE geom_type = 'area'
   AND (tags->>'natural' = 'wood' OR tags->>'landuse' = 'forest')
   AND tags ?| array['leaf_type', 'wood', 'genus', 'species', 'taxon'];
-SELECT ensure_stored_layer('woods', 'v1');
+SELECT ensure_stored_layer('woods', 'v2');
 
 -- ─── Street furniture ────────────────────────────────────────────────────────
 --
@@ -898,7 +905,9 @@ cut AS (
 )
 SELECT s.fid, s.id, COALESCE(k.geom, s.geom) as geom,
        building_render_height(s.tags)     as render_height,
-       building_render_min_height(s.tags) as render_min_height,
+       -- NULL rather than 0 on ground-level buildings (~98% of shapes) so MVT
+       -- omits the key; clients coalesce absent `render_min_height` to 0.
+       NULLIF(building_render_min_height(s.tags), 0) as render_min_height,
        -- Both spellings: OSM accepts either and both are in the data. NULL
        -- rather than '' where there is none, for the same reason as `hide_3d`
        -- below — a vector tile has no null, so the key is simply absent and a
@@ -918,9 +927,12 @@ SELECT s.fid, s.id, COALESCE(k.geom, s.geom) as geom,
        -- filter works unchanged, and the flag costs nothing on the 99% of
        -- buildings that are not part-mapped.
        CASE WHEN c.covered_area >= 0.9 * c.outline_area THEN true END as hide_3d,
-       -- The building this shape belongs to: its outline for a part, itself
-       -- otherwise. Shared by every part of one building.
-       COALESCE(w.outline_fid, s.fid) as group_id,
+       -- Bounded deterministic group seed shared by every part of one building:
+       -- clients only hash it (facade seed % 65536 and floor(id / 10) % 6 for
+       -- unpainted pastels). Bounding to 0..599 collapses thousands of unique
+       -- 64-bit ints per tile in MVT's value dictionary down to at most 600
+       -- small ints while keeping uniform buckets for both expressions.
+       abs((COALESCE(w.outline_fid, s.fid) / 4) % 600)::int as group_id,
        -- What the building is used for, which decides the facade a client
        -- draws on it: `building:use` where mapped, else `building` unless it
        -- says only `yes`, else a part's outline's. NULL, so absent, when unknown.
@@ -939,7 +951,7 @@ LEFT JOIN cut k ON k.id = s.id
 WHERE NOT (COALESCE(s.tags->>'bridge:support', '') IN ('abutment', 'pier') AND building_render_height(s.tags) < 20)
   -- A part its taller neighbours cover entirely has nothing left to draw.
   AND (k.id IS NULL OR ST_Area(k.geom) >= 0.01 * k.area);
-SELECT ensure_stored_layer('buildings_3d', 'v3');
+SELECT ensure_stored_layer('buildings_3d', 'v4');
 
 -- Parts are 334k rows out of 27M, but the planner cannot estimate a jsonb
 -- expression and guesses 12M — which is why, left alone, it refuses to drive
