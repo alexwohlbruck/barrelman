@@ -315,7 +315,6 @@ postgres:
       minzoom: 13
       maxzoom: 16
       properties:
-        id: id
         parking: parking
       buffer: 64
       clip_geom: true
@@ -347,7 +346,6 @@ postgres:
       minzoom: 14
       maxzoom: 17
       properties:
-        id: id
         leaf_type: leaf_type
         genus: genus
         species: species
@@ -370,7 +368,6 @@ postgres:
       minzoom: 14
       maxzoom: 17
       properties:
-        id: id
         leaf_type: leaf_type
         genus: genus
         species: species
@@ -562,7 +559,6 @@ postgres:
       minzoom: 14
       maxzoom: 16
       properties:
-        id: id
         kind: kind
         shape: shape
       buffer: 64
@@ -632,10 +628,9 @@ postgres:
       geometry_column: geom
       geometry_type: GEOMETRY
       id_column: fid
-      minzoom: 14
+      minzoom: 16
       maxzoom: 16
       properties:
-        id: id
         kind: kind
         height: height
         line: line
@@ -699,14 +694,11 @@ postgres:
       minzoom: 14
       maxzoom: 16
       properties:
-        id: id
         kind: kind
         sport: sport
         surface: surface
         direction: direction
         width: width
-        length: length
-        bearing: bearing
       buffer: 64
       clip_geom: true
 
@@ -784,7 +776,6 @@ postgres:
       minzoom: 17
       maxzoom: 17
       properties:
-        id: id
         kind: kind
         direction: direction
       buffer: 64

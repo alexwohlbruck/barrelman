@@ -1,7 +1,8 @@
 import Elysia, { t } from 'elysia'
 import { join } from 'node:path'
 import { apiAuthAfter } from '../middleware/api-auth'
-import { tileAuthHandler, acceptsGzip } from './tiles'
+import { tileAuthHandler } from './tiles'
+import { acceptsEncoding, compressBytes, decompressBytes, etagMatches, negotiateEncoding } from '../lib/http-encoding'
 import { createHash } from 'node:crypto'
 import { BRIDGE_MESH_FILE, bridgeMeshDirectory } from '../lib/bridge-mesh/files'
 import { decksIn, type DecksIn } from '../lib/bridge-mesh/deck-lookup'
@@ -29,13 +30,17 @@ export function createBridgeMeshRoutes(directory = bridgeMeshDirectory(), lookup
       set.headers.etag = tag
       set.headers['cache-control'] = INDEX_CACHE_CONTROL
       set.headers['access-control-allow-origin'] = '*'
+      set.headers.vary = 'Accept-Encoding'
       // A CDN that compresses the body weakens the tag it passes back (W/"…").
-      if (headers['if-none-match']?.split(',').some(t => t.trim().replace(/^W\//, '') === tag)) {
+      if (etagMatches(headers['if-none-match'], tag)) {
         set.status = 304
         return ''
       }
       set.headers['content-type'] = 'application/json'
-      return body
+      const encoding = negotiateEncoding(headers['accept-encoding'])
+      if (!encoding) return body
+      set.headers['content-encoding'] = encoding
+      return compressBytes(new TextEncoder().encode(body), encoding, { brQuality: 4, gzipLevel: 6 })
     }, {
       params: t.Object({ z: t.String(), x: t.String(), y: t.String() }),
       detail: { tags: ['Tiles'], summary: 'Bridge deck mesh index by tile', description: `The precomputed deck meshes a zoom-${INDEX_ZOOM} tile meets, as \`{ decks: [[file, west, south, east, north], ...] }\` with each deck's bounds in degrees. Lets a client fetch the meshes a view needs alongside its vector tiles rather than after them. Revalidate with the ETag.` },
@@ -46,23 +51,40 @@ export function createBridgeMeshRoutes(directory = bridgeMeshDirectory(), lookup
         set.status = 400
         return { error: 'Invalid bridge mesh filename' }
       }
+      const brotli = Bun.file(join(directory, `${params.file}.br`))
       const compressed = Bun.file(join(directory, `${params.file}.gz`))
       // Meshes baked before gzip-only storage also have the plain file.
       const plain = Bun.file(join(directory, params.file))
-      const stored = await compressed.exists() ? compressed : await plain.exists() ? plain : null
-      if (!stored) {
+      const hasBr = await brotli.exists()
+      const hasGz = await compressed.exists()
+      const hasPlain = !hasGz && !hasBr && await plain.exists()
+      if (!hasBr && !hasGz && !hasPlain) {
         set.headers['cache-control'] = 'no-store'
         set.status = 404
         return { error: 'Bridge mesh not found' }
       }
-      const gzip = stored === compressed && acceptsGzip(headers['accept-encoding'])
-      if (gzip) set.headers['content-encoding'] = 'gzip'
-      set.headers.vary = 'accept-encoding'
+      set.headers.vary = 'Accept-Encoding'
       set.headers['content-type'] = 'application/octet-stream'
       set.headers['cache-control'] = 'public, max-age=31536000, immutable'
       set.headers['access-control-allow-origin'] = '*'
-      if (gzip || stored === plain) return stored
-      return new Response(Bun.gunzipSync(new Uint8Array(await compressed.arrayBuffer())), { headers: set.headers as Record<string, string> })
+      if (hasBr && acceptsEncoding(headers['accept-encoding'], 'br')) {
+        set.headers['content-encoding'] = 'br'
+        return brotli
+      }
+      if (hasGz && acceptsEncoding(headers['accept-encoding'], 'gzip')) {
+        set.headers['content-encoding'] = 'gzip'
+        return compressed
+      }
+      if (hasPlain) return plain
+      const raw = hasGz
+        ? new Uint8Array(Bun.gunzipSync(new Uint8Array(await compressed.arrayBuffer())))
+        : decompressBytes(new Uint8Array(await brotli.arrayBuffer()), 'br')
+      const encoding = negotiateEncoding(headers['accept-encoding'])
+      if (encoding) {
+        set.headers['content-encoding'] = encoding
+        return new Response(compressBytes(raw, encoding, { brQuality: 6, gzipLevel: 6 }), { headers: set.headers as Record<string, string> })
+      }
+      return new Response(raw, { headers: set.headers as Record<string, string> })
     }, {
       params: t.Object({ file: t.String({ pattern: '^[0-9a-f]{64}\\.brm$', description: 'Content-addressed mesh filename from bridge_decks.mesh' }) }),
       detail: { tags: ['Tiles'], summary: 'Precomputed bridge mesh', description: 'Downloads a versioned BRM1 binary mesh, including deck structure and road markings. Referenced by the mesh property of bridge_decks tiles. Built during bridge imports; no geometry is generated at request time.' },
