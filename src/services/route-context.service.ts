@@ -66,14 +66,16 @@ export const EDGE_NODE_PREDICATE = `geom_type = 'point'
          OR tags->>'crossing:island' = 'yes'
          OR tags->>'button_operated' = 'yes')`
 
-/** Way tags edge-tags.ts reads, besides every cycleway:* key. */
+/** Way tags edge-tags.ts (and overpasses' wayLevel fallback) read, besides every cycleway:* key. */
 const EDGE_WAY_KEYS = ['highway', 'footway', 'cycleway', 'path', 'crossing', 'crossing:island', 'crossing:scramble', 'button_operated',
-  'tunnel', 'covered', 'indoor', 'level', 'conveying', 'oneway', 'junction']
+  'tunnel', 'covered', 'indoor', 'level', 'conveying', 'oneway', 'junction', 'layer', 'bridge']
 const EDGE_NODE_KEYS = ['railway', 'public_transport', 'highway', 'crossing', 'crossing:island', 'button_operated', 'ref', 'local_ref']
 
 export interface EdgeNodeRow {
   tags: Tags
   coordinate: LonLat
+  /** 0-based route piece indexes this node matched, to avoid scanning the whole route. */
+  pieces?: number[]
 }
 
 export interface RouteContextSource {
@@ -217,16 +219,23 @@ export const routeContextSource = (execute: Execute): RouteContextSource => ({
   },
 
   async edgeNodes(pieces, tolerance) {
-    const rows: { tags: Tags; lon: number; lat: number }[] = await execute(sql`
-      ${piecesCte(pieces)}
-      SELECT DISTINCT ON (g.osm_id) t.tags || jsonb_strip_nulls(jsonb_build_object('name', g.name)) AS tags, ST_X(g.geom) AS lon, ST_Y(g.geom) AS lat
-      FROM pieces p
-      JOIN geo_places g ON ${sql.raw(EDGE_NODE_PREDICATE)} AND ST_DWithin(g.geom, p.line, ${tolerance})
+    const rows: { tags: Tags; lon: number; lat: number; pieces: number[] }[] = await execute(sql`
+      ${piecesCte(pieces)},
+      matched AS (
+        SELECT g.osm_type, g.osm_id, array_agg(p.piece) AS pieces
+        FROM pieces p
+        JOIN geo_places g ON ${sql.raw(EDGE_NODE_PREDICATE)} AND ST_DWithin(g.geom, p.line, ${tolerance})
+        GROUP BY g.osm_type, g.osm_id
+      )
+      SELECT t.tags || jsonb_strip_nulls(jsonb_build_object('name', g.name)) AS tags,
+             ST_X(g.geom) AS lon, ST_Y(g.geom) AS lat, m.pieces
+      FROM matched m
+      JOIN geo_places g ON g.osm_type = m.osm_type AND g.osm_id = m.osm_id AND g.geom_type = 'point'
       CROSS JOIN LATERAL (
         SELECT jsonb_object_agg(key, value) AS tags FROM jsonb_each_text(g.tags) WHERE key = ANY(${texts(EDGE_NODE_KEYS)}::text[])
       ) t
     `, BUDGET_MS)
-    return rows.map(r => ({ tags: r.tags, coordinate: [r.lon, r.lat] }))
+    return rows.map(r => ({ tags: r.tags, coordinate: [r.lon, r.lat], pieces: r.pieces.map(p => p - 1) }))
   },
 })
 
@@ -252,16 +261,29 @@ const NONE: RouteContext = { crossingNames: [], overpasses: [], states: [], park
 
 /** The value of a GraphHopper detail over the coordinate interval holding `index`. */
 function detailAt<T>(entries: unknown[] | undefined, index: number): T | undefined {
-  for (const e of entries ?? []) {
-    if (!Array.isArray(e)) continue
+  if (!entries?.length) return undefined
+  let lo = 0
+  let hi = entries.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const e = entries[mid]
+    if (!Array.isArray(e)) return undefined
     const [from, to, value] = e as [number, number, T]
-    if (from <= index && index < to) return value
+    if (index < from) hi = mid - 1
+    else if (index >= to) lo = mid + 1
+    else return value
   }
   return undefined
 }
 
 /** The route's level where it passes under something: its way's layer, else a bridge a level up; nothing in a tunnel. */
-async function levels(details: Record<string, unknown[]> | undefined, distances: number[], source: RouteContextSource, at: number[]): Promise<LevelAt> {
+async function levels(
+  details: Record<string, unknown[]> | undefined,
+  distances: number[],
+  source: RouteContextSource,
+  at: number[],
+  sharedWays?: Promise<Map<number, WayRecord> | null>,
+): Promise<LevelAt> {
   const indexAt = (d: number) => {
     let lo = 0
     let hi = distances.length - 1
@@ -273,7 +295,23 @@ async function levels(details: Record<string, unknown[]> | undefined, distances:
     return lo
   }
   const ids = [...new Set(at.map(d => detailAt<number>(details?.osm_way_id, indexAt(d))).filter((id): id is number => typeof id === 'number'))]
-  const known = await source.wayLevels(ids)
+  let known: Map<number, number>
+  const preloaded = sharedWays ? await sharedWays : null
+  if (preloaded) {
+    // Reuse way tags already fetched for edgeTags instead of issuing a second geo_places query.
+    known = new Map()
+    const missing: number[] = []
+    for (const id of ids) {
+      const rec = preloaded.get(id)
+      if (rec) known.set(id, wayLevel(rec.tags))
+      else missing.push(id)
+    }
+    if (missing.length) {
+      for (const [id, lvl] of await source.wayLevels(missing)) known.set(id, lvl)
+    }
+  } else {
+    known = await source.wayLevels(ids)
+  }
   return distance => {
     const index = indexAt(distance)
     const environment = String(detailAt<string>(details?.road_environment, index) ?? '').toLowerCase()
@@ -284,12 +322,17 @@ async function levels(details: Record<string, unknown[]> | undefined, distances:
   }
 }
 
-async function overpasses(path: RoutePath, input: RouteContextInput, source: RouteContextSource): Promise<Overpass[]> {
+async function overpasses(
+  path: RoutePath,
+  input: RouteContextInput,
+  source: RouteContextSource,
+  sharedWays?: Promise<Map<number, WayRecord> | null>,
+): Promise<Overpass[]> {
   if (path.length > MAX_OVERPASS_METERS) return []
   const structures = await source.structures(routePieces(path, OVERPASS_PIECE_METERS))
   const crossed = structures.length ? structureCrossings(path, structures) : []
   if (!crossed.length) return []
-  return overpassesOver(crossed, await levels(input.details, input.distances, source, crossed.map(c => c.distance)))
+  return overpassesOver(crossed, await levels(input.details, input.distances, source, crossed.map(c => c.distance), sharedWays))
 }
 
 async function states(path: RoutePath, source: RouteContextSource): Promise<AreaStretch[]> {
@@ -323,16 +366,32 @@ interface EdgeTagging {
   marks: EdgeTagMark[]
 }
 
-async function edgeTags(path: RoutePath, input: RouteContextInput, source: RouteContextSource): Promise<EdgeTagging> {
+async function edgeTags(
+  path: RoutePath,
+  input: RouteContextInput,
+  source: RouteContextSource,
+  recordsPromise: Promise<Map<number, WayRecord> | null>,
+): Promise<EdgeTagging> {
   if (!EDGE_TAG_PROFILES.has(input.profile ?? '') || path.length > MAX_EDGE_TAG_METERS) return { stretches: [], marks: [] }
   const ways = routeWays(input.distances, input.details)
-  const ids = [...new Set(ways.map(w => w.osmWayId))]
   const pieces = routePieces(path, NODE_PIECE_METERS)
-  const [records, rows] = await Promise.all([
-    ids.length && ids.length <= MAX_EDGE_WAYS ? source.edgeWays(ids).catch(() => new Map<number, WayRecord>()) : new Map<number, WayRecord>(),
+  const [loaded, rows] = await Promise.all([
+    recordsPromise,
     source.edgeNodes(pieces, toleranceDegrees(NODE_METERS, path.coordinates[0][1])).catch(() => [] as EdgeNodeRow[]),
   ])
-  const nodes = rows.flatMap(r => path.project(r.coordinate, NODE_METERS).map(p => ({ distance: p.distance, tags: r.tags })))
+  const records = loaded ?? new Map<number, WayRecord>()
+  const segmentsOf = (indices: number[]) => {
+    const segments = new Set<number>()
+    for (const i of indices) {
+      const piece = pieces[i]
+      if (!piece) continue
+      for (let s = piece.firstSegment; s <= piece.lastSegment; s++) segments.add(s)
+    }
+    return segments
+  }
+  const nodes = rows.flatMap(r =>
+    path.project(r.coordinate, NODE_METERS, r.pieces ? segmentsOf(r.pieces) : undefined).map(p => ({ distance: p.distance, tags: r.tags })),
+  )
   const spans = crossingSpans(input.coordinates, input.distances, input.details)
   return {
     stretches: [...wayStretches(ways, records, path), ...crossingStretches(spans, nodes, ways, records)],
@@ -342,14 +401,22 @@ async function edgeTags(path: RoutePath, input: RouteContextInput, source: Route
 
 export async function getRouteContext(input: RouteContextInput, source: RouteContextSource = dbRouteContextSource): Promise<RouteContext> {
   if (input.coordinates.length < 2) return NONE
-  const path = routePath(input.coordinates.map(c => [c[0], c[1]] as LonLat))
+  const path = routePath(input.coordinates.map(c => [c[0], c[1]] as LonLat), input.distances)
+  // Start edgeWays once on foot/bike routes so both edgeTags and overpasses can
+  // share its result without issuing a duplicate wayLevels query.
+  const canLoadEdgeWays = EDGE_TAG_PROFILES.has(input.profile ?? '') && path.length <= MAX_EDGE_TAG_METERS
+  const edgeWayIds = canLoadEdgeWays ? [...new Set(routeWays(input.distances, input.details).map(w => w.osmWayId))] : []
+  const sharedWays: Promise<Map<number, WayRecord> | null> =
+    canLoadEdgeWays && edgeWayIds.length && edgeWayIds.length <= MAX_EDGE_WAYS
+      ? source.edgeWays(edgeWayIds).catch(() => null)
+      : Promise.resolve(null)
   const settle = <T>(p: Promise<T[]>) => p.catch(() => [] as T[])
   const [crossed, over, inStates, inParks, tagged] = await Promise.all([
     crossings(input, source).catch((): Crossings => ({ names: [], diagonals: [] })),
-    settle(overpasses(path, input, source)),
+    settle(overpasses(path, input, source, sharedWays)),
     settle(states(path, source)),
     settle(parks(path, input, source)),
-    edgeTags(path, input, source).catch((): EdgeTagging => ({ stretches: [], marks: [] })),
+    edgeTags(path, input, source, sharedWays).catch((): EdgeTagging => ({ stretches: [], marks: [] })),
   ])
   return {
     crossingNames: crossed.names,

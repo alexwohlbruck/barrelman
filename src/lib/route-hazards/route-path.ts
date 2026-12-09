@@ -65,9 +65,14 @@ export interface RoutePath {
 /** Passes nearer each other than this along the route are one pass. */
 const SAME_PASS_METERS = 30
 
-export function routePath(coordinates: LonLat[]): RoutePath {
-  const cumulative = [0]
-  for (let i = 1; i < coordinates.length; i++) cumulative.push(cumulative[i - 1] + haversine(coordinates[i - 1], coordinates[i]))
+export function routePath(coordinates: LonLat[], precomputedCumulative?: number[]): RoutePath {
+  let cumulative: number[]
+  if (precomputedCumulative && precomputedCumulative.length === coordinates.length) {
+    cumulative = precomputedCumulative
+  } else {
+    cumulative = [0]
+    for (let i = 1; i < coordinates.length; i++) cumulative.push(cumulative[i - 1] + haversine(coordinates[i - 1], coordinates[i]))
+  }
   const length = cumulative[cumulative.length - 1] ?? 0
 
   const at = (distance: number): LonLat => {
