@@ -13,6 +13,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
+* Transit routing runs its post-search enrichment (interchangeable routes, direction labels and feed attribution) in parallel, batches and caches interchangeable-route lookups per feed, and uses a lightweight MOTIS-only warm-up query instead of the full itinerary pipeline. MOTIS config generation now defaults to 60 timetable days and 7-minute transfer footpaths to keep the transfer graph compact and cache-resident.
+* Directions (`/route`, `/route/hazards`, `/route/lanes`) reuse precomputed route polylines, share OSM way tags between edge-tagging and overpass checks, skip sidewalk-name lookups on car-only routes, scope edge-node and hazard matching to matched route pieces, and replace quadratic segment/lane sweeps with linear passes.
 * "Build Road Markings" builds several blocks at a time and carries on where it left off when stopped, so the whole US takes most of a day rather than several; `ROAD_MARKINGS_WORKERS` sets how many.
 * "Update Road Markings" rebuilds neighbouring cells together and several blocks at a time.
 * WAL and new TOAST values are compressed with lz4 by default. Set `BARRELMAN_DB_WAL_COMPRESSION=on` and `BARRELMAN_DB_TOAST_COMPRESSION=pglz` for the old behaviour.

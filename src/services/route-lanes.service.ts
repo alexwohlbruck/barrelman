@@ -11,8 +11,8 @@ import { crossSection, STREETS, type CrossSectionLane, type DrivingSide, type Ta
 import { drivingSideFor } from '../lib/lanes/driving-side'
 import { bikeOffset, laneFor, lanePlan, recommendedLane, turnFromAngle, type PlanLane, type Turn } from '../lib/lanes/lane-plan'
 import {
-  cumulativeDistances,
-  distanceAlong,
+  Polyline,
+  distancesAlong,
   headingChange,
   laneLine,
   type Corner,
@@ -135,28 +135,14 @@ interface Driven {
   sharrow: DrivingSide | null
 }
 
-function pointAlong(route: [number, number][], cumulative: number[], s: number): [number, number] {
-  let lo = 0
-  let hi = cumulative.length - 1
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1
-    if (cumulative[mid] <= s) lo = mid
-    else hi = mid
-  }
-  const span = cumulative[hi] - cumulative[lo]
-  const t = span > 0 ? Math.min(1, Math.max(0, (s - cumulative[lo]) / span)) : 0
-  const a = route[lo]
-  const b = route[hi]
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-}
-
 /** A way's lanes as the route meets them, offsets right of the route. */
-function driven(stretch: Stretch, way: WayRecord | undefined, route: [number, number][], cumulative: number[], side: DrivingSide, profile: LanesProfile): Driven | null {
+function driven(stretch: Stretch, way: WayRecord | undefined, line: Polyline, side: DrivingSide, profile: LanesProfile): Driven | null {
   if (!way || way.coordinates.length < 2 || !STREETS.has(way.tags.highway ?? '')) return null
-  const pointAt = (s: number) => pointAlong(route, cumulative, s)
   const inset = Math.min(1, (stretch.to - stretch.from) / 4)
-  const start = pointAt(stretch.from + inset)
-  const along = distanceAlong(way.coordinates, pointAt(stretch.to - inset)) >= distanceAlong(way.coordinates, start)
+  const start = line.pointAt(stretch.from + inset)
+  const end = line.pointAt(stretch.to - inset)
+  const [startAlong, endAlong] = distancesAlong(way.coordinates, [start, end])
+  const along = endAlong >= startAlong
   const section = crossSection(way.tags, { americas: start[0] < -30, side })
   // A car can only follow a one-way's traffic; a bike may ride a contraflow lane.
   const withTraffic = (section.oneway && profile === 'car') || along !== section.flip
@@ -174,6 +160,30 @@ function driven(stretch: Stretch, way: WayRecord | undefined, route: [number, nu
   }
 }
 
+/** First stretch index whose `to` is within `AT_JOIN_METERS` of `distance`, or -1. */
+function findJoin(parts: Stretch[], distance: number): number {
+  let lo = 0
+  let hi = parts.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (parts[mid].to < distance - AT_JOIN_METERS) lo = mid + 1
+    else hi = mid
+  }
+  return lo < parts.length && Math.abs(parts[lo].to - distance) <= AT_JOIN_METERS ? lo : -1
+}
+
+/** First stretch index with `distance < part.to`, or -1. */
+function findStretch(parts: Stretch[], distance: number): number {
+  let lo = 0
+  let hi = parts.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (parts[mid].to <= distance) lo = mid + 1
+    else hi = mid
+  }
+  return lo < parts.length ? lo : -1
+}
+
 export async function getRouteLanes(request: RouteLanesRequest, loadWays: LoadWays = loadWaysFromDb): Promise<RouteLanesResponse> {
   const coords = request.coordinates
   if (!Array.isArray(coords) || coords.length < 2) throw new RouteLanesRequestError('coordinates needs at least 2 points')
@@ -182,12 +192,14 @@ export async function getRouteLanes(request: RouteLanesRequest, loadWays: LoadWa
 
   const side = request.drivingSide ?? drivingSideFor(request.country)
   const profile = request.profile ?? 'car'
-  const cumulative = cumulativeDistances(coords)
-  const length = cumulative.at(-1)!
+  // Build one Polyline for the route so maneuver heading checks, steadyOffsets
+  // joins, and laneLine all share the same precomputed cumulative distances.
+  const line = new Polyline(coords)
+  const length = line.length
   const parts = stretches(request.ways, length)
   const ids = [...new Set(parts.flatMap(p => (p.osmWayId == null ? [] : [p.osmWayId])))]
   const records = await loadWays(ids)
-  const roads = parts.map(p => (p.osmWayId == null ? null : driven(p, records.get(p.osmWayId), coords, cumulative, side, profile)))
+  const roads = parts.map(p => (p.osmWayId == null ? null : driven(p, records.get(p.osmWayId), line, side, profile)))
 
   // Each maneuver at the join it turns at, with the stretch it leaves.
   const maneuvers = (request.maneuvers ?? [])
@@ -195,14 +207,14 @@ export async function getRouteLanes(request: RouteLanesRequest, loadWays: LoadWa
     .filter(m => m.distance > AT_JOIN_METERS && m.distance < length - AT_JOIN_METERS)
   const atJoin = new Map<number, { index: number; distance: number; turn: Turn }>()
   for (const m of maneuvers) {
-    const join = parts.findIndex(p => Math.abs(p.to - m.distance) <= AT_JOIN_METERS)
-    const i = join >= 0 ? join : parts.findIndex(p => m.distance < p.to)
+    const join = findJoin(parts, m.distance)
+    const i = join >= 0 ? join : findStretch(parts, m.distance)
     if (i < 0 || i === parts.length - 1) continue
     const at = join >= 0 ? parts[i].to : m.distance
-    atJoin.set(i, { index: m.index, distance: at, turn: m.turn ?? turnFromAngle(headingChange(coords, at)) })
+    atJoin.set(i, { index: m.index, distance: at, turn: m.turn ?? turnFromAngle(headingChange(line, at)) })
   }
 
-  if (profile === 'bike') return bikeLanes(parts, roads, atJoin, coords, side)
+  if (profile === 'bike') return bikeLanes(parts, roads, atJoin, coords, line, side)
 
   const lanePlans: ManeuverLanePlan[] = []
   const runs: LaneRun[] = []
@@ -255,7 +267,7 @@ export async function getRouteLanes(request: RouteLanesRequest, loadWays: LoadWa
     arrivedBy = maneuver && maneuver.turn !== 'through' ? maneuver.turn : null
   })
 
-  const laneGeometry = ways.length > 0 ? { type: 'LineString' as const, ...laneLine(coords, runs, corners) } : null
+  const laneGeometry = ways.length > 0 ? { type: 'LineString' as const, ...laneLine(coords, runs, corners, line) } : null
   return { drivingSide: side, lanePlan: lanePlans, laneGeometry, ways }
 }
 
@@ -300,6 +312,7 @@ function bikeLanes(
   roads: (Driven | null)[],
   atJoin: Map<number, { distance: number; turn: Turn }>,
   coords: [number, number][],
+  line: Polyline,
   side: DrivingSide,
 ): RouteLanesResponse {
   const runs: LaneRun[] = []
@@ -308,7 +321,7 @@ function bikeLanes(
   const offsets = steadyOffsets(
     parts,
     roads.map(road => (road ? bikeOffset(road.lanes, side, road.sharrow ?? side) : null)),
-    i => (atJoin.get(i)?.turn ?? turnFromAngle(headingChange(coords, parts[i].to))) !== 'through',
+    i => (atJoin.get(i)?.turn ?? turnFromAngle(headingChange(line, parts[i].to))) !== 'through',
   )
   parts.forEach((part, i) => {
     const road = roads[i]
@@ -331,6 +344,6 @@ function bikeLanes(
       exitLane: lane.index,
     })
   })
-  const laneGeometry = ways.length > 0 ? { type: 'LineString' as const, ...laneLine(coords, runs, corners) } : null
+  const laneGeometry = ways.length > 0 ? { type: 'LineString' as const, ...laneLine(coords, runs, corners, line) } : null
   return { drivingSide: side, lanePlan: [], laneGeometry, ways }
 }

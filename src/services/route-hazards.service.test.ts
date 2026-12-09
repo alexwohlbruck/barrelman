@@ -85,6 +85,26 @@ describe('getRouteHazards', () => {
     expect(hazards.map(h => [h.kind, h.osm])).toEqual([['tram_crossing', 'way/20']])
   })
 
+  test('an out-and-back route reports a hazard way on both passes without scanning the middle gap', async () => {
+    const outAndBack: LonLat[] = [at(0), at(200), at(200, 1000), at(200), at(0)]
+    const { hazards } = await getRouteHazards(
+      { coordinates: outAndBack, profile: 'bike' },
+      {
+        points: async () => [],
+        ways: async pieces => [{
+          osmId: 30,
+          tags: { highway: 'residential', lit: 'no' },
+          coordinates: [at(20), at(180)],
+          pieces: [0, 1, pieces.length - 2, pieces.length - 1],
+        }],
+        waysAtNodes: async () => new Map(),
+      },
+    )
+    expect(hazards).toHaveLength(2)
+    expect(hazards[0].distance).toBeCloseTo(20, -1)
+    expect(hazards[1].distance).toBeGreaterThan(2000)
+  })
+
   test('refuses a route too short to measure', async () => {
     expect(getRouteHazards({ coordinates: [at(0)], profile: 'car' }, source([]))).rejects.toBeInstanceOf(RouteHazardsRequestError)
   })

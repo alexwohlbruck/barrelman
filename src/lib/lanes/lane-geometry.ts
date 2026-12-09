@@ -77,12 +77,12 @@ function fromLocal(origin: [number, number], v: V): [number, number] {
   return [origin[0] + v[0] / (M_PER_DEG * Math.cos((origin[1] * Math.PI) / 180)), origin[1] + v[1] / M_PER_DEG]
 }
 
-class Polyline {
+export class Polyline {
   readonly cumulative: number[]
   readonly length: number
 
-  constructor(readonly coords: [number, number][]) {
-    this.cumulative = cumulativeDistances(coords)
+  constructor(readonly coords: [number, number][], cumulative?: number[]) {
+    this.cumulative = cumulative && cumulative.length === coords.length ? cumulative : cumulativeDistances(coords)
     this.length = this.cumulative.at(-1) ?? 0
   }
 
@@ -131,12 +131,28 @@ class Polyline {
   }
 }
 
+function hasCornerNear(sortedCorners: Corner[], b: number): boolean {
+  if (!sortedCorners.length) return false
+  let lo = 0
+  let hi = sortedCorners.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const diff = sortedCorners[mid].at - b
+    if (Math.abs(diff) < 0.5) return true
+    if (diff < 0) lo = mid + 1
+    else hi = mid - 1
+  }
+  return false
+}
+
 /** The offset the runs put the lane at, at `s`, before any corner. */
-export function offsetAt(runs: LaneRun[], corners: Corner[], s: number): number {
+export function offsetAt(runs: LaneRun[], corners: Corner[], s: number, cornersSorted = false): number {
   const i = runIndexAt(runs, s)
   if (i < 0) return 0
   const own = inRun(runs[i], s)
-  const cornerAt = (b: number) => corners.some(c => Math.abs(c.at - b) < 0.5)
+  const cornerAt = cornersSorted
+    ? (b: number) => hasCornerNear(corners, b)
+    : (b: number) => corners.some(c => Math.abs(c.at - b) < 0.5)
   const prev = runs[i - 1]
   if (prev && s - runs[i].from < BLEND_METERS && !cornerAt(runs[i].from)) {
     const t = smoothstep((s - (runs[i].from - BLEND_METERS)) / (2 * BLEND_METERS))
@@ -152,8 +168,14 @@ export function offsetAt(runs: LaneRun[], corners: Corner[], s: number): number 
 
 function runIndexAt(runs: LaneRun[], s: number): number {
   if (runs.length === 0) return -1
-  for (let i = 0; i < runs.length; i++) if (s < runs[i].to) return i
-  return runs.length - 1
+  let lo = 0
+  let hi = runs.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (s < runs[mid].to) hi = mid
+    else lo = mid + 1
+  }
+  return lo
 }
 
 /** The lane change inside a run: [start, end] in route distance. */
@@ -225,12 +247,13 @@ function cornerArc(line: Polyline, runs: LaneRun[], corners: Corner[], corner: C
 }
 
 /** The route in its lanes: `runs` cover it end to end, `corners` are its turns. */
-export function laneLine(coords: [number, number][], runs: LaneRun[], corners: Corner[]): LaneLine {
-  const line = new Polyline(coords)
+export function laneLine(coords: [number, number][], runs: LaneRun[], corners: Corner[], prebuiltLine?: Polyline): LaneLine {
+  const line = prebuiltLine ?? new Polyline(coords)
   if (coords.length < 2 || line.length === 0) return { coordinates: coords.slice(), measures: line.cumulative.slice() }
 
-  const arcs = corners
-    .map(c => cornerArc(line, runs, corners, c))
+  const sortedCorners = corners.slice().sort((a, b) => a.at - b.at)
+  const arcs = sortedCorners
+    .map(c => cornerArc(line, runs, sortedCorners, c))
     .filter((a): a is Arc => a != null)
     .sort((a, b) => a.from - b.from)
     .filter((a, i, all) => i === 0 || a.from > all[i - 1].to)
@@ -256,7 +279,14 @@ export function laneLine(coords: [number, number][], runs: LaneRun[], corners: C
     coordinates.push(p)
     measures.push(s)
   }
-  const outside = [...samples.keys()].filter(s => !arcs.some(a => s >= a.from && s <= a.to))
+  const sortedSamples = [...samples.keys()].sort((a, b) => a - b)
+  const outside: number[] = []
+  let arcIdx = 0
+  for (const s of sortedSamples) {
+    while (arcIdx < arcs.length && arcs[arcIdx].to < s) arcIdx++
+    if (arcIdx < arcs.length && s >= arcs[arcIdx].from) continue
+    outside.push(s)
+  }
   const events = [...outside.map(s => ({ s, arc: null as Arc | null })), ...arcs.map(a => ({ s: a.from, arc: a }))]
   for (const { s, arc } of events.sort((a, b) => a.s - b.s)) {
     if (arc) {
@@ -265,23 +295,21 @@ export function laneLine(coords: [number, number][], runs: LaneRun[], corners: C
       continue
     }
     const origin = line.pointAt(s)
-    const o = offsetAt(runs, corners, s)
+    const o = offsetAt(runs, sortedCorners, s, true)
     push(Math.abs(o) < 1e-3 ? origin : fromLocal(origin, scale(line.sideAt(s, samples.get(s) ?? null), o)), s)
   }
   return { coordinates, measures }
 }
 
 /** Degrees the route turns at `at`, right positive, read over `reach` metres either side. */
-export function headingChange(coords: [number, number][], at: number, reach = 15): number {
-  const line = new Polyline(coords)
+export function headingChange(coordsOrLine: [number, number][] | Polyline, at: number, reach = 15): number {
+  const line = coordsOrLine instanceof Polyline ? coordsOrLine : new Polyline(coordsOrLine)
   const dIn = line.direction(at - reach, at)
   const dOut = line.direction(at, at + reach)
   return (-Math.atan2(cross(dIn, dOut), dot(dIn, dOut)) * 180) / Math.PI
 }
 
-/** Metres along `coords` to the point on it nearest `p`. */
-export function distanceAlong(coords: [number, number][], p: [number, number]): number {
-  const cumulative = cumulativeDistances(coords)
+function nearestAlong(coords: [number, number][], cumulative: number[], p: [number, number]): number {
   let best = Infinity
   let along = 0
   for (let i = 0; i + 1 < coords.length; i++) {
@@ -297,4 +325,15 @@ export function distanceAlong(coords: [number, number][], p: [number, number]): 
     }
   }
   return along
+}
+
+/** Metres along `coords` to the point on it nearest each point in `points`, computing cumulative distances once. */
+export function distancesAlong(coords: [number, number][], points: [number, number][]): number[] {
+  const cumulative = cumulativeDistances(coords)
+  return points.map(p => nearestAlong(coords, cumulative, p))
+}
+
+/** Metres along `coords` to the point on it nearest `p`. */
+export function distanceAlong(coords: [number, number][], p: [number, number]): number {
+  return nearestAlong(coords, cumulativeDistances(coords), p)
 }
