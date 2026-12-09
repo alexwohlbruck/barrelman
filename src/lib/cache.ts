@@ -34,3 +34,10 @@ export const brandCache = new LRUCache<string, any>({
   max: 2000,
   ttl: 60 * 60 * 1000,
 })
+
+// Interchangeable transit route lookups (board→…→alight sequences per feed):
+// 1h TTL. Derived from static GTFS trip patterns that only change on import.
+export const interchangeableRoutesCache = new LRUCache<string, any>({
+  max: 5000,
+  ttl: 60 * 60 * 1000,
+})

@@ -2121,8 +2121,11 @@ export const SERVABLE_FEED = sql`(
 export async function generateMotisConfig(options?: MotisConfigOptions): Promise<string> {
   const {
     gtfsDir = 'gtfs',
-    numDays = 365,
-    maxFootpathLength = 15,
+    // 60 days keeps tt.bin compact and cache-resident; feeds refresh weekly/monthly.
+    numDays = 60,
+    // 7 min (~525 m) covers station interchanges and nearby bus transfers without
+    // the quadratic footpath explosion 15 min creates in dense urban bus networks.
+    maxFootpathLength = 7,
     rtUpdateInterval = Number(process.env.MOTIS_RT_UPDATE_INTERVAL) || 60,
     rtHttpTimeout = Number(process.env.MOTIS_RT_HTTP_TIMEOUT) || 15,
     threads = Number(process.env.MOTIS_THREADS) || undefined,

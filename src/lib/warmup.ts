@@ -22,7 +22,7 @@
 import { db } from '../db'
 import { sql } from 'drizzle-orm'
 import {
-  getIntermodalRoute,
+  warmTransitSearch,
   transitIdleMs,
   type IntermodalRouteRequest,
 } from '../services/transit.service'
@@ -45,20 +45,34 @@ interface WarmPoint {
 
 let cachedPoints: WarmPoint[] | null = null
 
-/** One representative coordinate per feed (its stop centroid), busiest feeds
- *  first. Cached after first load — feed geography doesn't change at runtime. */
+/** One representative coordinate per feed (a real stop near its median rather
+ *  than a bare centroid, which for wide or coastal feeds can land in water),
+ *  busiest feeds first. Cached after first load — feed geography doesn't change
+ *  at runtime. */
 async function loadWarmPoints(): Promise<WarmPoint[]> {
   if (cachedPoints) return cachedPoints
   try {
     const rows = (await db.execute(
       sql`
-        SELECT AVG(stop_lat)::float AS lat, AVG(stop_lon)::float AS lng
-        FROM gtfs_stops
-        WHERE (location_type = 0 OR location_type IS NULL)
-          AND stop_lat IS NOT NULL AND stop_lon IS NOT NULL
-        GROUP BY feed_id
-        ORDER BY COUNT(*) DESC
-        LIMIT ${MAX_WARM_FEEDS}
+        WITH top_feeds AS (
+          SELECT feed_id, AVG(stop_lat) AS avg_lat, AVG(stop_lon) AS avg_lon, COUNT(*) AS n
+          FROM gtfs_stops
+          WHERE (location_type = 0 OR location_type IS NULL)
+            AND stop_lat IS NOT NULL AND stop_lon IS NOT NULL
+          GROUP BY feed_id
+          ORDER BY n DESC
+          LIMIT ${MAX_WARM_FEEDS}
+        )
+        SELECT DISTINCT ON (tf.n, tf.feed_id)
+          s.stop_lat::float AS lat,
+          s.stop_lon::float AS lng
+        FROM top_feeds tf
+        JOIN gtfs_stops s ON s.feed_id = tf.feed_id
+        WHERE (s.location_type = 0 OR s.location_type IS NULL)
+          AND s.stop_lat IS NOT NULL AND s.stop_lon IS NOT NULL
+        ORDER BY tf.n DESC, tf.feed_id,
+          (s.stop_lat - tf.avg_lat) * (s.stop_lat - tf.avg_lat) +
+          (s.stop_lon - tf.avg_lon) * (s.stop_lon - tf.avg_lon)
       `,
     )) as any[]
     cachedPoints = rows
@@ -84,11 +98,12 @@ async function warmPoint({ lat, lng }: WarmPoint): Promise<void> {
   }
   // Warm both query shapes the multimodal planner fires concurrently per trip:
   // WALK-access transit, and direct-RENTAL shared mobility. MOTIS warms these
-  // independently, so both are needed.
-  await getIntermodalRoute({ ...base, numItineraries: 3, maxTransfers: 3 }).catch(
+  // independently, so both are needed. Uses warmTransitSearch so warmup hits
+  // MOTIS without firing live GTFS-RT fetches or Postgres enrichment stages.
+  await warmTransitSearch({ ...base, numItineraries: 3, maxTransfers: 3 }).catch(
     () => {},
   )
-  await getIntermodalRoute({
+  await warmTransitSearch({
     ...base,
     numItineraries: 8,
     maxTransfers: 0,
