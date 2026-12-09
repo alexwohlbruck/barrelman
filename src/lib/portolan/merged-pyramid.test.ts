@@ -1,35 +1,54 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { encodeLayer, readLayer } from '../line-elevation/mvt'
-import { canonicalJson, MERGED_DIR, mergePyramids, planMerge, unionBounds } from './merged-pyramid'
+import { canonicalJson, mergeIsStale, mergePyramids, planMerge, TIERS, unionBounds } from './merged-pyramid'
 
 const MODES = { bus: { width: 0.5, opacity: 0.9 }, metro: { width: 1, opacity: 1 } }
 
 describe('planMerge', () => {
-  test('takes the feeds that share the commonest max zoom and mode widths', () => {
-    const index = [
-      { feed: 'a', maxzoom: 18 },
-      { feed: 'b', maxzoom: 18 },
-      { feed: 'amtrak', maxzoom: 15 },
-      { feed: 'odd', maxzoom: 18 },
-      { feed: 'bare', maxzoom: 18 },
-    ]
-    const modes: Record<string, unknown> = { a: MODES, b: { metro: MODES.metro, bus: MODES.bus }, amtrak: MODES, odd: { metro: { width: 2, opacity: 1 } } }
-    const plan = planMerge(index, feed => modes[feed])
-    expect(plan.maxzoom).toBe(18)
-    expect(plan.feeds).toEqual(['a', 'b'])
-    expect(plan.modes).toEqual(MODES)
-    expect(plan.left).toEqual([
-      { feed: 'amtrak', reason: 'max zoom 15, not 18' },
+  const plan = (index: Array<{ feed: string; maxzoom: number }>, modes: Record<string, unknown>) => planMerge(index, feed => modes[feed])
+
+  test('puts continent-wide feeds in the intercity tier and the rest in local', () => {
+    const { tiers, left } = plan(
+      [
+        { feed: 'a', maxzoom: 18 },
+        { feed: 'b', maxzoom: 18 },
+        { feed: 'amtrak', maxzoom: 15 },
+        { feed: 'viarail', maxzoom: 15 },
+      ],
+      { a: MODES, b: { metro: MODES.metro, bus: MODES.bus }, amtrak: MODES, viarail: MODES },
+    )
+    expect(tiers).toEqual([
+      { name: 'local', dir: '_local', maxzoom: 18, feeds: ['a', 'b'], modes: MODES },
+      { name: 'intercity', dir: '_intercity', maxzoom: 15, feeds: ['amtrak', 'viarail'], modes: MODES },
+    ])
+    expect(left).toEqual([])
+  })
+
+  test('leaves a feed that differs from the rest of its tier on its own', () => {
+    const { tiers, left } = plan(
+      [
+        { feed: 'a', maxzoom: 18 },
+        { feed: 'odd', maxzoom: 18 },
+        { feed: 'bare', maxzoom: 18 },
+        { feed: 'amtrak', maxzoom: 15 },
+        { feed: 'viarail', maxzoom: 15 },
+        { feed: 'trans-siberian', maxzoom: 13 },
+      ],
+      { a: MODES, odd: { metro: { width: 2, opacity: 1 } }, amtrak: MODES, viarail: MODES, 'trans-siberian': MODES },
+    )
+    expect(tiers.map(t => t.feeds)).toEqual([['a'], ['amtrak', 'viarail']])
+    expect(left).toEqual([
       { feed: 'odd', reason: 'its own mode widths' },
       { feed: 'bare', reason: 'no style manifest' },
+      { feed: 'trans-siberian', reason: "max zoom 13, not intercity's 15" },
     ])
   })
 
   test('merges nothing from an empty index', () => {
-    expect(planMerge([], () => undefined)).toMatchObject({ feeds: [], left: [] })
+    expect(plan([], {})).toMatchObject({ tiers: [{ feeds: [] }, { feeds: [] }], left: [] })
   })
 })
 
@@ -51,16 +70,17 @@ describe('mergePyramids', () => {
     writeFileSync(`${path}.tmp`, bytes)
     renameSync(`${path}.tmp`, path)
   }
-  const feed = (name: string, bounds: number[]) => {
+  const feed = (name: string, bounds: number[], maxzoom = 18) => {
     mkdirSync(join(dir, name), { recursive: true })
     writeFileSync(join(dir, name, 'style.json'), JSON.stringify({ modes: MODES, colors: { [name]: 'fff' } }))
     writeFileSync(join(dir, name, 'tiles.json'), JSON.stringify({ vector_layers: [{ id: 'ribbons' }] }))
-    return { feed: name, bounds, maxzoom: 1 }
+    return { feed: name, bounds, maxzoom }
   }
   const index = (entries: unknown[]) => writeFileSync(join(dir, 'index.json'), JSON.stringify(entries))
-  const merged = (z: number, x: number, y: number) => join(dir, MERGED_DIR, `${z}`, `${x}`, `${y}.mvt`)
-  const feedsAt = (z: number, x: number, y: number) =>
-    readLayer(new Uint8Array(readFileSync(merged(z, x, y))), 'ribbons')!.features.map(f => `${f.properties._feed}:${f.properties.routes}`)
+  const merged = (z: number, x: number, y: number, tier: string = TIERS.local) => join(dir, tier, `${z}`, `${x}`, `${y}.mvt`)
+  const tileJson = (tier: string = TIERS.local) => JSON.parse(readFileSync(join(dir, tier, 'tiles.json'), 'utf8'))
+  const feedsAt = (z: number, x: number, y: number, tier?: string) =>
+    readLayer(new Uint8Array(readFileSync(merged(z, x, y, tier))), 'ribbons')!.features.map(f => `${f.properties._feed}:${f.properties.routes}`)
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'merged-pyramid-'))
@@ -76,19 +96,18 @@ describe('mergePyramids', () => {
     put('a', 1, 0, 0, tile('A1'))
     put('b', 1, 1, 1, tile('B1'))
 
-    const first = mergePyramids(dir)
-    expect(first).toMatchObject({ feeds: 2, tiles: 3, written: 3, removed: 0, failed: 0 })
+    const [first] = mergePyramids(dir)
+    expect(first).toMatchObject({ tier: 'local', feeds: 2, tiles: 3, written: 3, removed: 0, failed: 0 })
     expect(feedsAt(0, 0, 0)).toEqual(['a:A', 'b:B'])
     expect(feedsAt(1, 0, 0)).toEqual(['a:A1'])
     expect(feedsAt(1, 1, 1)).toEqual(['b:B1'])
-    const tileJson = JSON.parse(readFileSync(join(dir, MERGED_DIR, 'tiles.json'), 'utf8'))
-    expect(tileJson).toMatchObject({ maxzoom: 1, bounds: [-75, 40, -73, 41], feeds: ['a', 'b'], tiles: ['{z}/{x}/{y}.mvt'], vector_layers: [{ id: 'ribbons' }] })
-    expect(JSON.parse(readFileSync(join(dir, MERGED_DIR, 'style.json'), 'utf8'))).toEqual({ modes: MODES })
+    expect(tileJson()).toMatchObject({ maxzoom: 18, bounds: [-75, 40, -73, 41], feeds: ['a', 'b'], tiles: ['{z}/{x}/{y}.mvt'], vector_layers: [{ id: 'ribbons' }] })
+    expect(JSON.parse(readFileSync(join(dir, TIERS.local, 'style.json'), 'utf8'))).toEqual({ modes: MODES })
 
-    expect(mergePyramids(dir)).toMatchObject({ written: 0, removed: 0, version: first.version })
+    expect(mergePyramids(dir)[0]).toMatchObject({ written: 0, removed: 0, version: first.version })
 
     put('b', 0, 0, 0, tile('B2'))
-    expect(mergePyramids(dir)).toMatchObject({ written: 1, removed: 0 })
+    expect(mergePyramids(dir)[0]).toMatchObject({ written: 1, removed: 0 })
     expect(feedsAt(0, 0, 0)).toEqual(['a:A', 'b:B2'])
   })
 
@@ -102,10 +121,64 @@ describe('mergePyramids', () => {
     mergePyramids(dir)
 
     index([a])
-    const tally = mergePyramids(dir)
+    const [tally] = mergePyramids(dir)
     expect(tally).toMatchObject({ feeds: 1, written: 1, removed: 1 })
     expect(feedsAt(0, 0, 0)).toEqual(['a:A'])
     expect(existsSync(merged(1, 1, 1))).toBe(false)
-    expect(JSON.parse(readFileSync(join(dir, MERGED_DIR, 'tiles.json'), 'utf8')).feeds).toEqual(['a'])
+    expect(tileJson().feeds).toEqual(['a'])
+  })
+
+  test('builds intercity rail into its own pyramid, and removes a tier left empty', () => {
+    const a = feed('a', [-74, 40, -73, 41])
+    const amtrak = feed('amtrak', [-126, 24, -66, 50.5], 15)
+    index([a, amtrak])
+    put('a', 0, 0, 0, tile('A'))
+    put('amtrak', 0, 0, 0, tile('NE'))
+
+    expect(mergePyramids(dir).map(t => [t.tier, t.feeds, t.written])).toEqual([['local', 1, 1], ['intercity', 1, 1]])
+    expect(feedsAt(0, 0, 0)).toEqual(['a:A'])
+    expect(feedsAt(0, 0, 0, TIERS.intercity)).toEqual(['amtrak:NE'])
+    expect(tileJson(TIERS.intercity)).toMatchObject({ name: 'Intercity rail', maxzoom: 15, feeds: ['amtrak'] })
+
+    index([a])
+    mergePyramids(dir)
+    expect(existsSync(join(dir, TIERS.intercity))).toBe(false)
+  })
+
+  describe('mergeIsStale', () => {
+    const later = (path: string) => {
+      const t = new Date(Date.now() + 60_000)
+      utimesSync(path, t, t)
+    }
+
+    test('is stale until a merge runs, then until a member pyramid is rebuilt', () => {
+      const a = feed('a', [0, 0, 1, 1])
+      index([a])
+      put('a', 0, 0, 0, tile('A'))
+      expect(mergeIsStale(dir)).toBe(true)
+
+      mergePyramids(dir)
+      expect(mergeIsStale(dir)).toBe(false)
+
+      later(join(dir, 'a', 'tiles.json'))
+      expect(mergeIsStale(dir)).toBe(true)
+    })
+
+    test('is stale when index.json moves, as when a feed joins', () => {
+      index([feed('a', [0, 0, 1, 1])])
+      put('a', 0, 0, 0, tile('A'))
+      mergePyramids(dir)
+
+      later(join(dir, 'index.json'))
+      expect(mergeIsStale(dir)).toBe(true)
+    })
+
+    test('retries a merge that left failed tiles', () => {
+      index([feed('a', [0, 0, 1, 1])])
+      put('a', 0, 0, 0, new Uint8Array([0xff, 0xff, 0xff]))
+      const [tally] = mergePyramids(dir)
+      expect(tally.failed).toBeGreaterThan(0)
+      expect(mergeIsStale(dir)).toBe(true)
+    })
   })
 })

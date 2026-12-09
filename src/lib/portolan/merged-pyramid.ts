@@ -1,23 +1,29 @@
 /**
- * Builds `_merged`, one pyramid holding every feed a map can draw from a
- * single source, next to the per-feed pyramids it is made from. Rebuilds
+ * Builds the merged pyramids, each holding many feeds a map can draw from a
+ * single source, next to the per-feed pyramids they are made from. Rebuilds
  * only the tiles whose inputs changed since the last run.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'fs'
 import { basename, dirname, join } from 'path'
 import { mergeTiles } from './merge-tiles'
 
-export const MERGED_DIR = '_merged'
+/** One merged pyramid per kind of network: city systems, and rail that crosses countries. */
+export const TIERS = { local: '_local', intercity: '_intercity' } as const
+export type TierName = keyof typeof TIERS
+export const TIER_DIRS: readonly string[] = Object.values(TIERS)
 
-/** Per column of the merged pyramid: each tile's inputs, as of the run that wrote it. */
+/** Portolan's pyramid top. It caps a feed below it only when the feed spans a continent. */
+const FULL_ZOOM = 18
+
+/** Per column of a merged pyramid: each tile's inputs, as of the run that wrote it. */
 const INPUTS_FILE = '.inputs.json'
 
 export type IndexEntry = { feed: string; bounds?: number[]; maxzoom: number }
 
+export type TierPlan = { name: TierName; dir: string; maxzoom: number; feeds: string[]; modes: unknown }
+
 export type MergePlan = {
-  maxzoom: number
-  feeds: string[]
-  modes: unknown
+  tiers: TierPlan[]
   /** Feeds left to their own pyramids, with why. */
   left: Array<{ feed: string; reason: string }>
 }
@@ -44,30 +50,33 @@ function mostCommon<T>(values: T[], key: (v: T) => string): T | undefined {
   return best?.value
 }
 
+export const tierOf = (e: IndexEntry): TierName => (e.maxzoom >= FULL_ZOOM ? 'local' : 'intercity')
+
 /**
- * Which feeds go into the merged pyramid. A source has one max zoom and its
- * layers one width per mode, so only feeds that share both can draw from it:
- * the commonest max zoom, and the commonest `modes` of the feeds' style
- * manifests. The rest keep drawing from their own pyramids.
+ * Which feeds go into which merged pyramid. A source has one max zoom and its
+ * layers one width per mode, so a tier takes the feeds sharing its commonest
+ * max zoom and commonest `modes`; the rest keep their own pyramids.
  */
 export function planMerge(index: IndexEntry[], modesOf: (feed: string) => unknown | undefined): MergePlan {
-  const maxzoom = mostCommon(index.map(e => e.maxzoom), String) ?? 0
-  const candidates = index.filter(e => e.maxzoom === maxzoom)
-  const styled = candidates.map(e => ({ feed: e.feed, modes: modesOf(e.feed) })).filter(s => s.modes !== undefined)
-  const modes = mostCommon(styled.map(s => s.modes), canonicalJson)
+  const left: MergePlan['left'] = []
+  const tiers = (Object.keys(TIERS) as TierName[]).map(name => planTier(name, index.filter(e => tierOf(e) === name), modesOf, left))
+  return { tiers, left }
+}
+
+function planTier(name: TierName, members: IndexEntry[], modesOf: (feed: string) => unknown | undefined, left: MergePlan['left']): TierPlan {
+  const maxzoom = mostCommon(members.map(e => e.maxzoom), String) ?? 0
+  const styled = members.filter(e => e.maxzoom === maxzoom).map(e => modesOf(e.feed)).filter(m => m !== undefined)
+  const modes = mostCommon(styled, canonicalJson)
   const target = modes === undefined ? null : canonicalJson(modes)
   const feeds: string[] = []
-  const left: MergePlan['left'] = []
-  for (const e of index) {
-    if (e.maxzoom !== maxzoom) left.push({ feed: e.feed, reason: `max zoom ${e.maxzoom}, not ${maxzoom}` })
-    else {
-      const own = modesOf(e.feed)
-      if (own === undefined) left.push({ feed: e.feed, reason: 'no style manifest' })
-      else if (canonicalJson(own) !== target) left.push({ feed: e.feed, reason: 'its own mode widths' })
-      else feeds.push(e.feed)
-    }
+  for (const e of members) {
+    const own = modesOf(e.feed)
+    if (e.maxzoom !== maxzoom) left.push({ feed: e.feed, reason: `max zoom ${e.maxzoom}, not ${name}'s ${maxzoom}` })
+    else if (own === undefined) left.push({ feed: e.feed, reason: 'no style manifest' })
+    else if (canonicalJson(own) !== target) left.push({ feed: e.feed, reason: 'its own mode widths' })
+    else feeds.push(e.feed)
   }
-  return { maxzoom, feeds: feeds.sort(), modes, left }
+  return { name, dir: TIERS[name], maxzoom, feeds: feeds.sort(), modes }
 }
 
 export function unionBounds(boxes: Array<number[] | undefined>): number[] | undefined {
@@ -123,16 +132,57 @@ const signature = (path: string) => {
   return `${s.ino}:${s.size}:${Math.floor(s.mtimeMs)}`
 }
 
-export type MergeTally = { feeds: number; left: number; tiles: number; written: number; removed: number; failed: number; version: string }
+export type MergeTally = { tier: TierName; feeds: number; tiles: number; written: number; removed: number; failed: number; version: string }
 
-/** Brings `<tilesDir>/_merged` up to date with the live pyramids that `index.json` lists. */
-export function mergePyramids(tilesDir: string, log: (line: string) => void = () => {}): MergeTally {
+const TIER_NAMES: Record<TierName, string> = { local: 'Local transit', intercity: 'Intercity rail' }
+
+function planLive(tilesDir: string): { index: IndexEntry[]; plan: MergePlan } {
   const index = readJson<IndexEntry[]>(join(tilesDir, 'index.json')) ?? []
-  const plan = planMerge(index, feed => readJson<{ modes?: unknown }>(join(tilesDir, feed, 'style.json'))?.modes)
+  return { index, plan: planMerge(index, feed => readJson<{ modes?: unknown }>(join(tilesDir, feed, 'style.json'))?.modes) }
+}
+
+const mtime = (path: string) => {
+  try {
+    return statSync(path).mtimeMs
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether any merged pyramid is older than the live pyramids it is made from.
+ * A merged `tiles.json` carries the start of the run that wrote it as its
+ * mtime, and a failed run leaves it at the epoch so the next check retries.
+ */
+export function mergeIsStale(tilesDir: string): boolean {
+  const { plan } = planLive(tilesDir)
+  const index = mtime(join(tilesDir, 'index.json')) ?? 0
+  return plan.tiers.some(tier => {
+    const merged = mtime(join(tilesDir, tier.dir, 'tiles.json'))
+    if (!tier.feeds.length) return existsSync(join(tilesDir, tier.dir))
+    if (merged === undefined || merged < index) return true
+    return tier.feeds.some(feed =>
+      ['tiles.json', 'style.json'].some(file => (mtime(join(tilesDir, feed, file)) ?? 0) > merged),
+    )
+  })
+}
+
+/** Brings every merged pyramid under `tilesDir` up to date with the live pyramids that `index.json` lists. */
+export function mergePyramids(tilesDir: string, log: (line: string) => void = () => {}): MergeTally[] {
+  const { index, plan } = planLive(tilesDir)
   for (const { feed, reason } of plan.left) log(`${feed}: own pyramid (${reason})`)
-  const out = join(tilesDir, MERGED_DIR)
+  return plan.tiers.map(tier => mergeTier(tilesDir, index, tier, log))
+}
+
+function mergeTier(tilesDir: string, index: IndexEntry[], plan: TierPlan, log: (line: string) => void): MergeTally {
+  const started = new Date()
+  const out = join(tilesDir, plan.dir)
+  const tally: MergeTally = { tier: plan.name, feeds: plan.feeds.length, tiles: 0, written: 0, removed: 0, failed: 0, version: '' }
+  if (!plan.feeds.length) {
+    rmSync(out, { recursive: true, force: true })
+    return tally
+  }
   mkdirSync(out, { recursive: true })
-  const tally: MergeTally = { feeds: plan.feeds.length, left: plan.left.length, tiles: 0, written: 0, removed: 0, failed: 0, version: '' }
 
   for (let z = 0; z <= plan.maxzoom; z++) {
     const columns = new Map<number, string[]>()
@@ -153,10 +203,10 @@ export function mergePyramids(tilesDir: string, log: (line: string) => void = ()
   const previous = readJson<{ version?: string; feeds?: string[] }>(tilesPath)
   const changed = tally.written > 0 || tally.removed > 0 || canonicalJson(previous?.feeds ?? []) !== canonicalJson(plan.feeds)
   tally.version = !changed && previous?.version ? previous.version : Date.now().toString(36)
-  const first = plan.feeds.length ? readJson<{ vector_layers?: unknown }>(join(tilesDir, plan.feeds[0], 'tiles.json')) : undefined
+  const first = readJson<{ vector_layers?: unknown }>(join(tilesDir, plan.feeds[0], 'tiles.json'))
   const tileJson = {
     tilejson: '3.0.0',
-    name: 'All feeds',
+    name: TIER_NAMES[plan.name],
     minzoom: 0,
     maxzoom: plan.maxzoom,
     bounds: unionBounds(index.filter(e => plan.feeds.includes(e.feed)).map(e => e.bounds)),
@@ -167,6 +217,8 @@ export function mergePyramids(tilesDir: string, log: (line: string) => void = ()
   }
   replace(join(out, 'style.json'), JSON.stringify({ modes: plan.modes ?? {} }))
   replace(tilesPath, JSON.stringify(tileJson))
+  const asOf = tally.failed ? new Date(0) : started
+  utimesSync(tilesPath, asOf, asOf)
   return tally
 }
 

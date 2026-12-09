@@ -64,6 +64,21 @@ export interface GtfsFeedInfo {
   license?: FeedLicense | null
   /** When `license` was read from Transitland. Defaults to now. */
   licenseFetchedAt?: Date | null
+  /** The version Transitland currently holds, when the caller listed the feed there. */
+  version?: FeedVersion
+}
+
+/** A feed version as Transitland identifies it: the sha1 of its zip. */
+export interface FeedVersion {
+  sha1: string
+  fetchedAt: Date | null
+}
+
+export function parseFeedVersion(record: any): FeedVersion | undefined {
+  const version = record?.feed_state?.feed_version
+  if (typeof version?.sha1 !== 'string' || !version.sha1) return undefined
+  const fetchedAt = version.fetched_at ? new Date(version.fetched_at) : null
+  return { sha1: version.sha1, fetchedAt: fetchedAt && !Number.isNaN(fetchedAt.getTime()) ? fetchedAt : null }
 }
 
 export interface ImportResult {
@@ -182,12 +197,14 @@ export function retryingTransitlandLimits(
  * Fetch GTFS feed list from Transitland API.
  *
  * Returns feed download URLs filtered by region. For 'global', returns
- * all feeds without bbox filtering.
+ * all feeds without bbox filtering. `only` narrows the result to those feed or
+ * onestop ids, and realtime discovery to them with it.
  */
 export async function fetchFeedList(
   region: string,
   apiKey: string,
   fetchFn: FetchFn = globalThis.fetch,
+  only?: ReadonlySet<string>,
 ): Promise<GtfsFeedInfo[]> {
   fetchFn = retryingTransitlandLimits(fetchFn)
   const feeds: GtfsFeedInfo[] = []
@@ -206,6 +223,7 @@ export async function fetchFeedList(
       url,
       region,
       license: parseTransitlandLicense(feed),
+      version: parseFeedVersion(feed),
     })
     records.set(feedId, feed)
     byOnestop.set(onestopId, feed)
@@ -267,13 +285,17 @@ export async function fetchFeedList(
     }
   }
 
-  console.log(`Discovering GTFS-RT feeds for ${feeds.length} static feeds...`)
-  const rtRecords: RtRecordCache = new Map()
+  // Narrowed only now: an alternate is a sibling the region did not list, so
+  // `listed` has to hold every feed in it.
   const listed = new Set(feeds.map(f => f.onestopId))
+  const wanted = only ? feeds.filter(f => only.has(f.feedId) || only.has(f.onestopId)) : feeds
+
+  console.log(`Discovering GTFS-RT feeds for ${wanted.length} static feeds...`)
+  const rtRecords: RtRecordCache = new Map()
   const BATCH_SIZE = 10
-  for (let i = 0; i < feeds.length; i += BATCH_SIZE) {
+  for (let i = 0; i < wanted.length; i += BATCH_SIZE) {
     await Promise.allSettled(
-      feeds.slice(i, i + BATCH_SIZE).map(async feed => {
+      wanted.slice(i, i + BATCH_SIZE).map(async feed => {
         const record = records.get(feed.feedId)
         if (!record?.onestop_id) return
         const { rtUrls, siblingStaticIds } = await realtimeForStaticRecord(record, apiKey, fetchFn, rtRecords)
@@ -290,7 +312,7 @@ export async function fetchFeedList(
     )
   }
 
-  return feeds
+  return wanted
 }
 
 /**
@@ -1684,7 +1706,8 @@ export interface StoredFeedIdentity {
  *
  * Every field written here has to be supplied by the caller. `clearFeed` runs
  * first, so the ON CONFLICT branch below only covers callers that write
- * without clearing — see `loadFeedIdentities`.
+ * without clearing — see `loadFeedIdentities`. The version sha is not one of
+ * them: see `recordFeedVersion`.
  */
 export async function recordFeed(feed: GtfsFeedInfo, stopCount: number, routeCount: number, writer: GtfsWriter = db): Promise<void> {
   await writer
@@ -1699,6 +1722,7 @@ export async function recordFeed(feed: GtfsFeedInfo, stopCount: number, routeCou
       routeCount,
       rtUrls: feed.rtUrls?.length ? feed.rtUrls : null,
       importedAt: new Date(),
+      motisPending: true,
       // Only written when the caller looked: `undefined` leaves the columns
       // NULL, and callers carry the stored terms forward (loadFeedIdentities).
       ...(feed.license !== undefined
@@ -1714,8 +1738,32 @@ export async function recordFeed(feed: GtfsFeedInfo, stopCount: number, routeCou
         routeCount: sql`excluded.route_count`,
         rtUrls: sql`excluded.rt_urls`,
         importedAt: sql`NOW()`,
+        motisPending: true,
       },
     })
+}
+
+/** The upstream version a feed's rows were last imported from, if one is on record. */
+export async function storedVersion(feedId: string, reader: GtfsWriter = db): Promise<FeedVersion | null> {
+  const [row] = (await reader.execute(sql`
+    SELECT feed_version_sha, feed_version_fetched_at FROM gtfs_feeds WHERE feed_id = ${feedId} LIMIT 1
+  `)) as any[]
+  if (!row?.feed_version_sha) return null
+  return {
+    sha1: row.feed_version_sha,
+    fetchedAt: row.feed_version_fetched_at ? new Date(row.feed_version_fetched_at) : null,
+  }
+}
+
+/**
+ * Mark a feed as holding `version`, which stops the nightly drift check
+ * importing it again until upstream publishes another.
+ */
+export async function recordFeedVersion(feedId: string, version: FeedVersion, writer: GtfsWriter = db): Promise<void> {
+  await writer
+    .update(gtfsFeeds)
+    .set({ feedVersionSha: version.sha1, feedVersionFetchedAt: version.fetchedAt })
+    .where(eq(gtfsFeeds.feedId, feedId))
 }
 
 /**
@@ -1725,8 +1773,10 @@ export async function recordFeed(feed: GtfsFeedInfo, stopCount: number, routeCou
  */
 export async function withholdFeed(feed: GtfsFeedInfo): Promise<void> {
   await db.transaction(async tx => {
+    const version = feed.version ?? await storedVersion(feed.feedId, tx)
     await clearFeed(feed.feedId, tx)
     await recordFeed(feed, 0, 0, tx)
+    if (version) await recordFeedVersion(feed.feedId, version, tx)
   })
 }
 
@@ -2071,8 +2121,11 @@ export const SERVABLE_FEED = sql`(
 export async function generateMotisConfig(options?: MotisConfigOptions): Promise<string> {
   const {
     gtfsDir = 'gtfs',
-    numDays = 365,
-    maxFootpathLength = 15,
+    // 60 days keeps tt.bin compact and cache-resident; feeds refresh weekly/monthly.
+    numDays = 60,
+    // 7 min (~525 m) covers station interchanges and nearby bus transfers without
+    // the quadratic footpath explosion 15 min creates in dense urban bus networks.
+    maxFootpathLength = 7,
     rtUpdateInterval = Number(process.env.MOTIS_RT_UPDATE_INTERVAL) || 60,
     rtHttpTimeout = Number(process.env.MOTIS_RT_HTTP_TIMEOUT) || 15,
     threads = Number(process.env.MOTIS_THREADS) || undefined,

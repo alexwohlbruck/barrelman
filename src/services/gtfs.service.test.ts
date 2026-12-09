@@ -574,6 +574,29 @@ describe('fetchFeedList', () => {
     expect(feeds.map(f => f.onestopId)).toEqual(['f-sf~bay~area~rg', 'f-9q9-bart'])
   })
 
+  test('looks up realtime only for the feeds it is narrowed to', async () => {
+    const record = (id: number, onestop: string) => ({
+      id,
+      onestop_id: onestop,
+      spec: 'gtfs',
+      urls: { static_current: `https://example.com/${id}.zip` },
+      feed_state: { feed_version: { sha1: `sha-${id}`, fetched_at: '2026-11-30T04:00:00Z' } },
+    })
+    const base = buildMockFetch({ feedList: { feeds: [record(1, 'f-one'), record(2, 'f-two'), record(3, 'f-three')] } })
+    const perFeed: string[] = []
+    const fetchFn = (async (url: string) => {
+      if (!String(url).includes('spec=gtfs') && !String(url).includes('bbox=')) perFeed.push(String(url))
+      return base(url)
+    }) as unknown as FetchFn
+
+    const feeds = await fetchFeedList('nc', 'test-key', fetchFn, new Set(['2', 'f-three']))
+
+    expect(feeds.map(f => f.feedId)).toEqual(['2', '3'])
+    expect(feeds[0].version).toEqual({ sha1: 'sha-2', fetchedAt: new Date('2026-11-30T04:00:00Z') })
+    expect(perFeed.length).toBeGreaterThan(0)
+    expect(perFeed.filter(u => u.includes('f-one'))).toEqual([])
+  })
+
   test('skips feeds without download URL', async () => {
     const mockFetch = buildMockFetch({
       feedList: {

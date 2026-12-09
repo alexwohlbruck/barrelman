@@ -10,6 +10,53 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.70] - 2026-12-09
+
+
+### Changed
+
+* Transit routing runs its post-search enrichment (interchangeable routes, direction labels and feed attribution) in parallel, batches and caches interchangeable-route lookups per feed, and uses a lightweight MOTIS-only warm-up query instead of the full itinerary pipeline. MOTIS config generation now defaults to 60 timetable days and 7-minute transfer footpaths to keep the transfer graph compact and cache-resident.
+* Directions (`/route`, `/route/hazards`, `/route/lanes`) reuse precomputed route polylines, share OSM way tags between edge-tagging and overpass checks, skip sidewalk-name lookups on car-only routes, scope edge-node and hazard matching to matched route pieces, and replace quadratic segment/lane sweeps with linear passes.
+* "Build Road Markings" builds several blocks at a time and carries on where it left off when stopped, so the whole US takes most of a day rather than several; `ROAD_MARKINGS_WORKERS` sets how many.
+* "Update Road Markings" rebuilds neighbouring cells together and several blocks at a time.
+* WAL and new TOAST values are compressed with lz4 by default. Set `BARRELMAN_DB_WAL_COMPRESSION=on` and `BARRELMAN_DB_TOAST_COMPRESSION=pglz` for the old behaviour.
+* A MOTIS rebuild remembers the feeds MOTIS could not load and leaves them out from the start until a feed's zip changes, instead of failing one import per feed every run.
+* A MOTIS rebuild with `MOTIS_STREET_ROUTING=gbfs` deletes its clipped extract once the build has read the repaired copy of it.
+* The bundled `Caddyfile` compresses API responses.
+* Build Road Beds, Build Tunnel Cuts and Build Sidewalk Street Names work out several cells at once (`GENERATOR_WORKERS`, 4 unless set) and skip the cells of an area with nothing in them, so a wide area builds faster. What they store is unchanged.
+* Eleven detail tile layers are read from their own spatially ordered tables instead of being worked out from `geo_places` on every tile: `street_trees`, `parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`, `golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks` and `buildings_3d`. Tiles are unchanged. OSM Update rebuilds them after each update, and a database from an earlier release keeps serving its views until the first rebuild replaces them.
+* Refreshing `buildings_3d` builds a new table and swaps it in rather than refreshing a materialized view concurrently, so it needs one spare copy on disk instead of a copy plus a diff, and no longer keeps a unique index nothing read. "Store in spatial order" on Refresh 3D Buildings (`STORED_LAYER_SORT=0`) skips the sort where the disk cannot hold its spill.
+* "Refresh Detail Layer" in the console rebuilds one of the stored detail layers by hand.
+* OSM Update no longer rewrites every place inside a boundary whose relation was replaced by an identical one, such as a state that arrived broken one night and whole the next. Only places whose search context actually changes are written.
+* OSM Update refreshes the map's stored views three at a time. Set `VIEW_REFRESH_JOBS`, or "Views refreshed at once" in the console, to change that.
+* Without middle tables, each replication cycle reads the full extract three fewer times, from a relations-only copy kept beside it.
+* `geo_places_geom_type_idx` and `geo_places_osm_type_idx` are no longer built. Nothing read them; drop them from an existing database to get about 4 GB back on a US import.
+* **Check for GTFS Updates** re-imports only the feeds whose upstream version changed, not every feed in their region. `GTFS_FEED_IDS` (or `--feed-ids`) does the same for a manual import.
+* **Import GBFS Systems** skips systems in countries your regions do not reach, fetches 16 systems at a time and writes stations in batches. It needs the boundary catalog to tell countries apart; `--all-countries` fetches everything as before.
+* **Check for GTFS Updates** now runs its checks in `barrelman-ops` itself, so run it there by hand: `docker compose exec barrelman-ops bash scripts/gtfs-watch.sh`.
+
+### Fixed
+
+* **Check for GTFS Updates** re-applies Portolan's corrections after it re-imports a region. It used to leave every feed in that region on the raw upstream zip, losing corrected stop names, stop positions and shapes until the next Portolan import.
+* A Portolan import no longer lands the previous corrected zip for a feed that changed upstream but failed to rebuild.
+* "Build Road Markings" no longer fails after ten seconds when started from the console.
+* A junction GEOS cannot node no longer fails the road-markings build around it: its corner goes unfilled, and a cell that still cannot be built is reported on its own.
+* Tiles, TileJSON, styles, glyphs, sprites and brand logos no longer answer `Vary: *`, which stopped browsers and CDNs from caching them.
+* Console tasks that run SQL in the API (Post-import, Generate Codes, Generate Abbreviations, Rebuild Tsvectors, parent context, and the SQL-file tasks) no longer stop at the 10-second query timeout.
+* An index task interrupted mid-build no longer leaves an invalid index that later runs skip. Run **Build Map Detail Tile Indexes** again and it is rebuilt.
+* Refreshing `fixtures` and `campus_labels` no longer reads the whole of `geo_places`. Run **Build Map Detail Tile Indexes** once to build their indexes.
+* A feed that fails to download or import is no longer marked as up to date, so the next nightly check tries it again.
+* A MOTIS rebuild that fails after a GTFS update is retried on the next check, even when no feed has changed since.
+* A rate-limited or hung Transitland lookup no longer reads as "no update" for that feed, and the check fails outright when Transitland answers for no feed at all.
+
+### Added
+
+* The database records per-statement timing in `pg_stat_statements`, with block I/O time. Recreate `barrelman-db` to load it; the API creates the extension at its next start.
+* `BARRELMAN_DB_MAX_WORKER_PROCESSES`, `BARRELMAN_DB_MAX_PARALLEL_WORKERS` and `BARRELMAN_DB_TOAST_COMPRESSION` set the Postgres worker pool and TOAST compression.
+* Rollback copies of the routing graph, the MOTIS dataset and the basemap are deleted after `GRAPHHOPPER_PREV_KEEP_DAYS` (7), `MOTIS_PREV_KEEP_DAYS` (2) and `BASEMAP_PREV_KEEP_DAYS` (2) days, while the live copy is serving. `--expire-prev` on each rebuild script runs the check alone.
+* `scripts/deploy.sh` removes barrelman images built over 14 days ago after a successful deploy, keeping the ones `rollback.sh` restores. `--prune-days` changes or disables it.
+* Transit tiles under `/tiles/portolan` carry an `ETag` and answer `If-None-Match` with `304`.
+
 ## [0.10.69] - 2026-12-02
 
 ### Added

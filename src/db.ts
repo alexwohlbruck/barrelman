@@ -141,6 +141,21 @@ async function runDdl(statements: string): Promise<void> {
   }
 }
 
+/** Guarded: the view only works where the server preloads the library, and an image without the extension must still start. */
+export const STAT_STATEMENTS_DDL = `
+  DO $stat$
+  BEGIN
+    IF position('pg_stat_statements' in current_setting('shared_preload_libraries')) > 0 THEN
+      CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_stat_statements not created: %', SQLERRM;
+  END $stat$;`
+
+export async function ensureStatStatements() {
+  await runDdl(STAT_STATEMENTS_DDL)
+}
+
 /**
  * Ensure the script_runs history table exists. Records one row per completed
  * console job so we can estimate runtime (ETA / progress bar) for future runs.
@@ -332,20 +347,27 @@ async function ensureDetailViews() {
   }
 }
 
+/** Layers stored as tables by `refresh_stored_layer` (import/create-detail-views.sql). */
+const STORED_LAYERS = [
+  'buildings_3d', 'coaster_tracks', 'parking_areas', 'street_trees', 'tree_rows', 'woods',
+  'object_lines', 'object_areas', 'golf_features', 'ski_features', 'sport_tracks',
+]
+
 /**
- * Populate the stored map views (`buildings_3d`, `street_furniture`,
- * `sport_pitches`, `indoor_features`, `fixtures`, `aboriginal_lands`, `campus_labels`) that are
- * still empty.
+ * Fill the stored map layers that have nothing current to serve.
  *
- * `create-detail-views.sql` creates them WITH NO DATA so startup stays cheap,
- * and the import and update scripts refresh them. Neither covers an existing
- * instance upgrading without a re-import, so an empty view is filled here,
- * once, in the background. A populated one is left to those scripts.
+ * `create-detail-views.sql` creates the materialized views WITH NO DATA and
+ * the stored layers as empty tables so startup stays cheap, and the import and
+ * update scripts refresh them. Neither covers an existing instance upgrading
+ * without a re-import, so an empty view is filled here, once, in the
+ * background, and so is a stored layer never built or built from an older
+ * definition. A relation from before a layer was stored keeps serving and is
+ * left to those scripts to replace.
  */
 async function populateMaterializedViews() {
   const client = maintenanceConnection()
   try {
-    for (const view of ['buildings_3d', 'street_furniture', 'sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
+    for (const view of ['street_furniture', 'sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
       try {
         const rows = await client<{ populated: boolean }[]>`
           SELECT relispopulated AS populated FROM pg_class WHERE relname = ${view} AND relkind = 'm'
@@ -356,6 +378,19 @@ async function populateMaterializedViews() {
         // A failure costs that one layer; throwing from an un-awaited task
         // would take the process down.
         console.error(`[schema] could not populate ${view}:`, err)
+      }
+    }
+    for (const layer of STORED_LAYERS) {
+      try {
+        const [row] = await client<{ stale: boolean }[]>`
+          SELECT (c.relkind = 'r' AND obj_description(c.oid, 'pg_class')
+                    IS DISTINCT FROM obj_description(to_regclass(${layer + '_live'}), 'pg_class'))
+                 OR (c.relkind = 'm' AND NOT c.relispopulated) AS stale
+          FROM pg_class c WHERE c.oid = to_regclass(${layer})
+        `
+        if (row?.stale) await client`SELECT refresh_stored_layer(${layer})`
+      } catch (err) {
+        console.error(`[schema] could not build ${layer}:`, err)
       }
     }
   } finally {
@@ -491,6 +526,12 @@ export async function ensureGtfsSchema() {
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS license_attribution_text TEXT;
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS license_attribution_instructions TEXT;
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS license_fetched_at TIMESTAMPTZ;
+
+    -- The upstream version last imported, which the nightly drift check compares
+    -- against Transitland's, and whether MOTIS has yet to be rebuilt with it.
+    ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS feed_version_sha TEXT;
+    ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS feed_version_fetched_at TIMESTAMPTZ;
+    ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS motis_pending BOOLEAN NOT NULL DEFAULT FALSE;
 
     CREATE TABLE IF NOT EXISTS gtfs_stops (
       id SERIAL PRIMARY KEY,

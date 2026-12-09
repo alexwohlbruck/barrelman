@@ -54,6 +54,8 @@ set -euo pipefail
 #   REBUILD_BASEMAP             the same for the PMTiles basemap
 #   REFRESH_BUILDINGS_3D        1 (default) refreshes buildings_3d after the
 #                               update; 0 leaves it for refresh-view.sh
+#   VIEW_REFRESH_JOBS           how many of the map's materialized views are
+#                               refreshed at once (default 3)
 #   ROAD_MARKINGS_INCREMENTAL   1 queues the roads each replication cycle
 #                               touches and rebuilds road markings there
 #                               (update-road-markings.sh); 0 (default) leaves
@@ -97,6 +99,9 @@ DB_URL="postgresql://barrelman@localhost:5432/barrelman"
 # as `docker exec`, container name included.
 db_exec() { docker exec -e PGPASSWORD="$DB_PASS" "$@"; }
 
+# shellcheck source=bounded-jobs-lib.sh
+. "$SCRIPT_DIR/bounded-jobs-lib.sh"
+
 # What a replicated change still owes, kept in the database until it is done:
 # a run that dies after applying diffs leaves its views and rebuilds to the next
 # run, which would otherwise find nothing new and skip them. Holds the extract's
@@ -139,14 +144,19 @@ run_incremental() {
 }
 
 refresh_views() {
+  local views=(street_furniture sport_pitches indoor_features fixtures aboriginal_lands campus_labels
+               street_trees parking_areas object_lines object_areas tree_rows woods
+               golf_features ski_features sport_tracks coaster_tracks)
   if [ "${REFRESH_BUILDINGS_3D:-1}" = "1" ]; then
-    "$SCRIPT_DIR/refresh-view.sh" buildings_3d || derived_failed "the buildings_3d refresh"
+    views=(buildings_3d "${views[@]}")
   else
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] 3D buildings refresh disabled (REFRESH_BUILDINGS_3D=0) — skipping."
   fi
+  # No view reads another, so they refresh side by side.
+  run_bounded "${VIEW_REFRESH_JOBS:-3}" "$SCRIPT_DIR/refresh-view.sh" "${views[@]}"
   local view
-  for view in street_furniture sport_pitches indoor_features fixtures aboriginal_lands campus_labels; do
-    "$SCRIPT_DIR/refresh-view.sh" "$view" || derived_failed "the $view refresh"
+  for view in ${BOUNDED_FAILED[@]+"${BOUNDED_FAILED[@]}"}; do
+    derived_failed "the $view refresh"
   done
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] Refreshing station labels..."
   (cd "$PROJECT_DIR" && nice -n 10 bun run import/refresh-station-labels.ts) \
@@ -158,8 +168,8 @@ refresh_views() {
   db_exec -i barrelman-db psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "SET client_min_messages = warning" -f - \
     < "$PROJECT_DIR/import/build-state-parts.sql" \
     || echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: state_parts rebuild failed; /route keeps the previous states. Run \"Build Route State Parts\"." >&2
-  # Road markings are off by default: a country's are built over days, and an
-  # update rebuilding cells meanwhile would compete with that build. Bridge
+  # Road markings are off by default: a country's take most of a day to build,
+  # and an update steps aside for that build until it is done. Bridge
   # decks are on: their queue only holds what was built, so this is minutes,
   # niced since it runs here beside the jobs ops serves.
   run_incremental ROAD_MARKINGS_INCREMENTAL 0 "road markings" "Update Road Markings" \
@@ -186,10 +196,21 @@ rebuild_graphhopper() {
   fi
 }
 
+# Rollback copies past their keep period, each released only while its live
+# copy is serving. A rebuild does this for its own; this covers the nights
+# nothing is rebuilt.
+expire_rollback_copies() {
+  local script
+  for script in rebuild-graphhopper.sh rebuild-basemap.sh rebuild-motis.sh; do
+    bash "$SCRIPT_DIR/$script" --expire-prev || true
+  done
+}
+
 # Rebuild what reads region.osm.pbf, if the update moved it. Takes the extract's
 # mtime from before and after the update.
 rebuild_consumers() {
   local before="$1" after="$2"
+  expire_rollback_copies
   # A graph rebuild costs hours, a second graph's worth of disk and a second
   # JVM, so it is only worth doing when the extract it reads actually moved. Before the extract was patched above, this ran unconditionally and
   # rebuilt an identical graph on every replication run.

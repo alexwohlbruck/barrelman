@@ -197,6 +197,11 @@ export function buildEdgeSegments(
   const sorted = Array.from(breakpoints).sort((a, b) => a - b)
   if (sorted.length < 2) return []
 
+  // Detail arrays are monotonically sorted by [from, to], so keep one forward
+  // cursor per key instead of restarting from index 0 on every breakpoint.
+  const detailEntries = Object.entries(details)
+  const cursors = new Int32Array(detailEntries.length)
+
   // For each segment boundary, find the detail value that covers it
   const segments: RouteEdgeSegment[] = []
 
@@ -211,42 +216,44 @@ export function buildEdgeSegments(
 
     const seg: RouteEdgeSegment = { startDistance, endDistance }
 
-    // Find each detail's value for this index range
-    for (const [key, entries] of Object.entries(details)) {
-      for (const [from, to, value] of entries as any[]) {
-        if (from > fromIdx) break  // entries are sorted, no more can match
-        if (from <= fromIdx && to >= toIdx) {
-          switch (key) {
-            case 'surface': seg.surface = value; break
-            case 'road_class': seg.roadClass = value; break
-            case 'road_environment': seg.roadEnvironment = value; break
-            case 'road_access': seg.roadAccess = value; break
-            case 'bike_network': seg.bikeNetwork = value; break
-            case 'get_off_bike': seg.getOffBike = value; break
-            case 'smoothness': seg.smoothness = value; break
-            case 'track_type': seg.trackType = value; break
-            case 'average_slope': seg.averageSlope = value; break
-            case 'max_slope': seg.maxSlope = value; break
-            case 'average_speed': seg.averageSpeed = value; break
-            // max_speed can be null when OSM has no maxspeed tag — skip so
-            // downstream consumers see `speedLimit: undefined` rather than null.
-            case 'max_speed':
-              if (typeof value === 'number') seg.speedLimit = value
-              break
-            case 'bike_priority':
-              if (typeof value === 'number') seg.bikePriority = value
-              break
-            case 'crossing':
-              if (typeof value === 'string') seg.crossing = value
-              break
-            case 'osm_way_id':
-              if (typeof value === 'number') seg.osmWayId = value
-              break
-            case 'country':
-              if (typeof value === 'string' && value !== 'MISSING') seg.country = value
-              break
-          }
-          break
+    // Advance each detail cursor past entries that ended at or before fromIdx
+    for (let d = 0; d < detailEntries.length; d++) {
+      const [key, entries] = detailEntries[d]
+      let c = cursors[d]
+      while (c < entries.length && entries[c][1] <= fromIdx) c++
+      cursors[d] = c
+      if (c >= entries.length) continue
+      const [from, to, value] = entries[c]
+      if (from <= fromIdx && to >= toIdx) {
+        switch (key) {
+          case 'surface': seg.surface = value; break
+          case 'road_class': seg.roadClass = value; break
+          case 'road_environment': seg.roadEnvironment = value; break
+          case 'road_access': seg.roadAccess = value; break
+          case 'bike_network': seg.bikeNetwork = value; break
+          case 'get_off_bike': seg.getOffBike = value; break
+          case 'smoothness': seg.smoothness = value; break
+          case 'track_type': seg.trackType = value; break
+          case 'average_slope': seg.averageSlope = value; break
+          case 'max_slope': seg.maxSlope = value; break
+          case 'average_speed': seg.averageSpeed = value; break
+          // max_speed can be null when OSM has no maxspeed tag — skip so
+          // downstream consumers see `speedLimit: undefined` rather than null.
+          case 'max_speed':
+            if (typeof value === 'number') seg.speedLimit = value
+            break
+          case 'bike_priority':
+            if (typeof value === 'number') seg.bikePriority = value
+            break
+          case 'crossing':
+            if (typeof value === 'string') seg.crossing = value
+            break
+          case 'osm_way_id':
+            if (typeof value === 'number') seg.osmWayId = value
+            break
+          case 'country':
+            if (typeof value === 'string' && value !== 'MISSING') seg.country = value
+            break
         }
       }
     }
@@ -284,12 +291,29 @@ export function buildEdgeSegments(
 /** Names the crossing segments with the road each crosses. */
 export function nameCrossingSegments(segments: RouteEdgeSegment[], names: CrossingName[]): RouteEdgeSegment[] {
   if (!names.length) return segments
+  const sortedNames = names.slice().sort((a, b) => a.startDistance - b.startDistance)
+  let cursor = 0
   return segments.map(seg => {
     if (!seg.crossing) return seg
     const mid = (seg.startDistance + seg.endDistance) / 2
-    const named = names.find(n => n.startDistance - 0.1 <= mid && mid <= n.endDistance + 0.1)
-    return named ? { ...seg, crossingName: named.name } : seg
+    while (cursor < sortedNames.length && sortedNames[cursor].endDistance + 0.1 < mid) cursor++
+    for (let j = cursor; j < sortedNames.length && sortedNames[j].startDistance - 0.1 <= mid; j++) {
+      if (mid <= sortedNames[j].endDistance + 0.1) {
+        return { ...seg, crossingName: sortedNames[j].name }
+      }
+    }
+    return seg
   })
+}
+
+const SIDEWALK_ROAD_CLASSES = new Set(['footway', 'path', 'steps', 'pedestrian', 'cycleway', 'track'])
+
+/** Whether a car path actually touches a pedestrian/cycle class that could appear in sidewalk_street_names. */
+function mayUseSidewalk(profile: string | undefined, details: Record<string, any[]> | undefined): boolean {
+  if (profile !== 'car') return true
+  const classes = details?.road_class
+  if (!Array.isArray(classes) || !classes.length) return false
+  return classes.some(entry => Array.isArray(entry) && typeof entry[2] === 'string' && SIDEWALK_ROAD_CLASSES.has(entry[2].toLowerCase()))
 }
 
 const stretch = ({ startDistance, endDistance, name }: AreaStretch) => ({ startDistance, endDistance, ...(name && { name }) })
@@ -411,21 +435,21 @@ export async function getEnrichedRoute(
     const coordinates: number[][] = path.points?.coordinates || []
     const cumulativeDistances = buildCumulativeDistances(coordinates)
     const elevationStats = computeElevationStats(coordinates)
-    const [stretches, around] = await Promise.all([
-      pathStreetStretches(coordinates, cumulativeDistances, path.details, lookup),
+    const ways = scored ? wayStretches(path.details, cumulativeDistances) : []
+    const wayIds = ways.map(w => w.wayId)
+    const [stretches, around, , facilities] = await Promise.all([
+      mayUseSidewalk(ghBody.profile, path.details)
+        ? pathStreetStretches(coordinates, cumulativeDistances, path.details, lookup)
+        : Promise.resolve([]),
       getRouteContext({ coordinates, distances: cumulativeDistances, details: path.details, profile: ghBody.profile }, context),
+      scored ? scoresFor(wayIds, scores, scoreLookup) : Promise.resolve(scores),
+      scored ? facilityLookup(wayIds).catch(() => new Map<number, string>()) : Promise.resolve(new Map<number, string>()),
     ])
     const edgeSegments = tagEdgeSegments(
       nameCrossingSegments(nameSegments(buildEdgeSegments(path.details || {}, cumulativeDistances), stretches), around.crossingNames),
       around.edgeTags,
       around.edgeMarks,
     ).map(seg => (seg.osmWayId ?? 0) >= AREA_PATH_WAY_ID_BASE ? { ...seg, plaza: true } : seg)
-
-    const ways = scored ? wayStretches(path.details, cumulativeDistances) : []
-    const wayIds = ways.map(w => w.wayId)
-    const [, facilities] = scored
-      ? await Promise.all([scoresFor(wayIds, scores, scoreLookup), facilityLookup(wayIds).catch(() => new Map<number, string>())])
-      : [scores, new Map<number, string>()]
 
     return {
       ...path,

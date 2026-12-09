@@ -22,7 +22,8 @@ const log = (line: string) => console.log(`[${new Date().toISOString().slice(0, 
 try {
   await ensureStationLabelSchema()
   log('Refreshing direction labels...')
-  await refreshDirectionLabels({ feedId: flag('--feed'), log })
+  const feed = flag('--feed')
+  await refreshDirectionLabels({ feedIds: feed ? [feed] : undefined, log })
   if (!args.includes('--directions-only')) {
     log('Refreshing entrance labels...')
     await refreshEntranceLabels({ log })

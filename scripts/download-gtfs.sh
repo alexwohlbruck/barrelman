@@ -12,6 +12,9 @@
 #                          region tokens are resolved from config/regions.json.
 #   GTFS_REGION          - Optional override of a single GTFS region token,
 #                          bypassing the REGIONS config.
+#   GTFS_FEED_IDS        - Optional comma-separated feed or onestop ids. Only
+#                          those feeds are downloaded and imported; the rest
+#                          of the region keeps what it has.
 #   TRANSITLAND_API_KEY  - Required. Get one at https://transit.land/users/sign_up
 #   GTFS_DATA_DIR        - Output directory for GTFS ZIPs. Default: ./data/gtfs
 #   MOTIS_URL            - MOTIS base URL for reload. Default: http://localhost:8080
@@ -67,5 +70,6 @@ for region in "${REGIONS_LIST[@]}"; do
   bun run import/import-gtfs.ts \
     --region="$region" \
     --api-key="$API_KEY" \
-    --output-dir="$DATA_DIR"
+    --output-dir="$DATA_DIR" \
+    ${GTFS_FEED_IDS:+--feed-ids="$GTFS_FEED_IDS"}
 done

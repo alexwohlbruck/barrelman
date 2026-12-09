@@ -96,6 +96,8 @@ export function createStyleRoutes() {
         set.headers['content-type'] = 'application/json'
         set.headers['cache-control'] = 'public, max-age=300'
         set.headers[CORS] = '*'
+        // Replaces the CORS plugin's `Vary: *`, which makes a response unstorable.
+        set.headers['vary'] = 'Accept-Encoding'
         return style
       },
       {

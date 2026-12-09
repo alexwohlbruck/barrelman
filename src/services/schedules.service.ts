@@ -79,8 +79,8 @@ export const SEEDS: Array<
   // destructive full re-import.
   { scriptId: 'osm-update', cron: '0 3 * * *', params: { UPDATE_MODE: 'replication' } },
   // Agencies republish GTFS on no fixed cadence; this checks upstream shas and
-  // only re-imports the regions that actually changed. A US import takes about
-  // 2.5 h and ends by restarting MOTIS, so this lands that around 3 AM Eastern.
+  // only re-imports the feeds that actually changed. It ends by restarting
+  // MOTIS, at an hour when the US is asleep.
   { scriptId: 'gtfs-watch', cron: '45 5 * * *' },
   // The same for portolan-corrected feeds, and the only job that fetches their
   // zips. A feed whose zip is missing never builds, and patch and global runs
@@ -89,6 +89,10 @@ export const SEEDS: Array<
   // for two months. It ends with a MOTIS rebuild like gtfs-watch does, so it
   // starts after that job's 2.5 h.
   { scriptId: 'portolan-check-updates', cron: '0 10 * * *', params: { jobs: 2 } },
+  // A portolan build run outside Portolan Sync never merges, and the map draws
+  // merged feeds only from the merged pyramids. The check is a few thousand
+  // stats, so hourly costs nothing until a pyramid actually changes.
+  { scriptId: 'portolan-merge', cron: '40 * * * *', params: { 'if-stale': true }, enabled: true },
   // GBFS systems churn slowly — weekly is plenty.
   { scriptId: 'gbfs-import', cron: '30 5 * * 0' },
   // Redundant with the default nightly OSM update, which rebuilds the basemap

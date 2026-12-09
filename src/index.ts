@@ -34,7 +34,7 @@ import { speechRoutes } from './routes/speech'
 import { gbfsRoutes } from './routes/gbfs'
 import { gtfsRtRoutes } from './routes/gtfs-rt'
 import { offlineRoutes } from './routes/offline'
-import { ensureSchema, ensureGtfsSchema, ensureGbfsSchema, ensureStationLabelSchema } from './db'
+import { ensureSchema, ensureGtfsSchema, ensureGbfsSchema, ensureStationLabelSchema, ensureStatStatements } from './db'
 import { ensureAccountsSchema } from './services/accounts.service'
 import { passkeyPolicy } from './services/admin-access.service'
 import { flushPenalties, startPenaltySync } from './services/penalty-sync.service'
@@ -49,6 +49,7 @@ import { initJobHistory } from './services/job-history.service'
 import { ensureSearchEnrichment } from './lib/search-enrichment'
 import { ensureLocalityIndexes } from './services/locality-search.service'
 import { ensureLargeAreaIndex } from './services/large-area-search.service'
+import { ensureNeighbourhoodIndex } from './services/spatial.service'
 import { ensureBrandLogos } from './lib/brand-logos'
 import { updateRouteCentroids } from './services/gtfs.service'
 import { syncPortolanStopLinks } from './services/portolan-links.service'
@@ -97,6 +98,7 @@ await ensureSchema()
 await ensureGtfsSchema()
 await ensureGbfsSchema()
 await ensureStationLabelSchema()
+await ensureStatStatements()
 // Console job queue (shared with the barrelman-ops worker).
 await ensureOpsJobsSchema()
 // Import-region store (seeded from config/regions.json; editable in the console).
@@ -137,7 +139,7 @@ void importLandmarks({ log: (line) => console.log(`[landmarks] ${line}`) })
 // The locality and large-area indexes cover `ts`, so they are built once
 // enrichment has filled it — one after the other, as each scans the table.
 void ensureSearchEnrichment().then(() => {
-  void ensureLocalityIndexes().then(ensureLargeAreaIndex)
+  void ensureLocalityIndexes().then(ensureLargeAreaIndex).then(ensureNeighbourhoodIndex)
   return ensureBrandLogos()
 })
 

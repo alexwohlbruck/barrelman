@@ -7,6 +7,7 @@
 #
 #   scripts/deploy.sh <host> <version> [--services api,ops,db] [--force]
 #                     [--path /opt/barrelman] [--timeout 300] [--allow-degraded]
+#                     [--prune-days 14]
 #
 #   <host>       anything ssh accepts: an alias from ~/.ssh/config, user@host
 #   <version>    a published release, e.g. 0.10.39 (a leading v is dropped)
@@ -16,6 +17,9 @@
 #   --path       the deployment directory on the host (default /opt/barrelman)
 #   --timeout    seconds to wait for /health after the restart (default 300)
 #   --allow-degraded  accept /health "degraded" (an optional engine down)
+#   --prune-days  after a successful deploy, remove barrelman images built more
+#                than this many days ago (default 14; 0 keeps them all). The
+#                images rollback.sh restores and any in use are always kept
 #
 # On the host, in order: takes /opt/barrelman/.deploy.lock, refuses if an ops
 # job is running, finds the compose file that pins each image (from the
@@ -25,6 +29,7 @@
 # new image without restarting. It refuses a service another file overrides
 # with a different image (a hotfix). Success and failure both append a
 # line to /opt/barrelman/deploy.log. On failure it puts the recorded refs back.
+# After a success it removes barrelman images older than --prune-days.
 # scripts/rollback.sh restores the refs recorded by the last successful deploy.
 #
 # The work happens in scripts/deploy-remote.sh, which this copies to the host.
@@ -39,7 +44,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/deploy-ssh.sh"
 
 usage() {
-  sed -n '7,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '7,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -61,11 +66,13 @@ while [ $# -gt 0 ]; do
     --path) DEPLOY_PATH="${2:?--path needs a value}"; shift 2 ;;
     --timeout) TIMEOUT="${2:?--timeout needs a value}"; shift 2 ;;
     --allow-degraded) ALLOW_DEGRADED=1; shift ;;
+    --prune-days) DEPLOY_PRUNE_DAYS="${2:?--prune-days needs a value}"; shift 2 ;;
     -h | --help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
 done
 
+[[ "${DEPLOY_PRUNE_DAYS:-0}" =~ ^[0-9]+$ ]] || { echo "--prune-days takes whole days" >&2; exit 2; }
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]] ||
   { echo "not a release version: $VERSION" >&2; exit 2; }
 [[ "$SERVICES" =~ ^(api|ops|db)(,(api|ops|db))*$ ]] ||

@@ -11,6 +11,8 @@
  */
 import type postgres from 'postgres'
 import type { Bbox } from '../src/config/regions'
+import { occupiedCells } from '../src/lib/bridge-decks/areas'
+import { degreeBox, toDegrees, toUnits, unitBox } from '../src/lib/bridge-decks/grid'
 import { localProjection, streetMatcher, ROAD_RANK, SEARCH_RADIUS, type Road, type XY } from '../src/lib/sidewalk-names/zones'
 import { levelOf, taggedStreet, PEDESTRIAN_PREDICATE, type StoredZone } from '../src/lib/sidewalk-names/ways'
 
@@ -33,6 +35,9 @@ const ROAD_CLASSES = Object.keys(ROAD_RANK)
 const READ_PAST = (SEARCH_RADIUS * 1.5) / 111_320
 const INSERT_BATCH = 1000
 
+const isPath = (sql: Sql) => sql`g.osm_type = 'W' AND g.tags ? 'highway' AND ${sql.unsafe(PEDESTRIAN_PREDICATE)}`
+const envelope = (sql: Sql, [w, s, e, n]: Bbox) => sql`ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+
 const levelColumns = (sql: Sql) => sql`g.tags->>'layer' AS layer, g.tags->>'bridge' AS bridge, g.tags->>'tunnel' AS tunnel`
 
 export interface WayZones {
@@ -42,14 +47,14 @@ export interface WayZones {
 }
 
 /** The zones of every nameable way meeting `box`, from the roads around them. */
-export async function zonesIn(sql: Sql, [w, s, e, n]: Bbox): Promise<{ read: number; named: WayZones[] }> {
+export async function zonesIn(sql: Sql, box: Bbox): Promise<{ read: number; named: WayZones[] }> {
+  const [w, s, e, n] = box
   const paths: PathRow[] = await sql`
     SELECT g.osm_id::text AS id, ${levelColumns(sql)},
            g.tags->>'is_sidepath:of:name' AS sidepath_of, g.tags->>'street:name' AS street_name,
            ST_AsGeoJSON(CASE WHEN g.geom_type = 'area' THEN ST_ExteriorRing(g.geom) ELSE g.geom END)::json->'coordinates' AS coords
     FROM geo_places g
-    WHERE g.osm_type = 'W' AND g.tags ? 'highway' AND ${sql.unsafe(PEDESTRIAN_PREDICATE)}
-      AND g.geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+    WHERE ${isPath(sql)} AND g.geom && ${envelope(sql, box)}`
   if (!paths.length) return { read: 0, named: [] }
 
   let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity]
@@ -84,13 +89,11 @@ export async function zonesIn(sql: Sql, [w, s, e, n]: Bbox): Promise<{ read: num
   return { read: paths.length, named }
 }
 
-/** Rebuilds the rows of every way meeting `box`; how many ways it read and named. */
-export async function rebuildBox(sql: Sql, box: Bbox): Promise<{ read: number; named: number }> {
-  const { read, named } = await zonesIn(sql, box)
-  const [w, s, e, n] = box
+/** Swaps the rows of `named` in for those of every way meeting `box`. */
+export async function storeZones(sql: Sql, box: Bbox, named: WayZones[]): Promise<void> {
   await sql.begin(async rawTx => {
     const tx = rawTx as unknown as Sql
-    await tx`DELETE FROM sidewalk_street_names WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+    await tx`DELETE FROM sidewalk_street_names WHERE geom && ${envelope(tx, box)}`
     for (let i = 0; i < named.length; i += INSERT_BATCH) {
       const batch = named.slice(i, i + INSERT_BATCH).map(r => ({
         id: r.id,
@@ -104,7 +107,34 @@ export async function rebuildBox(sql: Sql, box: Bbox): Promise<{ read: number; n
         ON CONFLICT (way_id) DO UPDATE SET geom = EXCLUDED.geom, zones = EXCLUDED.zones, updated_at = now()`
     }
   })
+}
+
+/** Rebuilds the rows of every way meeting `box`; how many ways it read and named. */
+export async function rebuildBox(sql: Sql, box: Bbox): Promise<{ read: number; named: number }> {
+  const { read, named } = await zonesIn(sql, box)
+  await storeZones(sql, box, named)
   return { read, named: named.length }
+}
+
+/**
+ * The `size`-degree cells of the fixed grid, within `areas`, that hold a
+ * nameable way or a stored row: the only ones a rebuild changes. Each once.
+ */
+export async function cellsToBuild(sql: Sql, areas: Bbox[], size: number): Promise<Bbox[]> {
+  const unit = toUnits(size)
+  if (!(unit >= 1)) throw new Error(`--cell must be a positive number of degrees, got ${size}`)
+  const cells = new Map<string, Bbox>()
+  for (const area of areas) {
+    const [w, s, e, n] = unitBox(area)
+    const found = await occupiedCells(
+      sql,
+      sql`SELECT g.geom FROM geo_places g WHERE ${isPath(sql)} AND g.geom && ${envelope(sql, area)}
+          UNION ALL SELECT geom FROM sidewalk_street_names WHERE geom && ${envelope(sql, area)}`,
+      { origin: [0, 0], size: toDegrees(unit), from: [Math.floor(w / unit), Math.floor(s / unit)], to: [Math.ceil(e / unit) - 1, Math.ceil(n / unit) - 1] },
+    )
+    for (const [i, j] of found) cells.set(`${i},${j}`, degreeBox([i * unit, j * unit, (i + 1) * unit, (j + 1) * unit]))
+  }
+  return [...cells.values()]
 }
 
 export async function tableMissing(sql: Sql): Promise<boolean> {

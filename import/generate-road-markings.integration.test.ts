@@ -441,7 +441,7 @@ const hdFeatures: [string, string, Record<string, string>, string][] = [
   ['N1392', `POINT(-74.940 ${40.713 + 15 / 111050})`, { highway: 'traffic_signals', crossing: 'traffic_signals' }, 'point'],
 ]
 
-// Every build drops the *_next tables by bare name too, scoped ones included.
+// A full build drops the *_next tables by bare name; a scoped one keeps its own.
 const GUARD_NEXT = 'CREATE TABLE road_surfaces_next (); CREATE TABLE road_markings_next (); CREATE TABLE road_glyphs_next ();'
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -490,6 +490,7 @@ run('generate-road-markings.sql', () => {
     // A route relation carrying a highway tag, stored as one line of its members.
     await sql`INSERT INTO geo_places VALUES ('R90', 90, ${sql.json({ type: 'route', route: 'road', highway: 'secondary' })},
       ST_GeomFromText(${RELATION}, 4326), 'line', 'R')`
+    await sql.unsafe(readFileSync(join(import.meta.dir, 'road-marking-functions.sql'), 'utf8'))
     await sql.unsafe(readFileSync(join(import.meta.dir, 'generate-road-markings.sql'), 'utf8'))
   }, 60_000)
 
@@ -1091,6 +1092,23 @@ run('generate-road-markings.sql', () => {
       const [{ out }] = await sql.unsafe(`SELECT max(ST_Y(p.geom)) as out FROM ST_DumpPoints(road_fair_ring('${ring}'::geometry, 1)) p
                                           WHERE ST_X(p.geom) BETWEEN 60 AND 240`)
       expect(out - 20).toBeLessThan(0.6)
+    })
+
+    test('joins shapes GEOS cannot node as they are, snapped, instead of failing', async () => {
+      // A bow tie: ST_Union raises a TopologyException on it.
+      const bow = `'POLYGON((0 0, 2 2, 2 0, 0 2, 0 0))'::geometry`
+      const sliver = `'POLYGON((0 0, 10 0, 10 1e-17, 0 0))'::geometry`
+      const square = `'POLYGON((5 0, 6 0, 6 1, 5 1, 5 0))'::geometry`
+      const plainUnion = await sql.unsafe(`SELECT ST_Union(${bow}, ${sliver})`).then(() => 'ok', (err: Error) => err.message)
+      expect(plainUnion).toContain('TopologyException')
+      const [{ pair, many, plain, same }] = await sql.unsafe(`
+        SELECT ST_Area(road_union(${bow}, ${sliver})) as pair, ST_Area(road_union(ARRAY[${bow}, ${sliver}, ${square}])) as many,
+               ST_AsBinary(road_union(${square}, ${sliver})) = ST_AsBinary(ST_Union(${square}, ${sliver})) as plain,
+               ST_AsBinary(road_union(ARRAY[${square}, ${sliver}])) = ST_AsBinary(ST_Union(ARRAY[${square}, ${sliver}])) as same`)
+      expect(pair).toBeCloseTo(2, 6)
+      expect(many).toBeCloseTo(3, 6)
+      expect(plain).toBe(true)
+      expect(same).toBe(true)
     })
 
     test('keeps every piece of a surface, with holes or without', async () => {
@@ -1845,7 +1863,6 @@ run('generate-road-markings.sql', () => {
       before = await footprint()
       // As on a database last built before islands.
       await sql`ALTER TABLE road_surfaces DROP COLUMN kind`
-      await sql.unsafe(GUARD_NEXT)
       await sql`TRUNCATE _rm_scope`
       await sql`INSERT INTO _rm_scope VALUES (${BOX(sql)})`
       await sql.unsafe(readFileSync(join(import.meta.dir, 'generate-road-markings.sql'), 'utf8'))
@@ -1875,7 +1892,6 @@ run('generate-road-markings.sql', () => {
 
   describe('a diff upstream of a cell boundary', () => {
     let queued = 0
-    let ownTest = false
     beforeAll(async () => {
       await sql`UPDATE geo_places SET tags = tags || '{"lanes": "1"}' WHERE id = 'W50'`
       await sql.unsafe(`DROP SCHEMA IF EXISTS osm_replay CASCADE; CREATE SCHEMA osm_replay;
@@ -1885,11 +1901,8 @@ run('generate-road-markings.sql', () => {
         CREATE TABLE osm_replay.changed AS SELECT id FROM geo_places WHERE id = 'W50';`)
       await sql.unsafe(readFileSync(join(import.meta.dir, 'detail-queue-table.sql'), 'utf8'))
       await sql`DELETE FROM detail_dirty`
-      // As on a database last built before the queue's road test existed.
-      await sql`DROP FUNCTION road_is_marked_way(jsonb)`
       await sql.unsafe(readFileSync(join(import.meta.dir, 'queue-road-markings.sql'), 'utf8'))
       queued = (await sql`SELECT count(*)::int as n FROM detail_dirty`)[0].n
-      ownTest = (await sql`SELECT to_regprocedure(${SCHEMA + '.road_is_marked_way(jsonb)'}) IS NOT NULL as ok`)[0].ok
       const out = await sql.unsafe(readFileSync(join(import.meta.dir, 'road-markings-dirty-cells.sql'), 'utf8')
         .replaceAll(':max_cells', '100').replaceAll(':max_attempts', '3').replaceAll(':cell', '0.02'))
       const rows = (Array.isArray(out.at(-1)) ? out.at(-1) : out) as { kind: string; a: string; b: string }[]
@@ -1905,9 +1918,7 @@ run('generate-road-markings.sql', () => {
       await sql`DELETE FROM detail_dirty`
     })
 
-    test('queues it on a database whose last build had no road test of its own', async () => {
-      expect(ownTest).toBe(true)
-      // The way, its old outline, and the two ways carrying on from it.
+    test('queues the way, its old outline, and the ways carrying on from it', async () => {
       expect(queued).toBe(4)
     })
 
@@ -1920,15 +1931,6 @@ run('generate-road-markings.sql', () => {
       }
       for (const m of [-4.2, 4.2]) expect(await covered(east(-74.050, m), 40.7212)).toBe(true)
     })
-  })
-
-  test('keeps the queue\'s road test the same as the build\'s', () => {
-    const body = (file: string) => {
-      const text = readFileSync(join(import.meta.dir, file), 'utf8')
-      const start = text.indexOf('CREATE OR REPLACE FUNCTION road_is_marked_way')
-      return text.slice(start, text.indexOf('$$;', start))
-    }
-    expect(body('queue-road-markings.sql')).toBe(body('generate-road-markings.sql'))
   })
 
   describe('two neighbouring cells', () => {
@@ -2217,7 +2219,7 @@ run('generate-road-markings.sql', () => {
     const BOX = 'ST_MakeEnvelope(-74.0003, 40.7095, -73.9985, 40.7105, 4326)'
 
     beforeAll(async () => {
-      await sql.unsafe(`DROP TABLE road_surfaces, road_markings, road_glyphs; ${GUARD_NEXT}
+      await sql.unsafe(`DROP TABLE road_surfaces, road_markings, road_glyphs;
         TRUNCATE _rm_scope; INSERT INTO _rm_scope VALUES (${BOX});`)
       await sql.unsafe(readFileSync(join(import.meta.dir, 'generate-road-markings.sql'), 'utf8'))
     }, 60_000)

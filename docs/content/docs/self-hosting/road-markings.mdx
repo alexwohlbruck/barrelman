@@ -96,7 +96,7 @@ A greenway or bike path with a centre line is `highway=cycleway` + `lanes=2` (+ 
 
 ## Rebuilding
 
-A full build replaces the three tables; a scoped build rebuilds one box (see the header of the SQL file). With `ROAD_MARKINGS_INCREMENTAL=1`, replication queues a box wherever an edit touches what the build reads: the roads, crossings, signal, stop, give way, turning circle and speed hump nodes, hatched areas, and the sidewalks beside a road.
+"Build Road Markings" (`import/build-road-markings.ts`) cuts the area into blocks by road count and builds several at a time, each merged into the live tables as it finishes; stopped, it carries on where it left off. Each block is `import/generate-road-markings.sql` scoped to one box (see the header of the SQL file); run without a scope, the SQL replaces the three tables in one go. With `ROAD_MARKINGS_INCREMENTAL=1`, replication queues a box wherever an edit touches what the build reads: the roads, crossings, signal, stop, give way, turning circle and speed hump nodes, hatched areas, and the sidewalks beside a road.
 
 ## Lanes along a route
 

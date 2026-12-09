@@ -33,6 +33,8 @@ export function sendBytes(
     'cache-control': body.cacheControl ?? LONG_CACHE,
     etag: body.etag,
     'access-control-allow-origin': '*',
+    // Replaces the CORS plugin's `Vary: *`, which makes a response unstorable.
+    vary: 'Accept-Encoding',
   }
   const inm = requestHeaders['if-none-match']
   if (inm && inm.split(',').some((t) => t.trim() === body.etag)) {

@@ -18,6 +18,9 @@
 #   DEPLOY_FORCE           1 = take the lock even if someone holds it
 #   DEPLOY_TIMEOUT         seconds to wait for /health (default 300)
 #   DEPLOY_ALLOW_DEGRADED  1 = accept /health status "degraded" as healthy
+#   DEPLOY_PRUNE_DAYS      after a successful deploy, remove barrelman images
+#                          built more than this many days ago (default 14;
+#                          0 = never). See prune_old_images
 #
 # There is no console manifest entry for this. It drives `docker compose` on
 # the host from outside, and restarts the containers the console runs in.
@@ -29,6 +32,7 @@ DEPLOY_HOLDER="${DEPLOY_HOLDER:-$(whoami)@$(hostname)}"
 DEPLOY_FORCE="${DEPLOY_FORCE:-0}"
 DEPLOY_TIMEOUT="${DEPLOY_TIMEOUT:-300}"
 DEPLOY_ALLOW_DEGRADED="${DEPLOY_ALLOW_DEGRADED:-0}"
+DEPLOY_PRUNE_DAYS="${DEPLOY_PRUNE_DAYS:-14}"
 
 LOCK_FILE="$DEPLOY_PATH/.deploy.lock"
 LOG_FILE="$DEPLOY_PATH/deploy.log"
@@ -368,6 +372,57 @@ verify_refs() {
   done
 }
 
+# ── Old images ───────────────────────────────────────────────────────────────
+
+# Which of this project's images to remove. Reads "<image id> <built, epoch
+# seconds> <ref>" per line and prints the refs built before the cutoff whose
+# image is not one to keep.
+#   $1 days   $2 now, epoch seconds   $3... image ids to keep
+images_to_prune() {
+  local days="$1" now="$2"
+  shift 2
+  awk -v cutoff=$((now - days * 86400)) -v keep=" $* " \
+    'NF == 3 && index(keep, " " $1 " ") == 0 && $2 < cutoff { print $3 }'
+}
+
+# Every deploy pulls three images and nothing removed the ones they replaced.
+# Kept whatever their age: the refs rollback.sh restores (the state file), what
+# Compose resolves each service to now, and any image a container still uses.
+# Only barrelman's own repositories are looked at. Never fails a deploy.
+prune_old_images() {
+  [[ "$DEPLOY_PRUNE_DAYS" =~ ^[0-9]+$ ]] || return 0
+  [ "$DEPLOY_PRUNE_DAYS" -gt 0 ] || return 0
+  local keep=() component ref id repo tag built candidates="" removed=0
+  while IFS='|' read -r _ _ _ ref; do
+    [ -n "$ref" ] && keep+=("$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)")
+  done <"$STATE_FILE"
+  for component in api ops db; do
+    ref="$(effective_image "$(component_service "$component")")"
+    [ -n "$ref" ] && keep+=("$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)")
+  done
+  while IFS= read -r id; do
+    [ -n "$id" ] && keep+=("$id")
+  done < <(docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Image}}' 2>/dev/null || true)
+
+  for component in api ops db; do
+    while read -r id repo tag; do
+      [ -n "$id" ] || continue
+      built="$(date -d "$(docker image inspect -f '{{.Created}}' "$id" 2>/dev/null)" +%s 2>/dev/null || true)"
+      [ -n "$built" ] || continue
+      # An untagged image (a :latest that has since moved) has no ref but its id.
+      if [ "$tag" = "<none>" ]; then ref="$id"; else ref="$repo:$tag"; fi
+      candidates+="$id $built $ref"$'\n'
+    done < <(docker image ls --no-trunc --format '{{.ID}} {{.Repository}} {{.Tag}}' "$(component_image "$component")" 2>/dev/null || true)
+  done
+
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    # No -f: Docker itself refuses an image a container still uses.
+    if docker image rm "$ref" </dev/null >/dev/null 2>&1; then removed=$((removed + 1)); fi
+  done < <(printf '%s' "$candidates" | images_to_prune "$DEPLOY_PRUNE_DAYS" "$(date +%s)" ${keep[@]+"${keep[@]}"})
+  [ "$removed" -eq 0 ] || say "removed $removed barrelman image(s) built over $DEPLOY_PRUNE_DAYS days ago"
+}
+
 # ── Commands ─────────────────────────────────────────────────────────────────
 
 cmd_deploy() {
@@ -419,6 +474,7 @@ cmd_deploy() {
     rm -f "$to_apply"
     log_line "deploy ${components} from ${from_summary% } to $version ok"
     say "healthy on $version"
+    prune_old_images || true
     return 0
   fi
 
