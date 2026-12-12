@@ -8,6 +8,7 @@
  */
 
 import { describe, test, expect } from 'bun:test'
+import { NON_PLACE_BOUNDARIES } from '../lib/containing-areas'
 
 /**
  * Integration tests opt in explicitly rather than sniffing whether the `db`
@@ -54,6 +55,12 @@ if (!canRun) {
       expect(names).toContain('charlotte')
       expect(names).toContain('mecklenburg')
       expect(names).toContain('north carolina')
+    })
+
+    test('no time zone or other non-place boundary', async () => {
+      const areas = await findContainingAreas({ lat: 35.2271, lng: -80.8431 })
+      expect(areas.map((a: any) => a.name)).not.toContain('America/New_York')
+      expect(areas.filter((a: any) => NON_PLACE_BOUNDARIES.includes(a.tags?.boundary))).toEqual([])
     })
 
     test('results are ordered smallest-area-first', async () => {

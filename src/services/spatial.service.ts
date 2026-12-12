@@ -2,7 +2,7 @@ import { db } from '../db'
 import { sql } from 'drizzle-orm'
 import { spatialCache } from '../lib/cache'
 import { buildPartialIndexes } from '../lib/partial-indexes'
-import { insertNearbyNeighbourhood } from '../lib/containing-areas'
+import { insertNearbyNeighbourhood, NON_PLACE_BOUNDARIES } from '../lib/containing-areas'
 
 /** Must match geo_places_neighbourhood_centroid_idx exactly, or the planner won't use it. */
 const NEIGHBOURHOOD_POINT_PREDICATE = `geom_type = 'point' AND tags->>'place' IN ('quarter', 'neighbourhood') AND name IS NOT NULL`
@@ -84,6 +84,7 @@ export async function findContainingAreas({
     WHERE geom_type = 'area'
     AND name IS NOT NULL
     AND tags->>'building:part' IS NULL
+    AND COALESCE(tags->>'boundary', '') NOT IN (${sql.join(NON_PLACE_BOUNDARIES.map((b) => sql`${b}`), sql`, `)})
     ${excludeFilter}
     AND ST_Contains(
       geom,

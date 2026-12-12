@@ -4,6 +4,9 @@ export interface AreaRow {
   tags?: Record<string, string> | null
 }
 
+/** Boundaries that partition the map for some system rather than naming a place you are "in". */
+export const NON_PLACE_BOUNDARIES = ['timezone', 'postal_code', 'political', 'census', 'statistical', 'maritime'] as const
+
 const NEIGHBOURHOOD_PLACES = new Set(['suburb', 'quarter', 'neighbourhood'])
 
 function isNeighbourhoodScale(area: AreaRow): boolean {
