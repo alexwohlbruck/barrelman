@@ -366,23 +366,51 @@ fi
 
 # ── Replication mode ─────────────────────────────────────────────────────────
 
+# osm2pgsql's middle tables, which only a --slim import keeps, are what
+# osm2pgsql-replication applies diffs through. They are also the bulk of the
+# database (most of it on a country-sized extract), so an operator short of disk
+# may have dropped them after the import. Without them neither `init` nor
+# `update` can run, so such a database replicates through the extract instead
+# (replicate-extract.sh).
+HAS_MIDDLE=$(db_exec barrelman-db \
+  psql "$DB_URL" -tAc "SELECT to_regclass('planet_osm_ways') IS NOT NULL;")
+
+# The feed the database's cursor follows, or empty before the first run.
+# osm2pgsql-replication reads its own cursor and ignores GEOFABRIK_REPLICATION_URL.
+cursor_feed() {
+  db_exec barrelman-db psql "$DB_URL" -tAc "$1" 2>/dev/null | head -n1 || true
+}
+if [ "$HAS_MIDDLE" = "t" ]; then
+  # osm2pgsql 1.8, which barrelman-db ships, keeps the first; 1.9+ the second.
+  FOLLOWED_FEED="$(cursor_feed "SELECT url FROM planet_osm_replication_status LIMIT 1")"
+  FOLLOWED_FEED="${FOLLOWED_FEED:-$(cursor_feed "SELECT value FROM osm2pgsql_properties WHERE property = 'replication_base_url'")}"
+else
+  FOLLOWED_FEED="${REPLICATION_URL_OVERRIDE:-$(cursor_feed "SELECT base_url FROM osm_replication_state")}"
+fi
+
+# A cursor left over from a region that REGIONS no longer selects patches the
+# extract with ways whose untouched nodes it never had, and leaves the selected
+# regions frozen. Stop before any of it, not after hours of post-processing.
+if [ -n "$FOLLOWED_FEED" ] && [ -n "$OSM_REPLICATION" ] \
+  && [ "$(cd "$PROJECT_DIR" && bun run src/config/regions.ts is-feed "$FOLLOWED_FEED" 2>/dev/null)" != "true" ]; then
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: the database follows the replication feed" >&2
+  echo "    $FOLLOWED_FEED" >&2
+  echo "  which is not one of the feeds REGIONS (${REGIONS:-default}) selects:" >&2
+  printf '    %s\n' $OSM_REPLICATION >&2
+  echo "  Its diffs belong to another region. Re-import with UPDATE_MODE=full, which" >&2
+  echo "  resets the cursor to the selected regions. Nothing was changed." >&2
+  exit 1
+fi
+
 # osm2pgsql-replication tracks a single upstream feed per database, so a
 # multi-region install cannot follow all of its regions' diffs. Say so rather
 # than reporting success on an update that covered one state out of four.
 if [ "${REPLICATION_COUNT:-0}" -gt 1 ]; then
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: REGIONS resolves to $REPLICATION_COUNT replication feeds, but"
-  echo "  osm2pgsql-replication follows only one per database. Diffs will be applied from:"
-  echo "    $GEOFABRIK_REPLICATION_URL"
+  echo "  the database follows only one. Diffs will be applied from:"
+  echo "    ${FOLLOWED_FEED:-$GEOFABRIK_REPLICATION_URL}"
   echo "  The other regions stay at their last full import. Use UPDATE_MODE=full to refresh them all."
 fi
-
-# osm2pgsql-replication applies diffs through osm2pgsql's middle tables, which
-# only a --slim import keeps. They are also the bulk of the database (most of
-# it on a country-sized extract), so an operator short of disk may have dropped
-# them after the import. Without them neither `init` nor `update` can run, so
-# such a database replicates through the extract instead (replicate-extract.sh).
-HAS_MIDDLE=$(db_exec barrelman-db \
-  psql "$DB_URL" -tAc "SELECT to_regclass('planet_osm_ways') IS NOT NULL;")
 
 if [ "$HAS_MIDDLE" != "t" ]; then
   # No middle tables: follow the diffs through the extract instead. See the
