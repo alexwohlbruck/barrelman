@@ -1,0 +1,22 @@
+{
+  "_comment": "Areas scripts/build-contours.sh draws contour lines for, selected by CONTOUR_COVERAGE (comma-separated keys). Each area is one or more [west, south, east, north] boxes; cells with no land inside them are skipped, so a box may be generous over the sea.",
+
+  "areas": {
+    "north-america": {
+      "label": "North America",
+      "bboxes": [
+        [-168.5, 51.0, -52.0, 71.5],
+        [-130.0, 14.5, -52.0, 51.0],
+        [-118.0, 7.0, -77.0, 14.5],
+        [-85.5, 17.5, -59.5, 27.5],
+        [-161.0, 18.5, -154.5, 22.5]
+      ]
+    },
+    "europe": {
+      "label": "Europe",
+      "bboxes": [
+        [-25.0, 34.5, 45.0, 71.5]
+      ]
+    }
+  }
+}
