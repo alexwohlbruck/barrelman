@@ -205,6 +205,10 @@ export interface TransitLeg {
   tripId?: string
   /** Trip headsign */
   headsign?: string
+  /** Name of the trip's final stop, which can differ from the headsign. */
+  lastStopName?: string
+  /** GTFS stop ID of the trip's final stop. */
+  lastStopId?: string
   /** What the boarding platform's signs call this direction ("Uptown & The
    *  Bronx"), where agency data or OSM says. The headsign names the terminal. */
   directionLabel?: string
@@ -462,6 +466,8 @@ function adaptLeg(leg: any): TransitLeg {
     adapted.agencyId = leg.agencyId || undefined
     adapted.tripId = leg.tripId || undefined
     adapted.headsign = leg.headsign || undefined
+    adapted.lastStopName = leg.tripTo?.name || undefined
+    adapted.lastStopId = leg.tripTo?.stopId || undefined
     adapted.routeId = leg.routeId || undefined
     adapted.directionId = leg.directionId != null ? String(leg.directionId) : undefined
 
