@@ -473,6 +473,91 @@ shell): each replication cycle queues the box around every highway it touched,
 and "Update Sidewalk Street Names" renames the sidewalks there, at most
 `SIDEWALK_STREET_NAMES_MAX_BOXES` boxes a run.
 
+### Contour lines (optional)
+
+**Build Contours** (`scripts/build-contours.sh`) draws contour lines from
+[Mapterhorn](https://mapterhorn.com) terrain with GDAL's `gdal_contour` and
+writes them to `contours.mbtiles` beside martin's other archives. Martin serves
+it as the `contours` source, for topographic and outdoor map styles.
+
+```bash
+docker compose exec -d barrelman-ops bash scripts/build-contours.sh
+```
+
+The archive has two layers, one per unit, so a style in feet labels lines at
+round heights in feet rather than converted metres:
+
+| Layer | z10–11 | z12 | z13 and deeper | Index lines |
+|---|---|---|---|---|
+| `contour` (metres) | every 50 m | every 20 m | every 10 m | 250 m, 100 m, 50 m |
+| `contour_ft` (feet) | every 100 ft | every 50 ft | every 25 ft | 500 ft, 250 ft, 100 ft |
+
+Each line has `ele`, its height in the layer's unit, and `idx`, 1 on an index
+line (the thicker, labelled one) and 0 otherwise. A tile carries only its own
+zoom's interval, so z12 shows 20 m lines without the 50 m ones from z10 between
+them. Tiles stop at z13; clients overzoom past it. The coarser intervals are
+drawn from a coarser grid of the terrain, which keeps their tiles small. Sea
+level (0 m) is left out, so coasts don't get a contour.
+
+**Coverage.** `config/contours.json` lists areas as one or more
+`[west, south, east, north]` boxes, and `CONTOUR_COVERAGE` picks them by key,
+comma-separated (default `north-america,europe`). To cover somewhere new, add an
+entry to that file and name it in `CONTOUR_COVERAGE`; no code changes. Areas
+may overlap: a cell they share is built once. It ships with `north-america`,
+`europe`, and the mountain ranges `alps`, `pyrenees`, `rockies`,
+`sierra-nevada`, `cascades` and `appalachians`.
+
+**How it runs.** The work is split into z10 cells, about 30 km across at mid
+latitudes. Each cell reads its terrain at zoom 12 with a margin, draws its
+lines, and keeps the tiles inside it, so cells never overlap. Cells with no
+land, or less than 5 m of relief, are skipped. The build runs in a pinned GDAL
+image (`CONTOURS_IMAGE`), in a container capped at `CONTOURS_CONTAINER_MEMORY`,
+`CONTOURS_WORKERS` cells at a time.
+
+**Resuming.** Cells are written into `contours.next.mbtiles` and recorded as
+they finish, so a build that is stopped, killed, or runs short of disk carries
+on from where it stopped when run again. It stops by itself when the volume has
+less than `CONTOURS_MIN_FREE_GB` free. `--limit N` builds N more cells and
+stops, which is how to measure a sample before committing to a whole area;
+`--fresh` discards a half-built archive. The new archive replaces
+`contours.mbtiles` only once every cell is built. The old one is kept as
+`contours.mbtiles.prev` and martin is restarted.
+
+**Disk and time,** measured in 2026-12:
+
+| Coverage | Cells | Archive | Time, 4 workers |
+|---|---|---|---|
+| A mountain cell (Alps, Rockies) | 1 | 2–3.5 MB | 4–9 s |
+| The six mountain areas above | 5,627 | about 9 GB | about 6–14 hours |
+| North America and Europe | 112,056 | about 48 GB | 1–2 days |
+
+Most of North America's and Europe's cells are sea, ice or plain, at about
+0.4 MB a cell on average. The time depends mostly on the host's CPU and the
+terrain download. A build reads about 16 terrain tiles a cell, around 1 MB, so
+North America and Europe download about 60 GB. Build it once, not on a
+schedule: contours follow the terrain, not OSM, so nothing reruns this after an
+import.
+
+**Serving.** Martin treats a missing archive as fatal, so its source ships
+commented out. After the first build, uncomment it in `martin-config.yaml` and
+restart martin:
+
+```yaml
+mbtiles:
+  sources:
+    contours: /data/contours.mbtiles
+```
+
+The `contours` source then has TileJSON at `/tiles/contours.json`, with the
+Mapterhorn credit.
+
+**A terrain mirror.** `CONTOURS_DEM_TILES` is the `{z}/{x}/{y}` template of
+terrarium-encoded WebP tiles the build reads, Mapterhorn's public tiles when
+unset. For a large area, serve a copy of Mapterhorn's bulk archive
+([download.mapterhorn.com](https://download.mapterhorn.com)) yourself, for
+example as a martin `pmtiles` source, and point this at it to spare their
+servers.
+
 ## Verify
 
 Run all of these. Each one exercises a different layer, and a stack can pass the first and fail the rest.
