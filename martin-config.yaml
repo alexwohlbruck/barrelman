@@ -40,6 +40,14 @@
 #   sources:
 #     basemap: /data/basemap.pmtiles
 
+# Optional contour lines, built by scripts/build-contours.sh ("Build Contours"
+# in the console). Commented out for the same reason as the basemap: a missing
+# file stops martin. Uncomment once contours.mbtiles exists, then restart martin.
+#
+# mbtiles:
+#   sources:
+#     contours: /data/contours.mbtiles
+
 postgres:
   connection_string: ${DATABASE_URL}
 

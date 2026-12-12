@@ -644,6 +644,13 @@ services:
       # runs here. Blank reads Mapterhorn's public tiles.
       BRIDGE_MESH_DIR: ${BRIDGE_MESH_DIR:-/data/bridge-meshes}
       BRIDGE_DECKS_DEM_TILES: ${BRIDGE_DECKS_DEM_TILES:-}
+      # Contour lines (scripts/build-contours.sh). See .env.example.
+      CONTOUR_COVERAGE: ${CONTOUR_COVERAGE:-}
+      CONTOURS_DEM_TILES: ${CONTOURS_DEM_TILES:-}
+      CONTOURS_WORKERS: ${CONTOURS_WORKERS:-}
+      CONTOURS_CONTAINER_MEMORY: ${CONTOURS_CONTAINER_MEMORY:-}
+      CONTOURS_MIN_FREE_GB: ${CONTOURS_MIN_FREE_GB:-}
+      CONTOURS_IMAGE: ${CONTOURS_IMAGE:-}
       # Cells the road bed, tunnel cut and sidewalk name builds work out at once.
       GENERATOR_WORKERS: ${GENERATOR_WORKERS:-}
       # Map views OSM Update refreshes side by side (3 when blank).

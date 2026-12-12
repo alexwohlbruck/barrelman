@@ -76,6 +76,10 @@ map.on('load', () => {
 `/tiles/detail.json` adds the Mapterhorn terrain credit, because some of its
 layers carry heights read from Mapterhorn.
 
+Where an instance has built them, `/tiles/contours.json` serves contour lines
+in metres (`contour`) and feet (`contour_ft`) from z10, each with its height
+`ele` and `idx` set on index lines. It owes the Mapterhorn credit alone.
+
 ## Style licence
 
 `basemap.json` is based on [OSM Bright](https://github.com/openmaptiles/osm-bright-gl-style)
