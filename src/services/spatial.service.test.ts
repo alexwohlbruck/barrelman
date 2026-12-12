@@ -1,5 +1,6 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test'
 import * as realCache from '../lib/cache'
+import { PgDialect } from 'drizzle-orm/pg-core'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -98,6 +99,15 @@ describe('findContainingAreas', () => {
     setNeighbourhoodIndexReady(false)
     expect(results.map((r) => r.name)).toEqual(['Crown Heights', 'Brooklyn'])
     expect(results[0]).not.toHaveProperty('distance_m')
+  })
+
+  test('leaves out time zones, postcodes and other non-place boundaries', async () => {
+    await findContainingAreas({ lat: 40.6719, lng: -73.9532 })
+    const [query] = mockExecute.mock.calls[0] as unknown as [Parameters<PgDialect['sqlToQuery']>[0]]
+    const { sql: text, params } = new PgDialect().sqlToQuery(query)
+    expect(text).toContain("COALESCE(tags->>'boundary', '') NOT IN")
+    expect(params).toEqual(expect.arrayContaining(['timezone', 'postal_code', 'political', 'census', 'statistical', 'maritime']))
+    expect(params).not.toContain('administrative')
   })
 
   test('REGRESSION: lat=0 lng=0 is a valid coordinate (not falsy)', async () => {
