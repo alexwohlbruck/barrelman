@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.72] - 2026-12-11
+
 ### Fixed
 
 * `/contains` no longer lists time zones, postcodes, electoral districts, census or statistical areas, or maritime limits as areas containing a point. A café in Brooklyn listed `America/New_York` among its containing areas.
