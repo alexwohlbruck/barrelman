@@ -391,8 +391,13 @@ image, querying `osm2pgsql_properties` fails with
 
 <Callout type="warn">
 A database follows one replication feed. If `REGIONS` resolves to several, only
-the first is replicated and the others stay at their last full import — the
-script warns when it detects this. Use `UPDATE_MODE=full` to refresh all of them.
+the one the database follows is replicated and the others stay at their last
+full import — the script warns when it detects this. Use `UPDATE_MODE=full` to
+refresh all of them.
+
+After you change `REGIONS`, the database still follows the feed of the regions
+it was imported with. The update refuses to run until you re-import with
+`UPDATE_MODE=full`, which resets the feed to the new regions.
 </Callout>
 
 ## Refreshing transit feeds

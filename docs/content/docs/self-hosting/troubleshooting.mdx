@@ -107,6 +107,14 @@ Search corrects a misspelt word against `search_lexicon`, a list of every word i
 
 The list is a snapshot. A place added by a later OSM update is still found by its exact name, but isn't offered as a correction until the list is rebuilt: run **Rebuild Search Lexicon** in the console, or enable its seeded weekly schedule. The rebuild swaps the new list in at the end, so search keeps working throughout.
 
+**OSM Update fails with `the database follows the replication feed … which is not one of the feeds REGIONS selects`**
+
+`REGIONS` changed after the import, and the database still follows the old regions' diffs. Applying them would add the old regions' changed ways to `region.osm.pbf` without the nodes they use, which breaks MOTIS and silently drops roads from GraphHopper. The update stops before changing anything. Re-import with `UPDATE_MODE=full`:
+
+```bash
+docker compose exec -d -e UPDATE_MODE=full barrelman-ops bash scripts/update-osm.sh
+```
+
 **`Region "colorado" is disabled`**
 
 The console toggle is off. Enable it under **Regions**, or drop it from `REGIONS`. A disabled region named in `REGIONS` is an error, not a silent skip.
