@@ -131,6 +131,7 @@ function makeMotisResponse(overrides: any = {}) {
               agencyId: 'cats',
               tripId: 'trip_123',
               headsign: 'Downtown',
+              tripTo: { name: 'Transit Center', stopId: 'stop_tc', lat: 35.6, lon: -79.4 },
               routeId: 'route_9',
               legGeometry: { points: '_p~iF~ps|U_ulLnnqC', length: 3 },
               intermediateStops: [
@@ -243,6 +244,8 @@ describe('getTransitRoute', () => {
     expect(busLeg.agencyName).toBe('CATS')
     expect(busLeg.tripId).toBe('trip_123')
     expect(busLeg.headsign).toBe('Downtown')
+    expect(busLeg.lastStopName).toBe('Transit Center')
+    expect(busLeg.lastStopId).toBe('stop_tc')
     expect(busLeg.routeId).toBe('route_9')
 
     // Intermediate stops

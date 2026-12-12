@@ -104,6 +104,8 @@ const transitLeg = {
   description: 'One leg. Transit legs may carry station guidance where the station paths build covers the station.',
   properties: {
     directionLabel: { type: 'string', description: 'The boarding platform\'s signed direction ("Uptown & Queens").' },
+    lastStopName: { type: 'string', description: 'Name of the trip\'s final stop. Unlike `headsign`, never a bare direction ("Inbound").' },
+    lastStopId: { type: 'string', description: 'GTFS stop ID of the trip\'s final stop.' },
     entrance: accessChoice('entrance used to board the first ride'),
     exit: accessChoice('exit used after the last ride'),
     transfer: {
