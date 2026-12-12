@@ -131,6 +131,17 @@ osm2pgsql \
     -d "$DATABASE_URL" \
     "$PBF_FILE"
 echo "  osm2pgsql complete."
+
+# --create leaves osm2pgsql-replication's cursor alone, so one from an earlier
+# import would keep following that import's regions. The next update runs
+# `init` again, from the data just imported and the feeds REGIONS selects.
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "
+  DO \$\$ BEGIN
+    IF to_regclass('planet_osm_replication_status') IS NOT NULL THEN DELETE FROM planet_osm_replication_status; END IF;
+    IF to_regclass('osm2pgsql_properties') IS NOT NULL THEN
+      DELETE FROM osm2pgsql_properties WHERE property LIKE 'replication\_%';
+    END IF;
+  END \$\$;"
 fi # osm2pgsql phase
 
 if [[ "$PHASE" == "all" || "$PHASE" == "post" ]]; then

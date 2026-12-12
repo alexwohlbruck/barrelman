@@ -260,10 +260,9 @@ jobs:
       DEPLOY_HOST: 100.110.246.86
       DEPLOY_USER: alex
       DEPLOY_PATH: /opt/barrelman
-      # barrelman-db is deliberately absent. Restarting Postgres on a 27M-row
+      # barrelman-db is never deployed here. Restarting Postgres on a 27M-row
       # database is not a routine step, and its image changes rarely — when it
       # does, an operator recreates it by hand.
-      DEPLOY_SERVICES: barrelman barrelman-ops
     steps:
       - name: Check for deploy credentials
         id: creds
@@ -299,36 +298,58 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
 
-      - name: Wait for the job queue to drain, then update
+      - name: Update the API now, and the worker once its job is done
         if: steps.creds.outputs.ready == 'true'
         run: |
           ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            "DEPLOY_PATH='$DEPLOY_PATH' DEPLOY_SERVICES='$DEPLOY_SERVICES' bash -se" <<'REMOTE'
+            "DEPLOY_PATH='$DEPLOY_PATH' bash -se" <<'REMOTE'
             set -euo pipefail
+            cd "$DEPLOY_PATH"
 
-            # An import runs for minutes to hours and cannot be resumed, so the
-            # deploy waits it out rather than killing it. Same question the
-            # Watchtower pre-update hooks ask, asked from the other side.
-            running=1
+            running() {
+              docker exec barrelman-db psql -U barrelman -d barrelman -tAc \
+                "SELECT count(*) FROM ops_jobs WHERE status = 'running' AND exec_kind = '$1'" 2>/dev/null || echo 1
+            }
+
+            docker compose pull barrelman barrelman-ops
+
+            # The API runs only `internal` jobs, which take minutes. Process jobs
+            # run in barrelman-ops and outlive an API restart.
             for _ in $(seq 1 120); do
-              running=$(docker exec barrelman-db psql -U barrelman -d barrelman -tAc \
-                "SELECT count(*) FROM ops_jobs WHERE status = 'running'" 2>/dev/null || echo 1)
-              [ "$running" = "0" ] && break
-              echo "waiting: $running job(s) still running"
+              [ "$(running internal)" = "0" ] && break
+              echo "waiting: an internal job is running"
               sleep 60
             done
-            if [ "$running" != "0" ]; then
-              echo "still busy after two hours — leaving the running image in place"
+            if [ "$(running internal)" != "0" ]; then
+              echo "an internal job is still running after two hours — leaving the running images in place"
               exit 1
             fi
-
-            cd "$DEPLOY_PATH"
-            docker compose pull $DEPLOY_SERVICES
             # --no-deps: recreate exactly the services named. Without it compose
-            # reconciles their dependencies too, and a deploy that was meant to
-            # touch the API bounces the database.
-            docker compose up -d --no-deps $DEPLOY_SERVICES
+            # reconciles their dependencies too and bounces the database.
+            docker compose up -d --no-deps barrelman
+
+            # Restarting the worker requeues its job from the start, which costs
+            # hours on an OSM update. A detached waiter recreates it once idle.
+            PIDFILE="$DEPLOY_PATH/.deploy-ops.pid"
+            if [ -f "$PIDFILE" ]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; rm -f "$PIDFILE"; fi
+            if [ "$(running process)" = "0" ]; then
+              docker compose up -d --no-deps barrelman-ops
+            else
+              echo "a console job is running — barrelman-ops updates when it finishes (log: $DEPLOY_PATH/deploy-ops.log)"
+              PIDFILE="$PIDFILE" setsid nohup bash -c "$(declare -f running)"'
+                echo $$ > "$PIDFILE"
+                for _ in $(seq 1 1440); do
+                  if [ "$(running process)" = "0" ]; then
+                    echo "$(date -u +%FT%TZ) worker idle — recreating barrelman-ops"
+                    docker compose up -d --no-deps barrelman-ops
+                    rm -f "$PIDFILE"; exit 0
+                  fi
+                  sleep 60
+                done
+                echo "$(date -u +%FT%TZ) still busy after 24h — run: docker compose up -d --no-deps barrelman-ops"
+                rm -f "$PIDFILE"' >> "$DEPLOY_PATH/deploy-ops.log" 2>&1 < /dev/null &
+            fi
           REMOTE
 
       - name: Verify

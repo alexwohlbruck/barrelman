@@ -113,6 +113,21 @@ export function inBoxes(lon: number, lat: number, boxes: Bbox[]): boolean {
     lon >= west && lon <= east && lat >= south && lat <= north)
 }
 
+// Geofabrik serves `<region>-updates/` as a redirect to `<region>/updates/`, so
+// a cursor recorded under either spelling names the same feed.
+function feedKey(url: string): string {
+  return url.trim().toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/+$/, '')
+    .replace(/-updates$/, '/updates')
+}
+
+/** Whether a replication feed URL is one of the given feeds. */
+export function isKnownFeed(feed: string, feeds: string[]): boolean {
+  const key = feedKey(feed)
+  return feeds.some((f) => feedKey(f) === key)
+}
+
 const uniq = (xs: string[]) => Array.from(new Set(xs))
 
 /**
@@ -255,6 +270,7 @@ if (import.meta.main) {
     case 'tiger-states': console.log(out(r.peliasTigerStates.map(String))); break
     case 'bbox': console.log(r.bbox.join(',')); break
     case 'is-global': console.log(String(r.isGlobal)); break
+    case 'is-feed': console.log(String(isKnownFeed(process.argv[3] ?? '', r.osmReplication))); break
     case 'summary':
       console.log(`Regions: ${r.keys.join(', ')}`)
       console.log(`OSM extracts: ${r.osmExtracts.length}`)
@@ -263,7 +279,7 @@ if (import.meta.main) {
       console.log(`Bbox: ${r.bbox.join(',')}`)
       break
     default:
-      console.error('Usage: bun run src/config/regions.ts <keys|osm-extracts|osm-replication|gtfs-regions|openaddresses|bbox|is-global|summary>')
+      console.error('Usage: bun run src/config/regions.ts <keys|osm-extracts|osm-replication|gtfs-regions|openaddresses|bbox|is-global|is-feed <url>|summary>')
       process.exit(1)
   }
   // resolveRegions may have opened a DB handle (region store); exit so the CLI

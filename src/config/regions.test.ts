@@ -10,7 +10,7 @@
  */
 
 import { describe, test, expect } from 'bun:test'
-import { resolveFromFile, inBoxes, GLOBAL_KEY, type RegionsFile } from './regions'
+import { resolveFromFile, inBoxes, isKnownFeed, GLOBAL_KEY, type RegionsFile } from './regions'
 
 const pelias = { openaddresses: [], wofIds: [], tigerStates: [] }
 
@@ -174,5 +174,28 @@ describe('region areas', () => {
       [-84.4, 33.7, -75.4, 36.6],
       [-75.4, 40.4, -71.7, 42.1],
     ])
+  })
+})
+
+describe('isKnownFeed', () => {
+  const nycFeeds = [
+    'https://download.geofabrik.de/north-america/us/new-york-updates/',
+    'https://download.geofabrik.de/north-america/us/new-jersey-updates/',
+  ]
+
+  test('rejects a feed left over from a region no longer selected', () => {
+    expect(isKnownFeed('https://download.geofabrik.de/north-america/us/north-carolina-updates/', nycFeeds)).toBe(false)
+  })
+
+  test('matches a selected feed regardless of trailing slash or scheme', () => {
+    expect(isKnownFeed('http://download.geofabrik.de/north-america/us/new-jersey-updates', nycFeeds)).toBe(true)
+  })
+
+  test('treats Geofabrik\'s redirected <region>/updates path as the same feed', () => {
+    expect(isKnownFeed('https://download.geofabrik.de/north-america/us/new-york/updates/', nycFeeds)).toBe(true)
+  })
+
+  test('an empty cursor URL is not a known feed', () => {
+    expect(isKnownFeed('', nycFeeds)).toBe(false)
   })
 })

@@ -1,6 +1,6 @@
 {
   "name": "barrelman",
-  "version": "0.10.72",
+  "version": "0.10.73",
   "description": "OSM geospatial engine — search, tiles, spatial queries, routing",
   "type": "module",
   "scripts": {
