@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.73] - 2026-12-12
+
 ### Fixed
 
 * The nightly OSM update stops in seconds, with a clear error, when the database follows the replication feed of regions that `REGIONS` no longer selects. It used to apply those regions' diffs, damage `region.osm.pbf`, and fail only after hours of post-processing. A full re-import now resets the feed to the selected regions.
