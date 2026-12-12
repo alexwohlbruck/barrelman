@@ -1,5 +1,5 @@
 {
-  "_comment": "Areas scripts/build-contours.sh draws contour lines for, selected by CONTOUR_COVERAGE (comma-separated keys). Each area is one or more [west, south, east, north] boxes; cells with no land inside them are skipped, so a box may be generous over the sea.",
+  "_comment": "Areas scripts/build-contours.sh draws contour lines for, selected by CONTOUR_COVERAGE (comma-separated keys). Each area is one or more [west, south, east, north] boxes; cells with no relief inside them are skipped, so a box may be generous over the sea. Areas may overlap: a cell they share is built once. Add an area by adding an entry here.",
 
   "areas": {
     "north-america": {
@@ -16,6 +16,46 @@
       "label": "Europe",
       "bboxes": [
         [-25.0, 34.5, 45.0, 71.5]
+      ]
+    },
+    "alps": {
+      "label": "Alps",
+      "bboxes": [
+        [5.0, 43.5, 16.5, 48.5]
+      ]
+    },
+    "pyrenees": {
+      "label": "Pyrenees",
+      "bboxes": [
+        [-2.5, 41.8, 3.4, 43.5]
+      ]
+    },
+    "rockies": {
+      "label": "Rocky Mountains",
+      "bboxes": [
+        [-112.5, 31.5, -104.5, 45.0],
+        [-117.5, 45.0, -107.0, 49.0],
+        [-125.0, 49.0, -112.5, 56.5]
+      ]
+    },
+    "sierra-nevada": {
+      "label": "Sierra Nevada (California)",
+      "bboxes": [
+        [-121.6, 35.3, -117.8, 40.4]
+      ]
+    },
+    "cascades": {
+      "label": "Cascade Range",
+      "bboxes": [
+        [-122.6, 40.4, -120.4, 49.3]
+      ]
+    },
+    "appalachians": {
+      "label": "Appalachian Mountains",
+      "bboxes": [
+        [-86.5, 33.5, -77.5, 40.0],
+        [-80.5, 40.0, -73.0, 43.0],
+        [-75.0, 43.0, -67.0, 47.5]
       ]
     }
   }

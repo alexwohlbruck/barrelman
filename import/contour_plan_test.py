@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import unittest
 
 import numpy as np
@@ -47,6 +48,16 @@ class CellsTest(unittest.TestCase):
         one = cells_for_bboxes([[-122.0, 46.0, -121.0, 47.0]])
         both = cells_for_bboxes([[-122.0, 46.0, -121.0, 47.0], [-121.5, 46.5, -121.2, 46.8]])
         self.assertEqual(one, both)
+
+    def test_every_configured_area_has_valid_boxes(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "config", "contours.json")
+        areas = json.load(open(path))["areas"]
+        self.assertIn("north-america", areas)
+        for key, area in areas.items():
+            for west, south, east, north in area["bboxes"]:
+                self.assertLess(west, east, key)
+                self.assertLess(south, north, key)
+            self.assertTrue(cells_for_bboxes(area["bboxes"]), key)
 
     def test_tiles_belong_to_one_cell(self):
         cell = (CELL_ZOOM, 165, 361)
