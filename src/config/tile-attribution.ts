@@ -22,8 +22,8 @@ const CREDIT_HTML: Record<Credit, string> = {
 const CREDIT_ORDER: readonly Credit[] = ['osm', 'openmaptiles', 'mapterhorn']
 
 /**
- * Sources owing more than OpenStreetMap. Anything absent is OSM-derived and
- * owes OSM alone, which is every Martin table today.
+ * Sources owing more than OpenStreetMap, or something else. Anything absent is
+ * OSM-derived and owes OSM alone.
  *
  * The Mapterhorn rows are the layers whose heights are read from its terrain
  * at import. Landmarks owe OSM for the buildings they stand in for; a model's
@@ -36,6 +36,7 @@ const SOURCE_CREDITS: Record<string, readonly Credit[]> = {
   bicycle_ways: ['osm', 'mapterhorn'],
   cycling_tiles: ['osm', 'mapterhorn'],
   landmarks: ['osm'],
+  contours: ['mapterhorn'],
 }
 
 const DEFAULT_CREDITS: readonly Credit[] = ['osm']

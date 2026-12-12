@@ -40,7 +40,8 @@ BUILD_NAME="barrelman-contours-build"
 IMAGE="${CONTOURS_IMAGE:-ghcr.io/osgeo/gdal:ubuntu-small-3.11.4@sha256:4b94b5e76e8b5616a4d5dc38e6e20def10ab70c3487eeb923d90547372e70a03}"
 HELPER_IMAGE="${CONTOURS_HELPER_IMAGE:-alpine}"
 COVERAGE="${CONTOUR_COVERAGE:-north-america,europe}"
-DEM_TILES="${CONTOURS_DEM_TILES:-https://tiles.mapterhorn.com/{z}/{x}/{y}.webp}"
+DEM_TILES="${CONTOURS_DEM_TILES:-}"
+[ -n "$DEM_TILES" ] || DEM_TILES='https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'
 WORKERS="${CONTOURS_WORKERS:-2}"
 MEMORY="${CONTOURS_CONTAINER_MEMORY:-4g}"
 MIN_FREE_GB="${CONTOURS_MIN_FREE_GB:-10}"
@@ -112,8 +113,10 @@ docker rm -f "$BUILD_NAME" >/dev/null 2>&1 || true
 # barrelman-ops, whose paths mean nothing to the Docker daemon.
 docker create --name "$BUILD_NAME" --memory "$MEMORY" -v "${OUT_DIR}:/out" \
   "$IMAGE" python3 /contours/build_contours.py "${ARGS[@]}" >/dev/null
-docker cp "$ROOT/import/build_contours.py" "$BUILD_NAME:/contours/build_contours.py"
-docker cp "$ROOT/import/contour_plan.py" "$BUILD_NAME:/contours/contour_plan.py"
+STAGE_SRC="$(mktemp -d)"
+cp "$ROOT/import/build_contours.py" "$ROOT/import/contour_plan.py" "$STAGE_SRC/"
+docker cp "$STAGE_SRC" "$BUILD_NAME:/contours"
+rm -rf "$STAGE_SRC"
 STARTED=$(date +%s)
 set +e
 docker start -a "$BUILD_NAME"
