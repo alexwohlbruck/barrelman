@@ -35,7 +35,7 @@ Typical use: reverse-geocode a coordinate to its administrative hierarchy (build
 
 Neighbourhoods mapped only as a point have no polygon to contain anything, so when no neighbourhood polygon covers the coordinate, the nearest neighbourhood point within 1.5 km is added just above the first town, borough or county.
 
-Only areas with names are returned. \`building:part\` features are excluded. Both centroid and full GeoJSON geometry are included in the response.`,
+Only areas with names are returned. \`building:part\` features are excluded, as are boundaries that don't name a place: time zones, postcodes, electoral districts, census and statistical areas, and maritime limits. Both centroid and full GeoJSON geometry are included in the response.`,
           tags: ['Search'],
         },
       },
