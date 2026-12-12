@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.74] - 2026-12-12
+
 ### Added
 
 * Transit legs in directions and trips carry `lastStopName` and `lastStopId`, the trip's final stop. Clients can show it where a feed's headsign is only a direction such as "Inbound".
