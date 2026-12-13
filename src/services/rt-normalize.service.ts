@@ -12,14 +12,14 @@ import { decodeFeed } from '../lib/rt-normalize/feed-codec'
 import type { NormalizedFeed } from '../lib/rt-normalize/rewrite'
 import { workerRewriter } from '../lib/rt-normalize/rewrite-worker'
 import { isTripUpdates, viaRelay } from '../lib/rt-normalize/motis-sources'
+import { motisPollIntervalMs, resultTtlMs } from '../lib/rt-normalize/motis-dataset'
 import type { LiveFeed } from '../lib/rt-normalize/exact-times'
 import { rtEgressProxy } from './rt-url-selection'
 
 export type { NormalizedFeed }
 
 const GTFS_DATA_DIR = envString<string>('GTFS_DATA_DIR', './data/gtfs')
-/** How long one rewritten message is served before the upstream is fetched again. */
-const RESULT_TTL_MS = 15_000
+const POLL_INTERVAL_TTL_MS = 60_000
 /**
  * A refetch slower than this is answered with the previous message, if it is
  * no older than the limit. MOTIS waits for every feed before applying any, so
@@ -62,6 +62,15 @@ function rtUrlsOf(feedId: string): Promise<RtUrlEntry[]> {
   return urls
 }
 
+let pollInterval: { at: number; ms: number } | undefined
+
+function currentResultTtlMs(): number {
+  if (!pollInterval || Date.now() - pollInterval.at > POLL_INTERVAL_TTL_MS) {
+    pollInterval = { at: Date.now(), ms: motisPollIntervalMs() }
+  }
+  return resultTtlMs(pollInterval.ms)
+}
+
 interface Relayed {
   last?: { at: number; feed: NormalizedFeed }
   pending?: Promise<NormalizedFeed>
@@ -74,15 +83,17 @@ async function relay(feedId: string, rt: RtUrlEntry): Promise<NormalizedFeed> {
   return rewriter.rewrite({ zipPath: join(GTFS_DATA_DIR, `${feedId}.zip`), raw, normalize: !!rt.normalize })
 }
 
-/** The last message for `key`, refreshed after RESULT_TTL_MS; a slow refresh is answered with the previous one. */
+/** The last message for `key`, refreshed once per MOTIS poll; a slow refresh is answered with the previous one. */
 function latest(key: string, load: () => Promise<NormalizedFeed>): Promise<NormalizedFeed> {
   let entry = results.get(key)
   if (!entry) results.set(key, (entry = {}))
   const age = entry.last ? Date.now() - entry.last.at : Infinity
-  if (age >= RESULT_TTL_MS && !entry.pending) {
+  if (age >= currentResultTtlMs() && !entry.pending) {
     const relayed = entry
+    // Aged from when the fetch began, so a slow upstream is still fetched again on the next poll.
+    const started = Date.now()
     relayed.pending = load()
-      .then(feed => (relayed.last = { at: Date.now(), feed }).feed)
+      .then(feed => (relayed.last = { at: started, feed }).feed)
       .finally(() => { relayed.pending = undefined })
     relayed.pending.catch(() => {})
   }
