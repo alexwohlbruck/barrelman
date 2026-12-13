@@ -150,3 +150,9 @@ export function* splitCsvLines(text: string): Generator<string[]> {
 
 /** One line's cells, taking the quoted-field parser only when the line needs it. */
 export const csvCells = (line: string): string[] => (line.includes('"') ? parseCsvRows(line)[0] ?? [] : line.split(','))
+
+/**
+ * A copy that shares no memory with the text it was cut from. A cell sliced from a whole file
+ * keeps that file alive for as long as the cell is kept.
+ */
+export const ownString = (s: string): string => Buffer.from(s, 'utf8').toString('utf8')
