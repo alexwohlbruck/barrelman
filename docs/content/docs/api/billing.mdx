@@ -16,6 +16,9 @@ _openapi:
       title: Start a checkout
       url: '#start-a-checkout'
     - depth: 2
+      title: Change plan
+      url: '#change-plan'
+    - depth: 2
       title: Customer portal link
       url: '#customer-portal-link'
     - depth: 2
@@ -31,6 +34,8 @@ _openapi:
         id: current-plan-and-balance
       - content: Start a checkout
         id: start-a-checkout
+      - content: Change plan
+        id: change-plan
       - content: Customer portal link
         id: customer-portal-link
       - content: Re-read subscription state from Polar
@@ -39,13 +44,24 @@ _openapi:
       - content: Whether billing is enabled, and the plans and credit packs on offer.
         heading: billing-configuration
       - content: >-
-          Applies subscription and credit-pack changes. Authenticated by Polar
-          signature.
+          Applies subscription, credit-pack and refund events. Authenticated by
+          Polar signature; deliveries are deduplicated by their webhook-id.
         heading: polar-webhook
       - content: >-
+          The plan, the credit balance, and the subscription behind the plan:
+          its status (`past_due` while a failed payment is retried), and whether
+          it is cancelled at the period end.
+        heading: current-plan-and-balance
+      - content: >-
           Pass a plan id to subscribe, or a credit-pack product id to buy
-          credits.
+          credits. A plan checkout is refused with 409 when the account already
+          has a subscription; use /billing/change-plan.
         heading: start-a-checkout
+      - content: >-
+          Moves the existing subscription onto another plan, prorated by Polar:
+          upgrades are invoiced at once, downgrades credited to the next
+          invoice. With no subscription yet, returns a `checkoutUrl` instead.
+        heading: change-plan
       - content: Where the customer manages payment methods, invoices and cancellation.
         heading: customer-portal-link
       - content: Repair path for a missed webhook — Polar wins over the local plan.
@@ -56,4 +72,4 @@ _openapi:
 
 Plans, checkout, the customer portal and the metered-usage webhook. Only where billing is enabled (the hosted service); elsewhere these answer that billing is not enabled.
 
-<APIPage document={"openapi.json"} operations={[{"path":"/billing/config","method":"get"},{"path":"/billing/webhook","method":"post"},{"path":"/billing/status","method":"get"},{"path":"/billing/checkout","method":"post"},{"path":"/billing/portal","method":"get"},{"path":"/billing/sync","method":"post"}]} webhooks={[]} hasHead={true} />
+<APIPage document={"openapi.json"} operations={[{"path":"/billing/config","method":"get"},{"path":"/billing/webhook","method":"post"},{"path":"/billing/status","method":"get"},{"path":"/billing/checkout","method":"post"},{"path":"/billing/change-plan","method":"post"},{"path":"/billing/portal","method":"get"},{"path":"/billing/sync","method":"post"}]} webhooks={[]} hasHead={true} />

@@ -19,8 +19,20 @@ _openapi:
       title: Portolan corrected-geometry tile
       url: '#portolan-corrected-geometry-tile'
     - depth: 2
+      title: TileJSON for a tile source
+      url: '#tilejson-for-a-tile-source'
+    - depth: 2
       title: Vector tile (Martin proxy)
       url: '#vector-tile-martin-proxy'
+    - depth: 2
+      title: Basemap map style
+      url: '#basemap-map-style'
+    - depth: 2
+      title: Map glyphs
+      url: '#map-glyphs'
+    - depth: 2
+      title: Map sprites
+      url: '#map-sprites'
   structuredData:
     headings:
       - content: Bridge deck mesh index by tile
@@ -33,8 +45,16 @@ _openapi:
         id: 3d-landmark-model
       - content: Portolan corrected-geometry tile
         id: portolan-corrected-geometry-tile
+      - content: TileJSON for a tile source
+        id: tilejson-for-a-tile-source
       - content: Vector tile (Martin proxy)
         id: vector-tile-martin-proxy
+      - content: Basemap map style
+        id: basemap-map-style
+      - content: Map glyphs
+        id: map-glyphs
+      - content: Map sprites
+        id: map-sprites
     contents:
       - content: >-
           The precomputed deck meshes a zoom-14 tile meets, as `{ decks: [[file,
@@ -72,14 +92,41 @@ _openapi:
           with the origin at the landmark's anchor on the ground — place it with
           the tile feature's position, `bearing`, `scale` and `elevation` and
           nothing else. Names are content-addressed and served as immutable,
-          gzipped when the client accepts it. Materials named `window*` (glowing
-          where a painted texture's alpha is 0), `glass` and `entrance` follow
-          the Open Landmarks lighting convention.
+          compressed with Brotli or gzip when the client accepts it. Materials
+          named `window*` (glowing where a painted texture's alpha is 0),
+          `glass` and `entrance` follow the Open Landmarks lighting convention.
         heading: 3d-landmark-model
       - content: >-
           Serves a static MVT tile from the portolan pyramid. 204 for tiles
-          inside the pyramid with no features.
+          inside the pyramid with no features. Each tile carries a weak `ETag`;
+          send it back as `If-None-Match` to get a bodyless `304` while the tile
+          is unchanged.
+
+
+          From zoom 13, a `ribbons` feature riding a bridge deck or running
+          through a tunnel carries an `elevation` property, in the format the
+          Martin proxy describes for `bicycle_ways`, and a station, stop mark or
+          route bullet on one carries its height. Heights are written into the
+          pyramid when it is built.
         heading: portolan-corrected-geometry-tile
+      - content: >-
+          A [TileJSON
+          3.0.0](https://github.com/mapbox/tilejson-spec/tree/master/3.0.0)
+          document for a source or bundle: its zoom range, bounds,
+          `vector_layers`, the `attribution` its data requires, and a `tiles`
+          URL template on this API. Point a MapLibre `vector` source's `url` at
+          it and the attribution control fills itself in.
+
+
+          If the request carried its key as `?api_key=`, the tile URL carries
+          the same key, so a map library can fetch tiles with no further setup.
+          A key sent as a Bearer header is never written into the document; a
+          client that authenticates by header adds the key to tile requests
+          itself (MapLibre's `transformRequest`).
+
+
+          Needs a key with the `tiles` scope and costs no credits.
+        heading: tilejson-for-a-tile-source
       - content: >-
           Proxies Mapbox Vector Tiles from the Martin tile server. Authenticates
           with an ordinary API key, via Bearer header or `?api_key=` for map
@@ -91,17 +138,84 @@ _openapi:
           in protobuf field 20 (skipped by MVT readers).
 
 
+          A `bicycle_ways` feature on a bridge deck or in a tunnel carries an
+          `elevation` property, computed at import: its heights along that
+          stretch, for drawing it in 3D. Runs are separated by `;`; each is
+          comma-separated integer triples: the first
+          `lng×1e7,lat×1e7,decimetres`, each later one the change in
+          `lng×1e7,lat×1e7` from the point before and its own height in
+          decimetres. Heights are metres in the terrain datum, or over the
+          terrain for a run prefixed `~`. Points lie on the feature line;
+          heights are interpolated between the points of a run, and the line is
+          on the ground outside every run.
+
+
+          `cycling_tiles` serves the same `bicycle_ways` layer with every
+          rideable street added from zoom 12, each feature carrying `score`, 0
+          (avoid) to 100 (anyone would ride it), and `facility`; from zoom 14
+          the ends of each way are cut into short pieces whose scores step
+          towards the score of the next way.
+
+
           Several sources can be served as one tile, either by naming a bundle
           (`detail`) or by joining source names with commas
           (`buildings_3d,parking_areas`). One request carrying five overlays
           beats five requests carrying one each: a map view is thirty to sixty
           tiles per source. A member below its own minzoom contributes nothing;
           the tile 404s only when every member is above its maxzoom.
+
+
+          Tiles are compressed with Brotli or gzip for a caller that accepts it
+          and cacheable for a day, with a week of `stale-while-revalidate`.
+          Empty tiles answer `204`. Each carries a weak `ETag`; send it back as
+          `If-None-Match` to get a bodyless `304` while the tile is unchanged.
         heading: vector-tile-martin-proxy
+      - content: >-
+          A MapLibre style (version 8) that draws the basemap, ready to pass to
+          `new maplibregl.Map({ style })`. Its source is `/tiles/basemap.json`,
+          which carries the attribution the map must show.
+
+
+          `basemap.json` is based on OSM Bright and `basemap-dark.json` on Dark
+          Matter, both by OpenMapTiles (code BSD-3-Clause, design CC-BY 4.0).
+          Glyphs load from `/fonts` and sprites from `/sprites` on this server,
+          both public and free; see those routes for what they cover.
+
+
+          Pass the key as `?api_key=` and it is carried into the source URL and
+          on to every tile URL. A key sent as a Bearer header is never written
+          into the document. Needs a key with the `tiles` scope and costs no
+          credits.
+        heading: basemap-map-style
+      - content: >-
+          Signed-distance-field glyphs for MapLibre, as protobuf. The styles
+          under `/styles` point `glyphs` here. Fonts are Noto Sans Regular, Bold
+          and Italic (SIL Open Font License 1.1).
+
+
+          Ranges 0-255 through 8192-8447 (U+0000 to U+20FF) are carried: Latin,
+          Greek, Cyrillic, Armenian, Hebrew, Arabic, the Indic scripts, Thai,
+          Georgian and general punctuation among them. Any other range answers
+          200 with an empty body, which MapLibre accepts, so labels in those
+          scripts (CJK, for one) are left undrawn and the rest of the map
+          renders.
+
+
+          No key needed and no credits charged; limited per address.
+        heading: map-glyphs
+      - content: >-
+          Icon sprite sheets for the published styles: `osm-bright` for
+          `basemap.json` and `dark-matter` for `basemap-dark.json`, each as a
+          JSON index and a PNG, at 1x and `@2x`. From the OpenMapTiles style
+          repositories (code BSD-3-Clause, design CC-BY 4.0).
+
+
+          No key needed and no credits charged; limited per address.
+        heading: map-sprites
 ---
 
 {/* This file was generated by Fumadocs. Do not edit this file directly. Any changes should be made by running the generation command again. */}
 
-Mapbox Vector Tiles served by Martin, plus precomputed bridge deck meshes, 3D landmark placements and models, and corrected transit geometry. Tile URLs accept `?api_key=` because map libraries fetch tiles themselves and cannot set a header.
+Mapbox Vector Tiles served by Martin, plus precomputed bridge deck meshes, 3D landmark placements and models, and corrected transit geometry. TileJSON for every source and MapLibre styles for the basemap (`/styles`). Tile URLs accept `?api_key=` because map libraries fetch tiles themselves and cannot set a header.
 
-<APIPage document={"openapi.json"} operations={[{"path":"/tiles/bridges/index/{z}/{x}/{y}","method":"get"},{"path":"/tiles/bridges/models/{file}","method":"get"},{"path":"/tiles/landmarks/{z}/{x}/{y}","method":"get"},{"path":"/tiles/landmarks/models/{file}","method":"get"},{"path":"/tiles/portolan/{feed}/{z}/{x}/{y}","method":"get"},{"path":"/tiles/{source}/{z}/{x}/{y}","method":"get"}]} webhooks={[]} hasHead={true} />
+<APIPage document={"openapi.json"} operations={[{"path":"/tiles/bridges/index/{z}/{x}/{y}","method":"get"},{"path":"/tiles/bridges/models/{file}","method":"get"},{"path":"/tiles/landmarks/{z}/{x}/{y}","method":"get"},{"path":"/tiles/landmarks/models/{file}","method":"get"},{"path":"/tiles/portolan/{feed}/{z}/{x}/{y}","method":"get"},{"path":"/tiles/{source}","method":"get"},{"path":"/tiles/{source}/{z}/{x}/{y}","method":"get"},{"path":"/styles/{style}","method":"get"},{"path":"/fonts/{fontstack}/{range}","method":"get"},{"path":"/sprites/{file}","method":"get"}]} webhooks={[]} hasHead={true} />
