@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* A road carried from one bridge deck into the next no longer steps its parapets out or in where they meet, as where a deck shaped to its bridge outline runs on into one out of any outline on a freeway viaduct: both meet halfway and taper back to their own widths over 30 m. Takes effect as bridge decks are rebuilt.
+
 ### Added
 
 * **Contour lines.** A new Build Contours script draws metre and foot contour lines from Mapterhorn terrain into `contours.mbtiles`, which martin serves as the `contours` source (`contour` and `contour_ft` layers, z10–z13, with `ele` and an `idx` flag on index lines). The areas it covers come from `config/contours.json`, chosen with `CONTOUR_COVERAGE`. It ships with North America, Europe and six mountain ranges, and adding an area is one entry in that file. A build resumes where it stopped and stops itself when the disk runs low. North America and Europe take about 48 GB; the mountain ranges alone take about 9 GB. The martin source ships commented out: uncomment it after the first build. See *Contour lines* in Importing data.

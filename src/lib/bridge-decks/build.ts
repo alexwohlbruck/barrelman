@@ -59,6 +59,7 @@ import {
 } from './profile'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
+import { easeJoints } from './joints'
 import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
 /** Metres between height samples. */
@@ -1219,12 +1220,13 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
 
   const resampled = decks.map(c => ({ ...c, points: resample(c.points, STEP) }))
   const shapes = shapeDecks(resampled, input.outlines, grounded)
-  // A deck in an outline that could not be shaped to it keeps the edges fitted to it.
-  const shaped: Fitted[] = clearOfWalkways(resampled.map(({ fit, ...c }, k) => {
+  // A deck in an outline that could not be shaped to it keeps the edges fitted to it. Decks carrying a road on
+  // end to end then meet at one width, as one shaped to an outline and the next out of any would not.
+  const shaped: Fitted[] = easeJoints(clearOfWalkways(resampled.map(({ fit, ...c }, k) => {
     const shape = shapes[k]
     if (!shape) return widen(fit ? { ...c, edges: fit } : c, STEP)
     return widen({ ...c, sides: shape.sides, caps: shape.caps, edges: [Math.max(...shape.sides[0]), Math.max(...shape.sides[1])] }, STEP)
-  }))
+  })))
   markSidewalks(shaped)
   // An elevated line follows its streets; on a bridge whose height is known it keeps the bridge's grade.
   const levelled = (o?: Outline) => o?.deck !== undefined || o?.top !== undefined
