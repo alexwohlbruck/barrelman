@@ -568,6 +568,10 @@ services:
       dockerfile: Dockerfile.ops
     restart: unless-stopped
     oom_score_adj: 500
+    # A runaway job is killed alone rather than swapping out the serving containers.
+    # memswap_limit equal to mem_limit gives jobs no swap; `docker exec` work counts against the sibling.
+    mem_limit: ${BARRELMAN_OPS_MEM_LIMIT:-8g}
+    memswap_limit: ${BARRELMAN_OPS_MEM_LIMIT:-8g}
     logging: *default-logging
     environment:
       DATABASE_URL: postgresql://barrelman:${BARRELMAN_DB_PASSWORD:-barrelman}@barrelman-db:5432/barrelman
