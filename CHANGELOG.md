@@ -21,6 +21,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * Check for GTFS Updates no longer runs the host out of memory while dropping trips another feed already runs. That step now streams each feed's stop times and needs about a fifth of the memory.
+* `STORED_LAYER_SORT=0` in `.env` now reaches OSM Update. Compose did not pass it to `barrelman-ops`, so the low-disk build was impossible to turn on there.
 
 ## [0.10.74] - 2026-12-12
 

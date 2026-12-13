@@ -659,6 +659,7 @@ services:
       GENERATOR_WORKERS: ${GENERATOR_WORKERS:-}
       # Map views OSM Update refreshes side by side (3 when blank).
       VIEW_REFRESH_JOBS: ${VIEW_REFRESH_JOBS:-}
+      STORED_LAYER_SORT: ${STORED_LAYER_SORT:-}
       # Incremental bridge decks (update-osm.sh → update-bridge-decks.ts).
       # On unless set to 0; console and scheduled runs pass their own switch.
       BRIDGE_DECKS_INCREMENTAL: ${BRIDGE_DECKS_INCREMENTAL:-}
