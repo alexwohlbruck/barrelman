@@ -144,6 +144,9 @@ export function* splitCsvLines(text: string): Generator<string[]> {
     start = end + 1
     if (line.endsWith('\r')) line = line.slice(0, -1)
     if (!line) continue
-    yield line.includes('"') ? parseCsvRows(line)[0] ?? [] : line.split(',')
+    yield csvCells(line)
   }
 }
+
+/** One line's cells, taking the quoted-field parser only when the line needs it. */
+export const csvCells = (line: string): string[] => (line.includes('"') ? parseCsvRows(line)[0] ?? [] : line.split(','))

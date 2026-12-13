@@ -28,6 +28,9 @@ _openapi:
       title: Rebuild tsvectors
       url: '#rebuild-tsvectors'
     - depth: 2
+      title: Discover GTFS-RT feed URLs
+      url: '#discover-gtfs-rt-feed-urls'
+    - depth: 2
       title: List and search accounts
       url: '#list-and-search-accounts'
     - depth: 2
@@ -142,6 +145,9 @@ _openapi:
       title: Data metrics
       url: '#data-metrics'
     - depth: 2
+      title: GTFS feeds with their licence terms
+      url: '#gtfs-feeds-with-their-licence-terms'
+    - depth: 2
       title: Downstream service health
       url: '#downstream-service-health'
     - depth: 2
@@ -165,6 +171,8 @@ _openapi:
         id: resolve-parent-context-incremental
       - content: Rebuild tsvectors
         id: rebuild-tsvectors
+      - content: Discover GTFS-RT feed URLs
+        id: discover-gtfs-rt-feed-urls
       - content: List and search accounts
         id: list-and-search-accounts
       - content: Account detail with usage, keys and moderation history
@@ -241,6 +249,8 @@ _openapi:
         id: stream-job-logs-sse
       - content: Data metrics
         id: data-metrics
+      - content: GTFS feeds with their licence terms
+        id: gtfs-feeds-with-their-licence-terms
       - content: Downstream service health
         id: downstream-service-health
       - content: Proxy a request to the running API for testing
@@ -271,11 +281,20 @@ _openapi:
           parent_context).
         heading: rebuild-tsvectors
       - content: >-
+          Queries Transitland to discover GTFS-RT feed URLs (vehicle positions,
+          trip updates, alerts) for existing feeds. If feedId is provided, only
+          discovers for that feed; otherwise discovers for all feeds missing RT
+          URLs.
+        heading: discover-gtfs-rt-feed-urls
+      - content: >-
           Erases the account and everything attached to it — API keys, usage,
           the credit ledger, abuse signals and its moderation history — with no
           way back. Suspending is the reversible option, and the one that keeps
           a record of the decision. The request body must repeat the account's
           email address. Refuses your own account and the last administrator.
+          With billing enabled, outstanding overage is reported and the Polar
+          subscription revoked first; if Polar cannot be reached the account is
+          kept and the response is 502.
         heading: delete-an-account-permanently
       - content: >-
           Ends every session and disables every API key immediately. The reason
@@ -322,4 +341,4 @@ _openapi:
 
 Operator console API — data migrations, runnable scripts and jobs, schedules, regions, accounts, metrics and downstream service health. Admin access required; not part of the public query surface.
 
-<APIPage document={"openapi.json"} operations={[{"path":"/admin/migration/status","method":"get"},{"path":"/admin/migration/run","method":"post"},{"path":"/admin/migration/post-import","method":"post"},{"path":"/admin/migration/generate-codes","method":"post"},{"path":"/admin/migration/generate-abbreviations","method":"post"},{"path":"/admin/migration/resolve-parent-context","method":"post"},{"path":"/admin/migration/resolve-parent-context-incremental","method":"post"},{"path":"/admin/migration/rebuild-tsvectors","method":"post"},{"path":"/admin/users","method":"get"},{"path":"/admin/users/{id}","method":"get"},{"path":"/admin/users/{id}","method":"delete"},{"path":"/admin/users/{id}/suspend","method":"post"},{"path":"/admin/users/{id}/unsuspend","method":"post"},{"path":"/admin/users/{id}/plan","method":"post"},{"path":"/admin/users/{id}/role","method":"post"},{"path":"/admin/users/{id}/warn","method":"post"},{"path":"/admin/users/{id}/note","method":"post"},{"path":"/admin/users/{id}/keys/{keyId}","method":"patch"},{"path":"/admin/users/{id}/keys/{keyId}","method":"delete"},{"path":"/admin/traffic","method":"get"},{"path":"/admin/abuse","method":"get"},{"path":"/admin/abuse/{id}/resolve","method":"post"},{"path":"/admin/config","method":"get"},{"path":"/admin/verify","method":"get"},{"path":"/admin/regions","method":"get"},{"path":"/admin/regions","method":"post"},{"path":"/admin/regions/{key}","method":"get"},{"path":"/admin/regions/{key}","method":"delete"},{"path":"/admin/regions/{key}","method":"put"},{"path":"/admin/boundaries","method":"get"},{"path":"/admin/boundaries/refresh","method":"post"},{"path":"/admin/boundaries/resolve","method":"post"},{"path":"/admin/scripts","method":"get"},{"path":"/admin/scripts/{id}/run","method":"post"},{"path":"/admin/schedules","method":"get"},{"path":"/admin/schedules","method":"post"},{"path":"/admin/schedules/{id}","method":"delete"},{"path":"/admin/schedules/{id}","method":"put"},{"path":"/admin/schedules/{id}/enabled","method":"post"},{"path":"/admin/schedules/{id}/run","method":"post"},{"path":"/admin/schedules/preview","method":"post"},{"path":"/admin/jobs","method":"get"},{"path":"/admin/jobs/{id}","method":"get"},{"path":"/admin/jobs/{id}/cancel","method":"post"},{"path":"/admin/jobs/{id}/stream","method":"get"},{"path":"/admin/metrics","method":"get"},{"path":"/admin/services","method":"get"},{"path":"/admin/test-endpoint","method":"post"}]} webhooks={[]} hasHead={true} />
+<APIPage document={"openapi.json"} operations={[{"path":"/admin/migration/status","method":"get"},{"path":"/admin/migration/run","method":"post"},{"path":"/admin/migration/post-import","method":"post"},{"path":"/admin/migration/generate-codes","method":"post"},{"path":"/admin/migration/generate-abbreviations","method":"post"},{"path":"/admin/migration/resolve-parent-context","method":"post"},{"path":"/admin/migration/resolve-parent-context-incremental","method":"post"},{"path":"/admin/migration/rebuild-tsvectors","method":"post"},{"path":"/admin/transit/discover-rt-urls","method":"post"},{"path":"/admin/users","method":"get"},{"path":"/admin/users/{id}","method":"get"},{"path":"/admin/users/{id}","method":"delete"},{"path":"/admin/users/{id}/suspend","method":"post"},{"path":"/admin/users/{id}/unsuspend","method":"post"},{"path":"/admin/users/{id}/plan","method":"post"},{"path":"/admin/users/{id}/role","method":"post"},{"path":"/admin/users/{id}/warn","method":"post"},{"path":"/admin/users/{id}/note","method":"post"},{"path":"/admin/users/{id}/keys/{keyId}","method":"patch"},{"path":"/admin/users/{id}/keys/{keyId}","method":"delete"},{"path":"/admin/traffic","method":"get"},{"path":"/admin/abuse","method":"get"},{"path":"/admin/abuse/{id}/resolve","method":"post"},{"path":"/admin/config","method":"get"},{"path":"/admin/verify","method":"get"},{"path":"/admin/regions","method":"get"},{"path":"/admin/regions","method":"post"},{"path":"/admin/regions/{key}","method":"get"},{"path":"/admin/regions/{key}","method":"delete"},{"path":"/admin/regions/{key}","method":"put"},{"path":"/admin/boundaries","method":"get"},{"path":"/admin/boundaries/refresh","method":"post"},{"path":"/admin/boundaries/resolve","method":"post"},{"path":"/admin/scripts","method":"get"},{"path":"/admin/scripts/{id}/run","method":"post"},{"path":"/admin/schedules","method":"get"},{"path":"/admin/schedules","method":"post"},{"path":"/admin/schedules/{id}","method":"delete"},{"path":"/admin/schedules/{id}","method":"put"},{"path":"/admin/schedules/{id}/enabled","method":"post"},{"path":"/admin/schedules/{id}/run","method":"post"},{"path":"/admin/schedules/preview","method":"post"},{"path":"/admin/jobs","method":"get"},{"path":"/admin/jobs/{id}","method":"get"},{"path":"/admin/jobs/{id}/cancel","method":"post"},{"path":"/admin/jobs/{id}/stream","method":"get"},{"path":"/admin/metrics","method":"get"},{"path":"/admin/gtfs-feeds","method":"get"},{"path":"/admin/services","method":"get"},{"path":"/admin/test-endpoint","method":"post"}]} webhooks={[]} hasHead={true} />

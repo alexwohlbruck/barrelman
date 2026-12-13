@@ -10,6 +10,21 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.75] - 2026-12-13
+
+### Added
+
+* **Contour lines.** A new Build Contours script draws metre and foot contour lines from Mapterhorn terrain into `contours.mbtiles`, which martin serves as the `contours` source (`contour` and `contour_ft` layers, z10–z13, with `ele` and an `idx` flag on index lines). The areas it covers come from `config/contours.json`, chosen with `CONTOUR_COVERAGE`. It ships with North America, Europe and six mountain ranges, and adding an area is one entry in that file. A build resumes where it stopped and stops itself when the disk runs low. North America and Europe take about 48 GB; the mountain ranges alone take about 9 GB. The martin source ships commented out: uncomment it after the first build. See *Contour lines* in Importing data.
+
+### Changed
+
+* `barrelman-ops` is capped at 8 GB with no swap (`BARRELMAN_OPS_MEM_LIMIT`), so a runaway job is killed on its own instead of pushing the API and routing engines into swap. Recreate the worker to apply it.
+
+### Fixed
+
+* Check for GTFS Updates no longer runs the host out of memory while dropping trips another feed already runs. That step now streams each feed's stop times and needs about a fifth of the memory.
+* `STORED_LAYER_SORT=0` in `.env` now reaches OSM Update. Compose did not pass it to `barrelman-ops`, so the low-disk build was impossible to turn on there.
+
 ## [0.10.74] - 2026-12-12
 
 ### Added

@@ -741,6 +741,12 @@ may still carry a merged rail extract covering the whole country. Delete
 `build/<group>-rail.geojson` and `build/<group>-stops.geojson` and patch one of
 the group's members, and the group is re-cut to its own window.
 
+**A job ends with exit code 137**
+
+The job was killed, almost always for memory. `barrelman-ops` is capped at `BARRELMAN_OPS_MEM_LIMIT` (8 GB by default), so a job that passes the cap is the only thing killed. `dmesg | grep -i "memory cgroup"` on the host confirms it. Raise the cap only if the host has room beside the API and routing engines.
+
+If the kill is a global one (`Out of memory: Killed process … global_oom`), something else filled the host, and ops was picked because its `oom_score_adj` is 500. Check `docker stats --no-stream` for the container that grew.
+
 **A console job sits in `queued`**
 
 Normal, up to a point: the ops worker runs one job at a time, so a queued job is waiting its turn. The job's page names the job ahead of it and links there — if it names one, nothing is wrong and it will start on its own.

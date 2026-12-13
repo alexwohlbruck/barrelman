@@ -595,6 +595,52 @@ export const SCRIPTS: ScriptDef[] = [
       'The basemap is a static PMTiles archive, so unlike every parchment_* source it does not follow the database — this is what makes it track an import. PMTiles cannot be patched in place (write-once, absolute offsets, content-deduplicated) and planetiler has no incremental mode, so this is always a full re-render: about four minutes for NC+NY. Runs automatically after a full import and after an OSM update that moved the extract. The previous archive is kept as basemap.pmtiles.prev.',
   },
   {
+    id: 'contours',
+    name: 'Build Contours',
+    description:
+      'Draw metre and foot contour lines from Mapterhorn terrain for the areas in config/contours.json, into contours.mbtiles for martin\'s `contours` source.',
+    category: 'osm',
+    danger: 'caution',
+    longRunning: true,
+    confirm: true,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bash', args: ['scripts/build-contours.sh'] },
+    params: [
+      {
+        name: 'CONTOUR_COVERAGE',
+        label: 'Areas',
+        type: 'string',
+        format: 'regions',
+        apply: 'env',
+        envVar: 'CONTOUR_COVERAGE',
+        default: '',
+        placeholder: 'north-america,europe',
+        description: 'Keys from config/contours.json, comma-separated. Blank uses CONTOUR_COVERAGE, or North America and Europe.',
+      },
+      {
+        name: 'limit',
+        label: 'Stop after this many cells',
+        type: 'number',
+        apply: 'flag',
+        flag: '--limit',
+        placeholder: 'blank = all',
+        description: 'Build a sample and stop without swapping it in. Run again to carry on from where it stopped.',
+      },
+      {
+        name: 'fresh',
+        label: 'Start over',
+        type: 'boolean',
+        apply: 'flag',
+        flag: '--fresh',
+        default: false,
+        description: 'Discard a half-built contours.next.mbtiles instead of resuming it.',
+      },
+    ],
+    source: 'scripts/build-contours.sh',
+    notes:
+      'Contours follow the terrain, not OSM, so nothing runs this after an import. Each z10 cell is recorded as it finishes, so a stopped or killed build resumes; the archive is swapped in, and martin restarted, only when every cell is done. Uncomment the mbtiles source in martin-config.yaml after the first build.',
+  },
+  {
     id: 'osm-init-replication',
     name: 'Initialize Replication State',
     description:

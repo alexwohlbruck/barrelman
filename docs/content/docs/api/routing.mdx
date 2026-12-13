@@ -7,22 +7,263 @@ _openapi:
       title: Get enriched route with elevation and path detail data
       url: '#get-enriched-route-with-elevation-and-path-detail-data'
     - depth: 2
+      title: Point and way hazards along a route
+      url: '#point-and-way-hazards-along-a-route'
+    - depth: 2
+      title: Lane-level route geometry and lane plan
+      url: '#lane-level-route-geometry-and-lane-plan'
+    - depth: 2
       title: Match a GPS trace to the road network
       url: '#match-a-gps-trace-to-the-road-network'
+    - depth: 2
+      title: Street graph package for offline walk and bike routing
+      url: '#street-graph-package-for-offline-walk-and-bike-routing'
   structuredData:
     headings:
       - content: Get enriched route with elevation and path detail data
         id: get-enriched-route-with-elevation-and-path-detail-data
+      - content: Point and way hazards along a route
+        id: point-and-way-hazards-along-a-route
+      - content: Lane-level route geometry and lane plan
+        id: lane-level-route-geometry-and-lane-plan
       - content: Match a GPS trace to the road network
         id: match-a-gps-trace-to-the-road-network
+      - content: Street graph package for offline walk and bike routing
+        id: street-graph-package-for-offline-walk-and-bike-routing
     contents:
       - content: >-
           Accepts a GraphHopper-compatible route request and returns the route
-          response enriched with per-edge surface/road class/bike
-          network/smoothness/slope attributes and elevation statistics.
-          Internally calls GraphHopper /route with details and elevation
-          enabled.
+          response
+
+          enriched with per-edge surface, road class, bike network, smoothness
+          and slope
+
+          attributes (`edge_segments`) and elevation statistics. Internally
+          calls
+
+          GraphHopper /route with details and elevation enabled. Edge segments
+          carry
+
+          `osmWayId` and `country` where the routing graph has them, for POST
+          /route/lanes.
+
+          A walk across a pedestrian area takes paths the graph adds between its
+          ways in;
+
+          those carry `osmWayId` from 2,100,000,000 up, which is no OSM way.
+          Where such a
+
+          walk bends inside the area, the bend is drawn as a curve that stays
+          within it,
+
+          and the path's points, `distance`, `time`, instructions and details
+          all
+
+          describe the curve. Crossing an area is one instruction, from the way
+          in to the
+
+          way out, and its edge segments carry `plaza: true`.
+
+
+          On a `bike` route, `bike_suitability: { weight }` (0 fastest – 1
+          safest) routes by
+
+          how comfortable each street is to ride (the `cycling_tiles` 0–100
+          `score`):
+
+          the router is re-run a few times with the most stressful ways it took
+          deranked, and
+
+          the pass with the least stress-weighted riding time is returned. Each
+          path then
+
+          carries `bike_suitability.score` (distance-weighted mean) and
+          `segments`
+
+          (`from`/`to` metres with that stretch's `score`, null where unscored).
+          Its
+
+          edge segments carry their way's score as `bikeSuitability` and its
+          bike facility as
+
+          `bikeFacility` (`path`, `shared_path`, `cyclestreet`, `track`,
+          `buffered_lane`,
+
+          `lane`, `busway`, `advisory`, `shoulder`, `sharrow` or `none`). Send
+
+          `weight: 0` to get the scores without changing the route. Needs
+          `osm_way_id`
+
+          in the graph.
+
+
+          Each path also describes what it passes, for voice guidance, read from
+          OSM:
+
+
+          - `edge_segments[].crossingName`: on a crosswalk segment, the named
+          road it crosses.
+
+          - On `foot` and `bike` routes, edge segments also carry what their OSM
+          ways and nodes
+            are tagged: `crossingIsland` (a refuge island partway across), `buttonOperated`
+            (the signal waits for its push button), `crossingDiagonal` (cutting across a junction
+            for an all-way walk), `passage` (`building`, `arcade` or `indoor`), `cyclewaySide`
+            (`left`, `right` or `both`, as the route travels), `level`, `conveying` (an escalator
+            or moving walkway) and `elevator`. The segment leaving a station entrance carries
+            `entrance` (`name`, `ref`); the one leaving an elevator node, `elevator`.
+          - `overpasses`: roads (`kind: "road"`) and railways (`"rail"`) that
+          pass over the
+            route at a higher layer, at `distance` metres along it. Twin carriageways and
+            parallel tracks crossed together are one, ending at `endDistance`. Nothing is
+            reported inside a tunnel. Not computed beyond 300 km.
+          - `states`: stretches inside a state or province (admin_level 4), with
+          its `name`
+            and ISO 3166-2 `code`, where the extract holds its polygon.
+          - `parks`: on a `foot` route, stretches inside a `leisure=park`, with
+          its `name`.
+
+
+          Each is looked up under a time budget and comes back empty rather than
+          late.
         heading: get-enriched-route-with-elevation-and-path-detail-data
+      - content: >-
+          Hazards along a route from OSM tags the routing graph does not carry,
+          placed by
+
+          metres along the `coordinates` sent.
+
+
+          Points: `traffic_signals`, `stop` (`detail: "all"` for an all-way
+          stop) and
+
+          `give_way` on the route, honouring `direction` /
+          `traffic_signals:direction`
+
+          (`forward`, `backward`, or the compass bearing the sign faces) against
+          the
+
+          route's bearing. An untagged stop or give-way sign on a junction node
+          counts
+
+          only when the route is on the minor road. `speed_camera` (`detail` is
+          its
+
+          `maxspeed`), `traffic_calming` (`detail` is the device,
+          `raised_crossing`
+
+          for a raised crosswalk), `toll` booths, `low_clearance` (`detail` in
+          metres;
+
+          `0` for `below_default`), and posted `hazard` signs (`detail` is the
+
+          `hazard` value; school zones and flooding have kinds of their own).
+
+          `tram_crossing` is where the route crosses tram rails at under 30°
+          (`detail`
+
+          is the angle).
+
+
+          Stretches, with `endDistance`: `tram_tracks` (street-embedded rails),
+
+          `unlit` (`lit=no`), `flood_prone`, `toll` roads, `movable_bridge`,
+
+          `no_sidewalk` (`detail` is the road class), `low_clearance`,
+          `school_zone`
+
+          and `hazard`.
+
+
+          Each profile gets the kinds that matter to it: `car` no tram, lighting
+          or
+
+          sidewalk kinds; `bike` no clearance, toll, camera or sidewalk kinds;
+          `foot`
+
+          signals, lighting, sidewalks, flooding, movable bridges and posted
+          hazards.
+
+          `kinds` narrows that further. Whether a hazard matters now (after
+          dark,
+
+          in rain, on ice) is the caller's to judge. At most 20000 coordinates
+
+          and 300 km.
+        heading: point-and-way-hazards-along-a-route
+      - content: >-
+          Draws a route in its lanes and says which lanes lead on at each
+          maneuver, from
+
+          the OSM lane tags of the ways it drives (`lanes`, `lanes:forward`,
+
+          `turn:lanes`, `bus:lanes`, `width`, parking and bike lanes,
+          `placement`),
+
+          by the same rules the road markings are drawn with.
+
+
+          Send the route's `coordinates` and, in `ways`, the OSM way each
+          stretch drives,
+
+          by metres along the route: `/route`'s `edge_segments` carry them as
+
+          `startDistance`, `endDistance` and `osmWayId` when the routing graph
+          has
+
+          `osm_way_id`. `maneuvers` gives the distance of each turn; its `turn`
+
+          (turn:lanes vocabulary: through, left, right, slight_left,
+          slight_right, sharp_left, sharp_right, reverse) is read from the
+          geometry when left out.
+
+
+          `laneGeometry` is a LineString in the chosen lanes, with S-curves
+          where the
+
+          lane changes (finished before the stop line) and arcs through each
+          turn.
+
+          `measures[i]` is the distance along the input route that coordinate
+          stands for,
+
+          so progress along one maps to the other. Where a way is not in the
+          database
+
+          the line keeps to the route's centreline. `lanePlan` has one entry per
+          maneuver
+
+          whose approach has tagged turn arrows on two lanes or more: its lanes
+          left to
+
+          right, which lead on (`valid`) and the one to take (`recommended`).
+
+
+          With `profile: "bike"` the line runs down the middle of the bike lane
+          on the
+
+          side of travel (`cycleway`, `cycleway:right|left|both`, with their
+          `:width` and
+
+          `:buffer`; `opposite_lane` for riding against a one-way), else about a
+          metre
+
+          inside the kerb-side edge of the outer traffic lane, clear of any
+          parking.
+
+          Cycleways, paths and footways mapped on their own keep their own line.
+          A bike
+
+          route has no `lanePlan`.
+
+
+          Traffic keeps to the side `drivingSide` gives, else the one for
+          `country`
+
+          (ISO 3166-1 alpha-3, as `edge_segments` carry it), else the right.
+
+          At most 20000 coordinates and 5000 ways.
+        heading: lane-level-route-geometry-and-lane-plan
       - content: >-
           Snaps a GPS trace to the road network and returns the path it most
           likely took,
@@ -81,10 +322,17 @@ _openapi:
 
           far it moved (`offset`) and how far along the path it lies.
         heading: match-a-gps-trace-to-the-road-network
+      - content: >-
+          The OSM streets and paths of a region as a graph: junction nodes,
+          edges with length, shape, name, and flags for who may use them
+          (walking, cycling, one-way for bikes, steps, bike lanes, car-free,
+          busy roads). Ways that cross without a shared node, such as a bridge
+          over a street, are not joined.
+        heading: street-graph-package-for-offline-walk-and-bike-routing
 ---
 
 {/* This file was generated by Fumadocs. Do not edit this file directly. Any changes should be made by running the generation command again. */}
 
 Turn-by-turn routing enriched with elevation and path details, and map matching: snapping a GPS trace — dense or sparse — to the roads it followed.
 
-<APIPage document={"openapi.json"} operations={[{"path":"/route","method":"post"},{"path":"/match","method":"post"}]} webhooks={[]} hasHead={true} />
+<APIPage document={"openapi.json"} operations={[{"path":"/route","method":"post"},{"path":"/route/hazards","method":"post"},{"path":"/route/lanes","method":"post"},{"path":"/match","method":"post"},{"path":"/route/graph","method":"get"}]} webhooks={[]} hasHead={true} />

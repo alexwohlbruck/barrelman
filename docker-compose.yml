@@ -568,6 +568,10 @@ services:
       dockerfile: Dockerfile.ops
     restart: unless-stopped
     oom_score_adj: 500
+    # A runaway job is killed alone rather than swapping out the serving containers.
+    # memswap_limit equal to mem_limit gives jobs no swap; `docker exec` work counts against the sibling.
+    mem_limit: ${BARRELMAN_OPS_MEM_LIMIT:-8g}
+    memswap_limit: ${BARRELMAN_OPS_MEM_LIMIT:-8g}
     logging: *default-logging
     environment:
       DATABASE_URL: postgresql://barrelman:${BARRELMAN_DB_PASSWORD:-barrelman}@barrelman-db:5432/barrelman
@@ -644,10 +648,18 @@ services:
       # runs here. Blank reads Mapterhorn's public tiles.
       BRIDGE_MESH_DIR: ${BRIDGE_MESH_DIR:-/data/bridge-meshes}
       BRIDGE_DECKS_DEM_TILES: ${BRIDGE_DECKS_DEM_TILES:-}
+      # Contour lines (scripts/build-contours.sh). See .env.example.
+      CONTOUR_COVERAGE: ${CONTOUR_COVERAGE:-}
+      CONTOURS_DEM_TILES: ${CONTOURS_DEM_TILES:-}
+      CONTOURS_WORKERS: ${CONTOURS_WORKERS:-}
+      CONTOURS_CONTAINER_MEMORY: ${CONTOURS_CONTAINER_MEMORY:-}
+      CONTOURS_MIN_FREE_GB: ${CONTOURS_MIN_FREE_GB:-}
+      CONTOURS_IMAGE: ${CONTOURS_IMAGE:-}
       # Cells the road bed, tunnel cut and sidewalk name builds work out at once.
       GENERATOR_WORKERS: ${GENERATOR_WORKERS:-}
       # Map views OSM Update refreshes side by side (3 when blank).
       VIEW_REFRESH_JOBS: ${VIEW_REFRESH_JOBS:-}
+      STORED_LAYER_SORT: ${STORED_LAYER_SORT:-}
       # Incremental bridge decks (update-osm.sh → update-bridge-decks.ts).
       # On unless set to 0; console and scheduled runs pass their own switch.
       BRIDGE_DECKS_INCREMENTAL: ${BRIDGE_DECKS_INCREMENTAL:-}

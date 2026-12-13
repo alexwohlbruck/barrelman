@@ -17,23 +17,74 @@ import { readdirSync, renameSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { parseArgs } from 'util'
 import JSZip from 'jszip'
-import { headerIndex, parseCsvRows, serializeCsvRows, splitCsvLines } from '../src/lib/csv'
+import { csvCells, headerIndex, parseCsvRows, serializeCsvRows } from '../src/lib/csv'
 
-/** Each trip's stops in order, keyed by trip_id. */
-export function tripSignatures(stopTimesTxt: string): Map<string, string> {
-  const lines = splitCsvLines(stopTimesTxt)
-  const col = headerIndex(lines.next().value ?? [])
-  const [trip, stop, seq] = ['trip_id', 'stop_id', 'stop_sequence'].map(c => col.get(c) ?? -1)
-  const calls = new Map<string, [number, string][]>()
-  for (const cells of lines) {
-    const id = cells[trip!]?.trim()
-    if (!id) continue
-    let list = calls.get(id)
-    if (!list) calls.set(id, (list = []))
-    list.push([Number(cells[seq!]), cells[stop!]?.trim() ?? ''])
+/** One FNV-1a style lane over a stop id, closed with a separator so "AB","C" and "A","BC" differ. */
+function fold(h: number, s: string, prime: number): number {
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), prime)
+  return Math.imul(h ^ 0x1f, prime)
+}
+
+const LANES = [[0x811c9dc5, 0x01000193], [0x9747b28c, 0x5bd1e995]] as const
+
+function digest(stops: Iterable<string>): string {
+  let a: number = LANES[0][0], b: number = LANES[1][0], n = 0
+  for (const s of stops) { a = fold(a, s, LANES[0][1]); b = fold(b, s, LANES[1][1]); n++ }
+  return `${n}:${a >>> 0}:${b >>> 0}`
+}
+
+type Lines = () => Iterable<string> | AsyncIterable<string>
+
+async function* stopTimeRows(lines: Lines): AsyncGenerator<[string, number, string]> {
+  let col: number[] | undefined
+  for await (const raw of lines()) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    if (!line) continue
+    const cells = csvCells(line)
+    if (!col) {
+      const header = headerIndex(cells)
+      col = ['trip_id', 'stop_id', 'stop_sequence'].map(c => header.get(c) ?? -1)
+      continue
+    }
+    const id = cells[col[0]!]?.trim()
+    if (id) yield [id, Number(cells[col[2]!]), cells[col[1]!]?.trim() ?? '']
+  }
+}
+
+function* textLines(text: string): Generator<string> {
+  for (let start = 0; start < text.length;) {
+    let end = text.indexOf('\n', start)
+    if (end === -1) end = text.length
+    yield text.slice(start, end)
+    start = end + 1
+  }
+}
+
+/**
+ * A digest of each trip's stops in order, keyed by trip_id. Reads the rows twice at most;
+ * only trips listed out of order are held row by row.
+ */
+export async function tripSignatures(stopTimes: string | Lines): Promise<Map<string, string>> {
+  const lines = typeof stopTimes === 'string' ? () => textLines(stopTimes) : stopTimes
+  const running = new Map<string, { seq: number; a: number; b: number; n: number }>()
+  const unordered = new Set<string>()
+  for await (const [id, seq, stop] of stopTimeRows(lines)) {
+    const t = running.get(id)
+    if (!t) running.set(id, { seq, a: fold(LANES[0][0], stop, LANES[0][1]), b: fold(LANES[1][0], stop, LANES[1][1]), n: 1 })
+    else if (seq > t.seq) Object.assign(t, { seq, a: fold(t.a, stop, LANES[0][1]), b: fold(t.b, stop, LANES[1][1]), n: t.n + 1 })
+    else unordered.add(id)
   }
   const out = new Map<string, string>()
-  for (const [id, list] of calls) out.set(id, list.sort((a, b) => a[0] - b[0]).map(c => c[1]).join(' '))
+  for (const [id, t] of running) if (!unordered.has(id)) out.set(id, `${t.n}:${t.a >>> 0}:${t.b >>> 0}`)
+  if (!unordered.size) return out
+  const calls = new Map<string, [number, string][]>()
+  for await (const [id, seq, stop] of stopTimeRows(lines)) {
+    if (!unordered.has(id)) continue
+    let list = calls.get(id)
+    if (!list) calls.set(id, (list = []))
+    list.push([seq, stop])
+  }
+  for (const [id, list] of calls) out.set(id, digest(list.sort((a, b) => a[0] - b[0]).map(c => c[1])))
   return out
 }
 
@@ -76,9 +127,58 @@ function withoutTripsStopTimes(text: string, tripIds: Set<string>): string {
   return out.join('')
 }
 
+const findEntry = (zip: JSZip, name: string) => zip.file(name) ?? zip.file(new RegExp(`(^|/)${name}$`))[0]
+
 async function entry(zip: JSZip, name: string) {
-  const file = zip.file(name) ?? zip.file(new RegExp(`(^|/)${name}$`))[0]
+  const file = findEntry(zip, name)
   return file ? { name: file.name, text: await file.async('string') } : null
+}
+
+interface ChunkStream {
+  on(event: 'data', fn: (chunk: Uint8Array) => void): ChunkStream
+  on(event: 'error', fn: (err: unknown) => void): ChunkStream
+  on(event: 'end', fn: () => void): ChunkStream
+  pause(): void
+  resume(): void
+}
+
+/** A zip entry's lines, inflated a chunk at a time rather than into one string. */
+async function* entryLines(zip: JSZip, name: string): AsyncGenerator<string> {
+  const file = findEntry(zip, name)
+  if (!file) return
+  // JSZip's documented ZipObject#internalStream; its typings omit it.
+  const stream = (file as unknown as { internalStream(type: 'uint8array'): ChunkStream }).internalStream('uint8array')
+  const chunks: Uint8Array[] = []
+  let ended = false, failure: unknown, wake = () => {}
+  stream
+    .on('data', chunk => { chunks.push(chunk); if (chunks.length >= 64) stream.pause(); wake() })
+    .on('error', err => { failure = err ?? new Error(`could not read ${name}`); wake() })
+    .on('end', () => { ended = true; wake() })
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+  let rest = ''
+  for (;;) {
+    if (failure) throw failure
+    const chunk = chunks.shift()
+    if (!chunk) {
+      if (ended) break
+      const woken = new Promise<void>(resolve => { wake = resolve })
+      stream.resume()
+      await woken
+      continue
+    }
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n')
+    rest = lines.pop()!
+    yield* lines
+  }
+  rest += decoder.decode()
+  if (rest) yield rest
+}
+
+const loadZip = async (path: string) => JSZip.loadAsync(await Bun.file(path).arrayBuffer())
+
+async function zipSignatures(path: string) {
+  const zip = await loadZip(path)
+  return tripSignatures(() => entryLines(zip, 'stop_times.txt'))
 }
 
 /** Remove trips from a feed zip, with their stop times, frequencies and any route left empty. */
@@ -112,7 +212,7 @@ export async function dedupeFeedTrips(zipPaths: string[], options: { dryRun?: bo
   const byAgency = new Map<string, string[]>()
   for (const path of zipPaths) {
     try {
-      const zip = await JSZip.loadAsync(await Bun.file(path).arrayBuffer())
+      const zip = await loadZip(path)
       for (const name of new Set(await agencyNames(zip))) byAgency.set(name, [...(byAgency.get(name) ?? []), path])
     } catch {}
   }
@@ -122,21 +222,36 @@ export async function dedupeFeedTrips(zipPaths: string[], options: { dryRun?: bo
     for (let i = 0; i < paths.length; i++) for (let j = i + 1; j < paths.length; j++) pairs.add([paths[i], paths[j]].sort().join('\n'))
   }
 
+  // A feed's signatures are kept until its last pair, so a feed paired many times is inflated once.
+  const pending = new Map<string, number>()
+  for (const pair of pairs) for (const path of pair.split('\n')) pending.set(path, (pending.get(path) ?? 0) + 1)
+  const kept = new Map<string, Map<string, string>>()
+  const signatures = async (path: string) => {
+    const sigs = kept.get(path) ?? await zipSignatures(path)
+    const left = pending.get(path)! - 1
+    pending.set(path, left)
+    if (left > 0) kept.set(path, sigs)
+    else kept.delete(path)
+    return sigs
+  }
+
   let removed = 0
   for (const pair of pairs) {
     const [a, b] = pair.split('\n') as [string, string]
-    const zips = await Promise.all([a, b].map(async p => JSZip.loadAsync(await Bun.file(p).arrayBuffer())))
-    const sigs = await Promise.all(zips.map(async z => tripSignatures((await entry(z, 'stop_times.txt'))?.text ?? '')))
-    const shared = sharedTrips(sigs[0]!, sigs[1]!)
-    const side = strippedSide(sigs[0]!.size, sigs[1]!.size, shared.size)
+    const sigA = await signatures(a)
+    const sigB = await signatures(b)
+    const shared = sharedTrips(sigA, sigB)
+    const side = strippedSide(sigA.size, sigB.size, shared.size)
     if (!side) {
       if (shared.size) console.log(`  – ${basename(a)} and ${basename(b)} are copies of each other (${shared.size} trips); left alone`)
       continue
     }
-    const [path, zip, other] = side === 'a' ? [a, zips[0]!, b] : [b, zips[1]!, a]
+    const [path, other] = side === 'a' ? [a, b] : [b, a]
     console.log(`  ✓ ${basename(path)}: dropped ${shared.size} trips ${basename(other)} already runs`)
     removed += shared.size
     if (options.dryRun) continue
+    kept.delete(path)
+    const zip = await loadZip(path)
     await stripTrips(zip, shared)
     const tmp = `${path}.tmp-${process.pid}`
     writeFileSync(tmp, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))

@@ -359,6 +359,7 @@ Read by the scripts running in `barrelman-ops` (and, for the osm2pgsql step, in
 | `FORCE_DOWNLOAD` | `0` | `1` re-downloads even when the PBF is already present |
 | `UPDATE_MODE` | `replication` | `full` re-downloads and re-imports instead, for extracts with no replication feed |
 | `VIEW_REFRESH_JOBS` | `3` | How many of the map's stored views OSM Update refreshes side by side. Each is one query on one core of the database server. The console's "Views refreshed at once" overrides it for a run |
+| `STORED_LAYER_SORT` | `1` | `0` rebuilds the stored map layers (`buildings_3d` and the rest) in scan order, without the spatial sort that spills about one more copy of a layer to disk. Tiles read a little more for it. Refresh 3D Buildings sets it per run from its "Store in spatial order" switch, which overrides this |
 | `ROAD_MARKINGS_INCREMENTAL` | `0` | `1` has each replication cycle queue the roads it touched and rebuild road markings around them, where they have been built. Only a database without middle tables records the changes. The console and schedules set it on every run from OSM Update's "Update road markings" switch, so this applies to runs started from a shell. See [road layers](/self-hosting/importing-data#map-detail-sources) |
 | `ROAD_MARKINGS_MAX_CELLS` | `500` | Cells rebuilt per run by `update-road-markings.sh`; the rest wait for the next run |
 | `ROAD_MARKINGS_CELL` | `0.02` | Side of a rebuilt cell, in degrees (about 2 km) |
@@ -371,6 +372,7 @@ Read by the scripts running in `barrelman-ops` (and, for the osm2pgsql step, in
 | `TUNNEL_CUTS_MAX_BOXES` | `500` | Queued boxes rebuilt per run by Update Tunnel Cuts; the rest wait for the next run |
 | `SIDEWALK_STREET_NAMES_INCREMENTAL` | `1` | Each replication cycle queues the box around every highway it touched, and OSM Update renames the sidewalks there once Build Sidewalk Street Names has run. `0` leaves them for a Build Sidewalk Street Names run. Only a database without middle tables records the changes. The console and schedules set it from OSM Update's "Update sidewalk street names" switch. See [sidewalk street names](/self-hosting/importing-data#sidewalk-street-names) |
 | `SIDEWALK_STREET_NAMES_MAX_BOXES` | `2000` | Queued boxes renamed per run by Update Sidewalk Street Names; the rest wait for the next run |
+| `BARRELMAN_OPS_MEM_LIMIT` | `8g` | Memory cap for `barrelman-ops`, with no swap on top. A job that passes it is killed alone (exit 137) instead of pushing the API and routing engines into swap. Work the scripts hand to another container (osm2pgsql in `barrelman-db`, the MOTIS, GraphHopper, basemap and contour builds) counts against that container instead. Recreate the worker to apply it: `docker compose up -d barrelman-ops`, between jobs |
 | `BARRELMAN_DATA_DIR` | `/data` | Where PBFs and derived extracts live. Set by the DB image |
 | `OSM_DATA_DIR` | `./data` | Where `prepare-motis-osm.sh` looks for `region.osm.pbf` |
 | `GTFS_DATA_DIR` | `./data/gtfs` | GTFS ZIP output. Compose sets `/gtfs-zips` |
@@ -385,6 +387,12 @@ Read by the scripts running in `barrelman-ops` (and, for the osm2pgsql step, in
 | `BASEMAP_TMP_DIR` | `tmp/` beside the archive | Host path planetiler sorts its features in. A US extract needs tens of gigabytes here on top of the new archive, so point it at a roomier disk when the data volume is tight. Running out mid-render crashes planetiler (`ArrayIndexOutOfBoundsException`, then `SIGSEGV`) rather than failing cleanly |
 | `BRIDGE_MESH_DIR` | `./data/bridge-meshes` (Compose: `/data/bridge-meshes`) | Content-addressed bridge meshes and gzip copies, written by ops and served by the API. Both containers must use the same shared directory. |
 | `BRIDGE_DECKS_DEM_TILES` | `https://tiles.mapterhorn.com/{z}/{x}/{y}.webp` | Terrain tiles Build Bridge Decks reads its ground from, as a `{z}/{x}/{y}` template of terrarium-encoded WebP. Set it to read from a mirror, or to `off` to stop building decks. A run reads zoom 15, about one 90 KB tile per 1.5 km² that has bridges |
+| `CONTOUR_COVERAGE` | `north-america,europe` | Areas Build Contours draws lines for, as keys from `config/contours.json`, comma-separated. Add an area to that file to cover it. See [Contour lines](/self-hosting/importing-data#contour-lines-optional) |
+| `CONTOURS_DEM_TILES` | `https://tiles.mapterhorn.com/{z}/{x}/{y}.webp` | Terrain tiles Build Contours reads, as a `{z}/{x}/{y}` template of terrarium-encoded WebP. Point it at a mirror for a large area |
+| `CONTOURS_WORKERS` | `2` | Cells Build Contours works on at once |
+| `CONTOURS_CONTAINER_MEMORY` | `4g` | Memory cap for the contour build container |
+| `CONTOURS_MIN_FREE_GB` | `10` | Build Contours stops, and can be resumed, when the data volume has less free than this |
+| `CONTOURS_IMAGE` | a pinned `ghcr.io/osgeo/gdal` image | GDAL image with Python and NumPy that the contour build runs in |
 
 ### Node storage on large imports
 
