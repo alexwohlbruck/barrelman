@@ -366,6 +366,9 @@ services:
       MOTIS_RT_UPDATE_INTERVAL: ${MOTIS_RT_UPDATE_INTERVAL:-}
       # MOTIS request threads, baked in the same way. Unset → one per core.
       MOTIS_THREADS: ${MOTIS_THREADS:-}
+      # Memory and build concurrency of the realtime relay's timetable indexes.
+      RT_STATIC_INDEX_MAX_MB: ${RT_STATIC_INDEX_MAX_MB:-}
+      RT_STATIC_INDEX_BUILDS: ${RT_STATIC_INDEX_BUILDS:-}
       GTFS_DATA_DIR: /gtfs-zips
       # Read by the "Refresh Feed Licences" task, which runs in this process.
       TRANSITLAND_API_KEY: ${TRANSITLAND_API_KEY:-}

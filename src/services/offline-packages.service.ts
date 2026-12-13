@@ -8,6 +8,7 @@ import {
   type StreetsPackage,
   type TimetablePackage,
 } from '../types/offline-package.types'
+import { ownString } from '../lib/csv'
 import { bboxCells, inBounds } from '../lib/offline/bbox'
 import { dedupePlaces, packagePlace, packageStop, SKIPPED_CATEGORY_PREFIXES, type PlaceRow, type StopRow } from '../lib/offline/places'
 import { buildStreetGraph, type StreetWay } from '../lib/offline/street-graph'
@@ -139,11 +140,6 @@ export function buildStreetsPackage(bounds: PackageBounds): Promise<StreetsPacka
 // ── Timetable ─────────────────────────────────────────────────────────
 
 const flag = (v: string | undefined) => v?.trim() === '1'
-/**
- * A copy that doesn't share the parsed chunk's memory. A split cell can keep its
- * whole 64 KB chunk alive, which over stop_times.txt holds the entire file.
- */
-const own = (s: string) => Buffer.from(s, 'utf8').toString('utf8')
 const cell = (cells: string[], i: number) => (i >= 0 ? cells[i]?.trim() ?? '' : '')
 
 /** Today as `YYYYMMDD` in a time zone. */
@@ -171,13 +167,13 @@ async function readFeed(feedId: string, bounds: PackageBounds): Promise<FeedTime
   await each('stops.txt', (c, col) => {
     const lat = Number(cell(c, col('stop_lat')))
     const lng = Number(cell(c, col('stop_lon')))
-    const id = own(cell(c, col('stop_id')))
+    const id = ownString(cell(c, col('stop_id')))
     allStops.set(id, {
       id,
-      name: own(cell(c, col('stop_name'))),
+      name: ownString(cell(c, col('stop_name'))),
       lat,
       lng,
-      parent: own(cell(c, col('parent_station'))) || undefined,
+      parent: ownString(cell(c, col('parent_station'))) || undefined,
       inside: Number.isFinite(lat) && Number.isFinite(lng) && inBounds(bounds, lng, lat),
     })
   })
@@ -203,7 +199,7 @@ async function readFeed(feedId: string, bounds: PackageBounds): Promise<FeedTime
     const stopId = stop.id
     const seq = Number(cell(c, col('stop_sequence')))
     const last = lastStop.get(rawTrip)
-    if (!last) lastStop.set(own(rawTrip), { seq, stopId })
+    if (!last) lastStop.set(ownString(rawTrip), { seq, stopId })
     else if (seq > last.seq) { last.seq = seq; last.stopId = stopId }
     const call = () => ({
       seq,
@@ -215,15 +211,15 @@ async function readFeed(feedId: string, bounds: PackageBounds): Promise<FeedTime
     if (!stops.has(stopId)) {
       if (!list) {
         const previous = before.get(rawTrip)
-        if (!previous || seq > previous.seq) before.set(previous ? rawTrip : own(rawTrip), call())
+        if (!previous || seq > previous.seq) before.set(previous ? rawTrip : ownString(rawTrip), call())
       } else if (!after.has(rawTrip) && seq > list[list.length - 1].seq) {
         list.push(call())
-        after.add(own(rawTrip))
+        after.add(ownString(rawTrip))
       }
       return
     }
     if (!list) {
-      calls.set(own(rawTrip), (list = []))
+      calls.set(ownString(rawTrip), (list = []))
       const previous = before.get(rawTrip)
       if (previous && previous.seq < seq) list.push(previous)
     }
