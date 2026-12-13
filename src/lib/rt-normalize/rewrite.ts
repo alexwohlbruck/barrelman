@@ -1,9 +1,12 @@
 import { existsSync, readFileSync, statSync } from 'fs'
+import { envNumber } from '../../config/env'
 import type { StaticIndex } from './static-index'
 import { decodeFeed, encodeFeed, indexFromZip } from './feed-codec'
 import { normalizeFeed, type NormalizeStats } from './normalize'
 import { indexCalls, type LiveFeed } from './exact-times'
 import { repairAlertSelectors } from './alert-selectors'
+import { createIndexCache } from './index-cache'
+import { datasetStamp } from './motis-dataset'
 
 export interface NormalizedFeed {
   body: Uint8Array
@@ -31,18 +34,18 @@ export interface Rewriter {
 }
 
 export function createRewriter(): Rewriter {
-  // The zip on disk is the one MOTIS loaded at its last rebuild; reload when it changes.
-  const indexes = new Map<string, { mtimeMs: number; index: Promise<StaticIndex> }>()
+  const indexes = createIndexCache({
+    load: async path => indexFromZip(readFileSync(path)),
+    // Outside Compose there is no MOTIS build to follow, so the zip itself stands in.
+    generation: path => datasetStamp() ?? `zip:${statSync(path).mtimeMs}`,
+    maxBytes: envNumber('RT_STATIC_INDEX_MAX_MB', 3072) * 1024 * 1024,
+    concurrency: envNumber('RT_STATIC_INDEX_BUILDS', 2),
+    onEvict: path => console.warn(`[rt-normalize] dropped the index of ${path}: RT_STATIC_INDEX_MAX_MB is full`),
+  })
 
   function staticIndex(path: string): Promise<StaticIndex> {
     if (!existsSync(path)) return Promise.reject(new Error(`no static feed at ${path}`))
-    const { mtimeMs } = statSync(path)
-    const cached = indexes.get(path)
-    if (cached?.mtimeMs === mtimeMs) return cached.index
-    const index = indexFromZip(readFileSync(path))
-    indexes.set(path, { mtimeMs, index })
-    index.catch(() => indexes.delete(path))
-    return index
+    return indexes.get(path)
   }
 
   return {

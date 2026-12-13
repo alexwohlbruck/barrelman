@@ -2,7 +2,7 @@
  * The slice of a GTFS feed that realtime matching needs: each trip's stops and
  * times, which days it runs, and the feed's timezone.
  */
-import { headerIndex, parseCsvRows, splitCsvLines } from '../csv'
+import { headerIndex, ownString, parseCsvRows, splitCsvLines } from '../csv'
 
 export interface StaticTrip {
   tripId: string
@@ -102,21 +102,26 @@ export function buildStaticIndex(files: GtfsFiles): StaticIndex {
   const agency = rows(files.agency)
   const timezone = agency.body[0]?.[agency.col.get('agency_timezone') ?? -1]?.trim() || 'UTC'
 
+  // One owned copy per id: cut from the file, each id would keep the whole file alive with the index.
+  const interned = new Map<string, string>()
+  const intern = (id: string) => interned.get(id) ?? (interned.set(id, ownString(id)), interned.get(id)!)
+
   const tripRows = rows(files.trips)
   const tc = tripRows.col
   const trips: StaticTrip[] = []
   const byTripId = new Map<string, StaticTrip[]>()
   const byKey = new Map<string, StaticTrip>()
   for (const r of tripRows.body) {
-    const tripId = r[tc.get('trip_id')!]?.trim()
-    if (!tripId) continue
+    const raw = r[tc.get('trip_id')!]?.trim()
+    if (!raw) continue
+    const tripId = ownString(raw)
     const dir = r[tc.get('direction_id') ?? -1]?.trim()
     const trip: StaticTrip = {
       tripId,
-      routeId: r[tc.get('route_id')!]?.trim() ?? '',
+      routeId: intern(r[tc.get('route_id')!]?.trim() ?? ''),
       directionId: dir === '0' || dir === '1' ? Number(dir) : -1,
-      serviceId: r[tc.get('service_id')!]?.trim() ?? '',
-      blockId: r[tc.get('block_id') ?? -1]?.trim() ?? '',
+      serviceId: intern(r[tc.get('service_id')!]?.trim() ?? ''),
+      blockId: intern(r[tc.get('block_id') ?? -1]?.trim() ?? ''),
       stopIds: [],
       times: new Int32Array(0),
     }
@@ -128,9 +133,6 @@ export function buildStaticIndex(files: GtfsFiles): StaticIndex {
   // stop_times.txt runs to millions of rows; walk it line by line rather than
   // holding it as rows.
   const stopRows = new Map<StaticTrip, { seq: number; stop: string; t: number }[]>()
-  // One string per stop id rather than one per stop_times row.
-  const interned = new Map<string, string>()
-  const intern = (id: string) => interned.get(id) ?? (interned.set(id, id), id)
   let col: Map<string, number> | null = null
   for (const line of splitCsvLines(files.stopTimes)) {
     if (!col) { col = headerIndex(line); continue }
