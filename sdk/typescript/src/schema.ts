@@ -63,7 +63,9 @@ export interface paths {
          *     3. Abbreviation match on pre-computed `name_abbrev`
          *     4. Semantic vector search via `pgvector` (conditional)
          *
-         *     Results are deduplicated in priority order (FTS > abbreviation > trigram > semantic) then re-ranked with proximity decay when coordinates are provided.
+         *     Results are deduplicated in priority order (FTS > abbreviation > trigram > semantic) then re-ranked with proximity decay when coordinates are provided. Every candidate is scored before the response is cut to `limit`.
+         *
+         *     **Codes**: A short code (`jfk`, `KCLT`) or one with a digit (`m15`) matching a place's `iata`, `icao`, `ref` or similar tag is pinned to the top. A longer query that equals a place's `alt_name`, `short_name` or `ref` ranks as an exact name match, nearest first.
          *
          *     **Places**: Countries, states, counties, cities, neighbourhoods and postal codes are matched by a dedicated layer and pinned to the top, ahead of the proximity re-rank — a city 800 km away still leads a search for its name. Their own distance weighting scales with the size of the place. A place mapped as both a label node and a boundary is returned once, as the boundary. A postal-code-shaped query (`11211`, `SW1A 1AA`) also matches postal codes from the geocoder, returned with the category `pelias/postalcode`.
          *
@@ -94,6 +96,8 @@ export interface paths {
         /**
          * Brand autocomplete
          * @description Search the brand catalog (geo_brands) by name. Prefix matches rank above fuzzy matches, then by number of locations.
+         *
+         *     Each brand carries `logoUrl` (barrelman's copy of its Wikidata logo, see `/brand-logos/{qid}`), `logoLicense` (the Commons licence name and URL, whether credit is required, whether the file is public domain or a trademark, and the file page) and `logoAttribution` (a ready credit line). The licence fields are null until Commons has been asked.
          */
         get: operations["getBrands"];
         put?: never;
@@ -113,9 +117,31 @@ export interface paths {
         };
         /**
          * Get a brand by key
-         * @description Fetch a single brand from the catalog (canonical name, wikidata QID, location count, representative location).
+         * @description Fetch a single brand from the catalog (canonical name, wikidata QID, location count, representative location, and the logo fields described under brand autocomplete).
          */
         get: operations["getBrandsByKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/brand-logos/{qid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Brand logo image
+         * @description The brand's logo from Wikidata (P154), as stored by barrelman after one fetch from Wikimedia Commons. SVGs are passed through as SVG; a raster logo, or an SVG over 512 KB, is Commons' 256 px PNG thumbnail. Use the `logoUrl` a brand response gives rather than building this URL, and show `logoAttribution` where the licence asks for credit (see `logoLicense`).
+         *
+         *     No key needed and no credits charged, since an `<img>` tag cannot send one; limited per address. Cached for a month, with an ETag.
+         */
+        get: operations["getBrand-logosByQid"];
         put?: never;
         post?: never;
         delete?: never;
@@ -137,7 +163,9 @@ export interface paths {
          *
          *     Typical use: reverse-geocode a coordinate to its administrative hierarchy (building → neighbourhood → city → county → state → country) or find which venue/campus a point is inside.
          *
-         *     Only areas with names are returned. `building:part` features are excluded. Both centroid and full GeoJSON geometry are included in the response.
+         *     Neighbourhoods mapped only as a point have no polygon to contain anything, so when no neighbourhood polygon covers the coordinate, the nearest neighbourhood point within 1.5 km is added just above the first town, borough or county.
+         *
+         *     Only areas with names are returned. `building:part` features are excluded, as are boundaries that don't name a place: time zones, postcodes, electoral districts, census and statistical areas, and maritime limits. Both centroid and full GeoJSON geometry are included in the response.
          */
         get: operations["getContains"];
         put?: never;
@@ -197,6 +225,7 @@ export interface paths {
          *     - Centroid geometry (always present)
          *     - Full polygon/linestring geometry for ways and relations (`full_geometry`)
          *     - Administrative level and area in m² for area features
+         *     - Open reviews of the place (`reviews`), or null when it has none: the mean `rating` (0–100) of the rated ones, `count`, `ratedCount`, and the newest 50 as `items`, written ones first. Each item has `id`, `source` (`mangrove`), `rating` (0–100 or null), `text`, `author`, `language`, `license` (an SPDX id, CC-BY-4.0 unless the reviewer chose another; attribute the author), `images` (`src`, `label`), `createdAt` and `updatedAt`.
          *
          *     Returns **404** if the place is not found in the database (either it doesn't exist in OSM or was filtered during import).
          */
@@ -204,6 +233,52 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/place/{osmType}/{osmId}/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get provider matches for a place
+         * @description The external listings (Google, Foursquare, …) this OSM element has been matched to.
+         *
+         *     A `providerPlaceId` of `null` records that the place has no listing at that provider. `confirmed` marks a match a person chose; automatic matching leaves those alone. `label` is the listing's display name, kept for providers whose ids can't be looked up for free. Matches are keyed by the OSM element and survive every OSM re-import.
+         */
+        get: operations["getPlaceByOsmTypeByOsmIdMatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/place/{osmType}/{osmId}/matches/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a provider match for a place
+         * @description Records which listing this OSM element is at a provider, or `null` for none. Service credential only.
+         */
+        put: operations["putPlaceByOsmTypeByOsmIdMatchesByProvider"];
+        post?: never;
+        /**
+         * Forget a provider match for a place
+         * @description Removes the match, so the next lookup searches the provider again. Service credential only.
+         */
+        delete: operations["deletePlaceByOsmTypeByOsmIdMatchesByProvider"];
         options?: never;
         head?: never;
         patch?: never;
@@ -344,7 +419,7 @@ export interface paths {
         };
         /**
          * Current session
-         * @description Returns the signed-in account, or 204 when not signed in.
+         * @description Returns the signed-in account, or 204 when not signed in. For an administrator, `adminAccess` says whether this session may use the admin API from this address, and why not when it may not.
          */
         get: operations["getAuthSession"];
         put?: never;
@@ -592,7 +667,11 @@ export interface paths {
         get: operations["getAccount"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete your account
+         * @description Permanently deletes the signed-in account with its API keys, usage, credit ledger, sessions and moderation history, then signs it out. Needs the account email typed back, plus either the code from `POST /account/delete/request` or a passkey assertion. With billing enabled, outstanding overage is reported and the subscription revoked first; if that fails the account is kept and the response is 502. The only administrator cannot delete their account (409).
+         */
+        delete: operations["deleteAccount"];
         options?: never;
         head?: never;
         /** Update profile */
@@ -715,6 +794,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export your account data
+         * @description A JSON download of everything held about the signed-in account: profile, linked identities, passkeys, API keys, sessions, usage, request metrics, credit ledger, billing state, terms acceptance and moderation history. Credentials (key hashes, passkey public keys, session ids) are never included. Limited to once a minute.
+         */
+        get: operations["getAccountExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/delete/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email a code that confirms account deletion
+         * @description The code is valid for deletion only, for 15 minutes, and replaces any earlier one.
+         */
+        post: operations["postAccountDeleteRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/delete/passkey-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin confirming account deletion with a passkey
+         * @description WebAuthn assertion options limited to this account's own passkeys. The challenge is held server-side for five minutes and answers one DELETE /account attempt.
+         */
+        post: operations["postAccountDeletePasskey-options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/billing/config": {
         parameters: {
             query?: never;
@@ -746,7 +885,7 @@ export interface paths {
         put?: never;
         /**
          * Polar webhook
-         * @description Applies subscription and credit-pack changes. Authenticated by Polar signature.
+         * @description Applies subscription, credit-pack and refund events. Authenticated by Polar signature; deliveries are deduplicated by their webhook-id.
          */
         post: operations["postBillingWebhook"];
         delete?: never;
@@ -762,7 +901,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Current plan and balance */
+        /**
+         * Current plan and balance
+         * @description The plan, the credit balance, and the subscription behind the plan: its status (`past_due` while a failed payment is retried), and whether it is cancelled at the period end.
+         */
         get: operations["getBillingStatus"];
         put?: never;
         post?: never;
@@ -783,9 +925,29 @@ export interface paths {
         put?: never;
         /**
          * Start a checkout
-         * @description Pass a plan id to subscribe, or a credit-pack product id to buy credits.
+         * @description Pass a plan id to subscribe, or a credit-pack product id to buy credits. A plan checkout is refused with 409 when the account already has a subscription; use /billing/change-plan.
          */
         post: operations["postBillingCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/change-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change plan
+         * @description Moves the existing subscription onto another plan, prorated by Polar: upgrades are invoiced at once, downgrades credited to the next invoice. With no subscription yet, returns a `checkoutUrl` instead.
+         */
+        post: operations["postBillingChange-plan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -901,7 +1063,7 @@ export interface paths {
         };
         /**
          * 3D landmark model
-         * @description A landmark model as binary glTF. Y up, -Z north, +X east, in metres, with the origin at the landmark's anchor on the ground — place it with the tile feature's position, `bearing`, `scale` and `elevation` and nothing else. Names are content-addressed and served as immutable, gzipped when the client accepts it. Materials named `window*` (glowing where a painted texture's alpha is 0), `glass` and `entrance` follow the Open Landmarks lighting convention.
+         * @description A landmark model as binary glTF. Y up, -Z north, +X east, in metres, with the origin at the landmark's anchor on the ground — place it with the tile feature's position, `bearing`, `scale` and `elevation` and nothing else. Names are content-addressed and served as immutable, compressed with Brotli or gzip when the client accepts it. Materials named `window*` (glowing where a painted texture's alpha is 0), `glass` and `entrance` follow the Open Landmarks lighting convention.
          */
         get: operations["getTilesLandmarksModelsByFile"];
         put?: never;
@@ -921,9 +1083,35 @@ export interface paths {
         };
         /**
          * Portolan corrected-geometry tile
-         * @description Serves a static MVT tile from the portolan pyramid. 204 for tiles inside the pyramid with no features.
+         * @description Serves a static MVT tile from the portolan pyramid. 204 for tiles inside the pyramid with no features. Each tile carries a weak `ETag`; send it back as `If-None-Match` to get a bodyless `304` while the tile is unchanged.
+         *
+         *     From zoom 13, a `ribbons` feature riding a bridge deck or running through a tunnel carries an `elevation` property, in the format the Martin proxy describes for `bicycle_ways`, and a station, stop mark or route bullet on one carries its height. Heights are written into the pyramid when it is built.
          */
         get: operations["getTilesPortolanByFeedByZByXByY"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tiles/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * TileJSON for a tile source
+         * @description A [TileJSON 3.0.0](https://github.com/mapbox/tilejson-spec/tree/master/3.0.0) document for a source or bundle: its zoom range, bounds, `vector_layers`, the `attribution` its data requires, and a `tiles` URL template on this API. Point a MapLibre `vector` source's `url` at it and the attribution control fills itself in.
+         *
+         *     If the request carried its key as `?api_key=`, the tile URL carries the same key, so a map library can fetch tiles with no further setup. A key sent as a Bearer header is never written into the document; a client that authenticates by header adds the key to tile requests itself (MapLibre's `transformRequest`).
+         *
+         *     Needs a key with the `tiles` scope and costs no credits.
+         */
+        get: operations["getTilesBySource"];
         put?: never;
         post?: never;
         delete?: never;
@@ -945,9 +1133,85 @@ export interface paths {
          *
          *     With `?decks=1`, a tile at zoom 14–16 that includes `bridge_decks` also carries the 3D bridge deck meshes drawn over it, cut to the tile, in protobuf field 20 (skipped by MVT readers).
          *
+         *     A `bicycle_ways` feature on a bridge deck or in a tunnel carries an `elevation` property, computed at import: its heights along that stretch, for drawing it in 3D. Runs are separated by `;`; each is comma-separated integer triples: the first `lng×1e7,lat×1e7,decimetres`, each later one the change in `lng×1e7,lat×1e7` from the point before and its own height in decimetres. Heights are metres in the terrain datum, or over the terrain for a run prefixed `~`. Points lie on the feature line; heights are interpolated between the points of a run, and the line is on the ground outside every run.
+         *
+         *     `cycling_tiles` serves the same `bicycle_ways` layer with every rideable street added from zoom 12, each feature carrying `score`, 0 (avoid) to 100 (anyone would ride it), and `facility`; from zoom 14 the ends of each way are cut into short pieces whose scores step towards the score of the next way.
+         *
          *     Several sources can be served as one tile, either by naming a bundle (`detail`) or by joining source names with commas (`buildings_3d,parking_areas`). One request carrying five overlays beats five requests carrying one each: a map view is thirty to sixty tiles per source. A member below its own minzoom contributes nothing; the tile 404s only when every member is above its maxzoom.
+         *
+         *     Tiles are compressed with Brotli or gzip for a caller that accepts it and cacheable for a day, with a week of `stale-while-revalidate`. Empty tiles answer `204`. Each carries a weak `ETag`; send it back as `If-None-Match` to get a bodyless `304` while the tile is unchanged.
          */
         get: operations["getTilesBySourceByZByXByY"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/styles/{style}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Basemap map style
+         * @description A MapLibre style (version 8) that draws the basemap, ready to pass to `new maplibregl.Map({ style })`. Its source is `/tiles/basemap.json`, which carries the attribution the map must show.
+         *
+         *     `basemap.json` is based on OSM Bright and `basemap-dark.json` on Dark Matter, both by OpenMapTiles (code BSD-3-Clause, design CC-BY 4.0). Glyphs load from `/fonts` and sprites from `/sprites` on this server, both public and free; see those routes for what they cover.
+         *
+         *     Pass the key as `?api_key=` and it is carried into the source URL and on to every tile URL. A key sent as a Bearer header is never written into the document. Needs a key with the `tiles` scope and costs no credits.
+         */
+        get: operations["getStylesByStyle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fonts/{fontstack}/{range}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Map glyphs
+         * @description Signed-distance-field glyphs for MapLibre, as protobuf. The styles under `/styles` point `glyphs` here. Fonts are Noto Sans Regular, Bold and Italic (SIL Open Font License 1.1).
+         *
+         *     Ranges 0-255 through 8192-8447 (U+0000 to U+20FF) are carried: Latin, Greek, Cyrillic, Armenian, Hebrew, Arabic, the Indic scripts, Thai, Georgian and general punctuation among them. Any other range answers 200 with an empty body, which MapLibre accepts, so labels in those scripts (CJK, for one) are left undrawn and the rest of the map renders.
+         *
+         *     No key needed and no credits charged; limited per address.
+         */
+        get: operations["getFontsByFontstackByRange"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sprites/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Map sprites
+         * @description Icon sprite sheets for the published styles: `osm-bright` for `basemap.json` and `dark-matter` for `basemap-dark.json`, each as a JSON index and a PNG, at 1x and `@2x`. From the OpenMapTiles style repositories (code BSD-3-Clause, design CC-BY 4.0).
+         *
+         *     No key needed and no credits charged; limited per address.
+         */
+        get: operations["getSpritesByFile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -967,9 +1231,144 @@ export interface paths {
         put?: never;
         /**
          * Get enriched route with elevation and path detail data
-         * @description Accepts a GraphHopper-compatible route request and returns the route response enriched with per-edge surface/road class/bike network/smoothness/slope attributes and elevation statistics. Internally calls GraphHopper /route with details and elevation enabled.
+         * @description Accepts a GraphHopper-compatible route request and returns the route response
+         *     enriched with per-edge surface, road class, bike network, smoothness and slope
+         *     attributes (`edge_segments`) and elevation statistics. Internally calls
+         *     GraphHopper /route with details and elevation enabled. Edge segments carry
+         *     `osmWayId` and `country` where the routing graph has them, for POST /route/lanes.
+         *     A walk across a pedestrian area takes paths the graph adds between its ways in;
+         *     those carry `osmWayId` from 2,100,000,000 up, which is no OSM way. Where such a
+         *     walk bends inside the area, the bend is drawn as a curve that stays within it,
+         *     and the path's points, `distance`, `time`, instructions and details all
+         *     describe the curve. Crossing an area is one instruction, from the way in to the
+         *     way out, and its edge segments carry `plaza: true`.
+         *
+         *     On a `bike` route, `bike_suitability: { weight }` (0 fastest – 1 safest) routes by
+         *     how comfortable each street is to ride (the `cycling_tiles` 0–100 `score`):
+         *     the router is re-run a few times with the most stressful ways it took deranked, and
+         *     the pass with the least stress-weighted riding time is returned. Each path then
+         *     carries `bike_suitability.score` (distance-weighted mean) and `segments`
+         *     (`from`/`to` metres with that stretch's `score`, null where unscored). Its
+         *     edge segments carry their way's score as `bikeSuitability` and its bike facility as
+         *     `bikeFacility` (`path`, `shared_path`, `cyclestreet`, `track`, `buffered_lane`,
+         *     `lane`, `busway`, `advisory`, `shoulder`, `sharrow` or `none`). Send
+         *     `weight: 0` to get the scores without changing the route. Needs `osm_way_id`
+         *     in the graph.
+         *
+         *     Each path also describes what it passes, for voice guidance, read from OSM:
+         *
+         *     - `edge_segments[].crossingName`: on a crosswalk segment, the named road it crosses.
+         *     - On `foot` and `bike` routes, edge segments also carry what their OSM ways and nodes
+         *       are tagged: `crossingIsland` (a refuge island partway across), `buttonOperated`
+         *       (the signal waits for its push button), `crossingDiagonal` (cutting across a junction
+         *       for an all-way walk), `passage` (`building`, `arcade` or `indoor`), `cyclewaySide`
+         *       (`left`, `right` or `both`, as the route travels), `level`, `conveying` (an escalator
+         *       or moving walkway) and `elevator`. The segment leaving a station entrance carries
+         *       `entrance` (`name`, `ref`); the one leaving an elevator node, `elevator`.
+         *     - `overpasses`: roads (`kind: "road"`) and railways (`"rail"`) that pass over the
+         *       route at a higher layer, at `distance` metres along it. Twin carriageways and
+         *       parallel tracks crossed together are one, ending at `endDistance`. Nothing is
+         *       reported inside a tunnel. Not computed beyond 300 km.
+         *     - `states`: stretches inside a state or province (admin_level 4), with its `name`
+         *       and ISO 3166-2 `code`, where the extract holds its polygon.
+         *     - `parks`: on a `foot` route, stretches inside a `leisure=park`, with its `name`.
+         *
+         *     Each is looked up under a time budget and comes back empty rather than late.
          */
         post: operations["postRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/route/hazards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Point and way hazards along a route
+         * @description Hazards along a route from OSM tags the routing graph does not carry, placed by
+         *     metres along the `coordinates` sent.
+         *
+         *     Points: `traffic_signals`, `stop` (`detail: "all"` for an all-way stop) and
+         *     `give_way` on the route, honouring `direction` / `traffic_signals:direction`
+         *     (`forward`, `backward`, or the compass bearing the sign faces) against the
+         *     route's bearing. An untagged stop or give-way sign on a junction node counts
+         *     only when the route is on the minor road. `speed_camera` (`detail` is its
+         *     `maxspeed`), `traffic_calming` (`detail` is the device, `raised_crossing`
+         *     for a raised crosswalk), `toll` booths, `low_clearance` (`detail` in metres;
+         *     `0` for `below_default`), and posted `hazard` signs (`detail` is the
+         *     `hazard` value; school zones and flooding have kinds of their own).
+         *     `tram_crossing` is where the route crosses tram rails at under 30° (`detail`
+         *     is the angle).
+         *
+         *     Stretches, with `endDistance`: `tram_tracks` (street-embedded rails),
+         *     `unlit` (`lit=no`), `flood_prone`, `toll` roads, `movable_bridge`,
+         *     `no_sidewalk` (`detail` is the road class), `low_clearance`, `school_zone`
+         *     and `hazard`.
+         *
+         *     Each profile gets the kinds that matter to it: `car` no tram, lighting or
+         *     sidewalk kinds; `bike` no clearance, toll, camera or sidewalk kinds; `foot`
+         *     signals, lighting, sidewalks, flooding, movable bridges and posted hazards.
+         *     `kinds` narrows that further. Whether a hazard matters now (after dark,
+         *     in rain, on ice) is the caller's to judge. At most 20000 coordinates
+         *     and 300 km.
+         */
+        post: operations["postRouteHazards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/route/lanes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lane-level route geometry and lane plan
+         * @description Draws a route in its lanes and says which lanes lead on at each maneuver, from
+         *     the OSM lane tags of the ways it drives (`lanes`, `lanes:forward`,
+         *     `turn:lanes`, `bus:lanes`, `width`, parking and bike lanes, `placement`),
+         *     by the same rules the road markings are drawn with.
+         *
+         *     Send the route's `coordinates` and, in `ways`, the OSM way each stretch drives,
+         *     by metres along the route: `/route`'s `edge_segments` carry them as
+         *     `startDistance`, `endDistance` and `osmWayId` when the routing graph has
+         *     `osm_way_id`. `maneuvers` gives the distance of each turn; its `turn`
+         *     (turn:lanes vocabulary: through, left, right, slight_left, slight_right, sharp_left, sharp_right, reverse) is read from the geometry when left out.
+         *
+         *     `laneGeometry` is a LineString in the chosen lanes, with S-curves where the
+         *     lane changes (finished before the stop line) and arcs through each turn.
+         *     `measures[i]` is the distance along the input route that coordinate stands for,
+         *     so progress along one maps to the other. Where a way is not in the database
+         *     the line keeps to the route's centreline. `lanePlan` has one entry per maneuver
+         *     whose approach has tagged turn arrows on two lanes or more: its lanes left to
+         *     right, which lead on (`valid`) and the one to take (`recommended`).
+         *
+         *     With `profile: "bike"` the line runs down the middle of the bike lane on the
+         *     side of travel (`cycleway`, `cycleway:right|left|both`, with their `:width` and
+         *     `:buffer`; `opposite_lane` for riding against a one-way), else about a metre
+         *     inside the kerb-side edge of the outer traffic lane, clear of any parking.
+         *     Cycleways, paths and footways mapped on their own keep their own line. A bike
+         *     route has no `lanePlan`.
+         *
+         *     Traffic keeps to the side `drivingSide` gives, else the one for `country`
+         *     (ISO 3166-1 alpha-3, as `edge_segments` carry it), else the right.
+         *     At most 20000 coordinates and 5000 ways.
+         */
+        post: operations["postRouteLanes"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1070,7 +1469,7 @@ export interface paths {
         put?: never;
         /**
          * Get transit route between two points
-         * @description Walk-and-transit itineraries between two coordinates, reaching stations within `maxWalkDistance` (default 1000 m). Each itinerary starts and ends with a walk leg; walking legs are straight-line estimates. Itineraries are ordered by arrival time (latest departure for `arriveBy`), list each ride once, and carry `fare` and `farePayments` where the feeds publish fare data. An extra fare payment counts as ten minutes in the ordering.
+         * @description Walk-and-transit itineraries between two coordinates, reaching stations within `maxWalkDistance` (default 1000 m). Each itinerary starts and ends with a walk leg; walking legs are straight-line estimates. Itineraries are ordered by arrival time (latest departure for `arriveBy`), list each ride once, and carry `fare` and `farePayments` where the feeds publish fare data. An extra fare payment counts as ten minutes in the ordering. A plan with no itinerary is not charged, and carries `warnings` saying so.
          */
         post: operations["postTransitRoute"];
         delete?: never;
@@ -1090,7 +1489,7 @@ export interface paths {
         put?: never;
         /**
          * Intermodal routing with mode selection
-         * @description Transit routing with access mode selection. Walking at both ends is routed between nearby stations, with straight-line walk legs. BIKE, CAR_PARKING, RENTAL and direct modes need MOTIS to have OSM street data loaded, and return real OSM geometry for those legs. Set requireBikeTransport to keep only trips that allow bike carriage, for BIKE on both ends; it reads GTFS bikes_allowed, and feeds that omit it return no results. Itineraries carry `fare` and `farePayments` where the feeds publish fare data. Itineraries are ordered by arrival time (latest departure for `arriveBy`) and list each ride once; an extra fare payment counts as ten minutes in the ordering. A transit leg carries `directionLabel` where its boarding platform's signed direction is known ("Uptown & The Bronx"); `headsign` still names the terminal.
+         * @description Transit routing with access mode selection. Walking at both ends is routed between nearby stations, with straight-line walk legs. CAR_PARKING (or CAR) access with walking at the far end is park-and-ride: a GraphHopper drive to a rail or ferry station, preferring one with a park_ride lot, five minutes to park, then a walk to the platform; the first vehicle boarded is always a train, tram or ferry. BIKE, RENTAL and direct modes need MOTIS to have OSM street data loaded, and return real OSM geometry for those legs. Set requireBikeTransport to keep only trips that allow bike carriage, for BIKE on both ends; it reads GTFS bikes_allowed, and feeds that omit it return no results. Itineraries carry `fare` and `farePayments` where the feeds publish fare data. Itineraries are ordered by arrival time (latest departure for `arriveBy`) and list each ride once; an extra fare payment counts as ten minutes in the ordering. A plan with no itinerary is not charged. Its `warnings` say no itinerary was found and, on an instance whose MOTIS has no street graph, that access beyond walking is not available there. A transit leg carries `directionLabel` where its boarding platform's signed direction is known ("Uptown & The Bronx"); `headsign` still names the terminal. Where the station paths build covers a station, a transit leg also carries `entrance` (first ride) and `exit` (last ride), chosen to minimise street walk plus station path; `transfer`, the class of change from the previous ride with its walk; and `boardingPosition`, where to stand on the train. Walks on the mapped station come with a drawn line and written steps.
          */
         post: operations["postTransitIntermodal-route"];
         delete?: never;
@@ -1310,26 +1709,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/transit/discover-rt-urls": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Discover GTFS-RT feed URLs
-         * @description Queries Transitland to discover GTFS-RT feed URLs (vehicle positions, trip updates, alerts) for existing feeds. If feedId is provided, only discovers for that feed; otherwise discovers for all feeds missing RT URLs.
-         */
-        post: operations["postTransitDiscover-rt-urls"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/transit/station/{feedId}/{stopId}": {
         parameters: {
             query?: never;
@@ -1342,26 +1721,6 @@ export interface paths {
          * @description Returns a GTFS station with its OSM-linked entrances (subway/train station entrances within 200m) and building polygon geometry. Entrances include descriptions, wheelchair accessibility, and level information. The feed may be given as a `feed_id` or as the feed's transitland onestop id, so a transitland stop key `<feed-onestop-id>:<stop_id>` maps straight onto this route.
          */
         get: operations["getTransitStationByFeedIdByStopId"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/transit/stations/{id}/paths": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Walking paths inside a station complex
-         * @description Every platform-to-platform and platform-to-entrance time in a station complex, built from OSM at import. Each path says how it was made: `graph` (walked on the mapped station), `bridged` (a gap of up to 30 m in the map was bridged; `bridge` steps mark where), `agency` (the feed's pathways.txt) or `estimated` (from platform geometry where the map has no path). `confidence` (0–1) and `uncertaintyS` (the p90 error of that source) say how far to trust it. `seconds` is from the platform centre; `bestSeconds` and `bestPosition` (0–1 along the platform's axis, see `axisBearing`) are from the best place to stand on the row's platform end. Only `graph` and `bridged` paths carry a line (`geometry`, with `vertexLevels`) and `steps`; the others are times only and should not be drawn or narrated. The wheelchair profile has graph and bridged paths only.
-         */
-        get: operations["getTransitStationsByIdPaths"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1390,6 +1749,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/transit/stations/{id}/paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Walking paths inside a station complex
+         * @description Every platform-to-platform and platform-to-entrance time in a station complex, built from OSM at import. Each path says how it was made: `graph` (walked on the mapped station), `bridged` (a gap of up to 30 m in the map was bridged; `bridge` steps mark where), `agency` (the feed's pathways.txt) or `estimated` (from platform geometry where the map has no path). `confidence` (0–1) and `uncertaintyS` (the p90 error of that source) say how far to trust it. `seconds` is from the platform centre; `bestSeconds` and `bestPosition` (0–1 along the platform's axis, see `axisBearing`) are from the best place to stand on the row's platform end. Only `graph` and `bridged` paths carry a line (`geometry`, with `vertexLevels`) and `steps`; the others are times only and should not be drawn or narrated. The wheelchair profile has graph and bridged paths only.
+         */
+        get: operations["getTransitStationsByIdPaths"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/transit/entrances": {
         parameters: {
             query?: never;
@@ -1410,6 +1789,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/transit/attribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Credit lines for GTFS feeds
+         * @description Resolves feed ids to the credit each feed is owed: the agency name, the attribution text its licence asks for, and the licence URL. `text` and `url` are null where the licence on record publishes none. Use it for `/transit/stops` and `/transit/routes`, whose rows carry `feedId` but no `attribution`; the other transit responses include `attribution` themselves.
+         */
+        get: operations["getTransitAttribution"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/gbfs/nearby-stations": {
         parameters: {
             query?: never;
@@ -1417,7 +1816,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find nearby shared-mobility stations with real-time availability */
+        /**
+         * Find nearby shared-mobility stations with real-time availability
+         * @description `systems` lists the operators behind the results. Each system carries `license`: `licenseId`, `licenseUrl`, `attributionOrganizationName` and `attributionUrl` from its GBFS `system_information` (v2.3+), or null when it publishes none.
+         */
         get: operations["getGbfsNearby-stations"];
         put?: never;
         post?: never;
@@ -1451,7 +1853,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List GBFS systems within a bounding box */
+        /**
+         * List GBFS systems within a bounding box
+         * @description Each system carries `license`: `licenseId`, `licenseUrl`, `attributionOrganizationName` and `attributionUrl` from its GBFS `system_information` (v2.3+), or null when it publishes none.
+         */
         get: operations["getGbfsSystems"];
         put?: never;
         post?: never;
@@ -1461,7 +1866,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/graphhopper/{endpoint}": {
+    "/gtfs-rt/{feedId}/{index}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1469,89 +1874,72 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * GraphHopper passthrough (GET)
-         * @description Forwards the request to the GraphHopper engine unchanged — method, query string, body and content type are preserved, and the response is GraphHopper's own. Any GraphHopper endpoint works under this prefix (`route`, `isochrone`, `matrix`, `match`, `info`, `health`); see the [GraphHopper API docs](https://docs.graphhopper.com/) for their parameters. Prefer `POST /route` and `POST /match` for enriched, stable responses. Each call is capped by `GRAPHHOPPER_TIMEOUT_MS` and answers `504` past it. Billed as `routing`.
+         * A feed's GTFS-RT, matched to its timetable for MOTIS
+         * @description Trip updates restated against the static timetable by stop times, unscheduled trains added as NEW trips, and scheduled runs the feed shows are not running cancelled. Internal: requires the instance service key.
          */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    /** @description GraphHopper endpoint, e.g. `route` or `info`. */
-                    endpoint: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description GraphHopper's response, unmodified. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description GraphHopper is unreachable. */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description GraphHopper did not answer within `GRAPHHOPPER_TIMEOUT_MS`. */
-                504: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
+        get: operations["getGtfs-rtByFeedIdByIndex"];
         put?: never;
-        /**
-         * GraphHopper passthrough (POST)
-         * @description Forwards the request to the GraphHopper engine unchanged — method, query string, body and content type are preserved, and the response is GraphHopper's own. Any GraphHopper endpoint works under this prefix (`route`, `isochrone`, `matrix`, `match`, `info`, `health`); see the [GraphHopper API docs](https://docs.graphhopper.com/) for their parameters. Prefer `POST /route` and `POST /match` for enriched, stable responses. Each call is capped by `GRAPHHOPPER_TIMEOUT_MS` and answers `504` past it. Billed as `routing`.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    /** @description GraphHopper endpoint, e.g. `route` or `info`. */
-                    endpoint: string;
-                };
-                cookie?: never;
-            };
-            /** @description Passed through as-is (JSON, or GPX for `match`). */
-            requestBody?: {
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-            responses: {
-                /** @description GraphHopper's response, unmodified. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description GraphHopper is unreachable. */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description GraphHopper did not answer within `GRAPHHOPPER_TIMEOUT_MS`. */
-                504: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/region": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
         };
+        /**
+         * Places package for offline search
+         * @description Every named place and transit stop in a region, for an app to search and show with no connection. Places carry their OSM id, primary category, centroid, address, opening hours, phone and website; each named street appears once per ~2 km cell, at its longest segment; stops (`stop/<feedId>/<stopId>`) list the routes that call there. Built on request, so a large region takes a few seconds.
+         */
+        get: operations["getSearchRegion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transit/timetable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Timetable package for offline trip planning
+         * @description The scheduled service of every feed with stops in a region: stops, routes, stop patterns and trips with their running days and times, clipped to the calls inside the region, plus walking transfers between stops. It starts the day before today so trips running past midnight are included. Schedule only, no realtime. Read from the feeds on request, one build at a time.
+         */
+        get: operations["getTransitTimetable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/route/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Street graph package for offline walk and bike routing
+         * @description The OSM streets and paths of a region as a graph: junction nodes, edges with length, shape, name, and flags for who may use them (walking, cycling, one-way for bikes, steps, bike lanes, car-free, busy roads). Ways that cross without a shared node, such as a bridge over a street, are not joined.
+         */
+        get: operations["getRouteGraph"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1576,6 +1964,117 @@ export interface paths {
          * @description Plain text only. Native rate multiplier 0.75–1.5. Unsupported voices/locales return 422; busy returns 429; unavailable returns 503. Requires the instance service key.
          */
         post: operations["postSpeech"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graphhopper/{endpoint}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GraphHopper passthrough (GET)
+         * @description Forwards the request to the GraphHopper engine unchanged. Method, query string, body and content type are preserved, and the response is GraphHopper's own. Three GraphHopper endpoints are available under this prefix: `route`, `info` and `health`; any other answers `404`. See the [GraphHopper API docs](https://docs.graphhopper.com/) for their parameters. Prefer `POST /route` for enriched, stable responses, `GET /isochrone` for reachability and `POST /match` for map matching. Each call is capped by `GRAPHHOPPER_TIMEOUT_MS` and answers `504` past it. Billed as `routing`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description GraphHopper endpoint: `route`, `info` or `health`. */
+                    endpoint: "route" | "info" | "health";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GraphHopper's response, unmodified. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The endpoint is not one this proxy forwards. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description GraphHopper is unreachable. */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description GraphHopper did not answer within `GRAPHHOPPER_TIMEOUT_MS`. */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * GraphHopper passthrough (POST)
+         * @description Forwards the request to the GraphHopper engine unchanged. Method, query string, body and content type are preserved, and the response is GraphHopper's own. Three GraphHopper endpoints are available under this prefix: `route`, `info` and `health`; any other answers `404`. See the [GraphHopper API docs](https://docs.graphhopper.com/) for their parameters. Prefer `POST /route` for enriched, stable responses, `GET /isochrone` for reachability and `POST /match` for map matching. Each call is capped by `GRAPHHOPPER_TIMEOUT_MS` and answers `504` past it. Billed as `routing`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description GraphHopper endpoint: `route`, `info` or `health`. */
+                    endpoint: "route" | "info" | "health";
+                };
+                cookie?: never;
+            };
+            /** @description Passed through as-is. */
+            requestBody?: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description GraphHopper's response, unmodified. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The endpoint is not one this proxy forwards. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description GraphHopper is unreachable. */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description GraphHopper did not answer within `GRAPHHOPPER_TIMEOUT_MS`. */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -1656,7 +2155,7 @@ export interface operations {
                      */
                     lng?: number;
                     /**
-                     * @description Search radius in meters around the lat/lng point. Max recommended: 50000.
+                     * @description Search radius in meters around the lat/lng point. Max recommended: 50000; larger values are capped at 500000.
                      * @example 1000
                      * @example 5000
                      * @example 25000
@@ -1666,11 +2165,11 @@ export interface operations {
                     route?: {
                         /** @constant */
                         type: "LineString";
-                        /** @description Array of [lng, lat] coordinate pairs defining the route */
+                        /** @description Array of [lng, lat] coordinate pairs defining the route, at most 5000. */
                         coordinates: number[][];
                     };
                     /**
-                     * @description Corridor width in meters when using route mode. Places closer to the route are strongly preferred via exponential decay ranking.
+                     * @description Corridor width in meters when using route mode, at most 50000. Places closer to the route are strongly preferred via exponential decay ranking.
                      * @default 1000
                      * @example 500
                      * @example 1000
@@ -1705,7 +2204,7 @@ export interface operations {
                         [key: string]: string;
                     };
                     /**
-                     * @description Maximum number of results to return.
+                     * @description Maximum number of results to return. At most 200.
                      * @default 20
                      * @example 10
                      * @example 20
@@ -1713,7 +2212,7 @@ export interface operations {
                      */
                     limit?: number;
                     /**
-                     * @description Number of results to skip for pagination (browse mode only).
+                     * @description Number of results to skip for pagination (browse mode only). At most 10000.
                      * @default 0
                      * @example 0
                      * @example 20
@@ -1750,7 +2249,7 @@ export interface operations {
                      */
                     lng?: number;
                     /**
-                     * @description Search radius in meters around the lat/lng point. Max recommended: 50000.
+                     * @description Search radius in meters around the lat/lng point. Max recommended: 50000; larger values are capped at 500000.
                      * @example 1000
                      * @example 5000
                      * @example 25000
@@ -1760,11 +2259,11 @@ export interface operations {
                     route?: {
                         /** @constant */
                         type: "LineString";
-                        /** @description Array of [lng, lat] coordinate pairs defining the route */
+                        /** @description Array of [lng, lat] coordinate pairs defining the route, at most 5000. */
                         coordinates: number[][];
                     };
                     /**
-                     * @description Corridor width in meters when using route mode. Places closer to the route are strongly preferred via exponential decay ranking.
+                     * @description Corridor width in meters when using route mode, at most 50000. Places closer to the route are strongly preferred via exponential decay ranking.
                      * @default 1000
                      * @example 500
                      * @example 1000
@@ -1799,7 +2298,7 @@ export interface operations {
                         [key: string]: string;
                     };
                     /**
-                     * @description Maximum number of results to return.
+                     * @description Maximum number of results to return. At most 200.
                      * @default 20
                      * @example 10
                      * @example 20
@@ -1807,7 +2306,7 @@ export interface operations {
                      */
                     limit?: number;
                     /**
-                     * @description Number of results to skip for pagination (browse mode only).
+                     * @description Number of results to skip for pagination (browse mode only). At most 10000.
                      * @default 0
                      * @example 0
                      * @example 20
@@ -1844,7 +2343,7 @@ export interface operations {
                      */
                     lng?: number;
                     /**
-                     * @description Search radius in meters around the lat/lng point. Max recommended: 50000.
+                     * @description Search radius in meters around the lat/lng point. Max recommended: 50000; larger values are capped at 500000.
                      * @example 1000
                      * @example 5000
                      * @example 25000
@@ -1854,11 +2353,11 @@ export interface operations {
                     route?: {
                         /** @constant */
                         type: "LineString";
-                        /** @description Array of [lng, lat] coordinate pairs defining the route */
+                        /** @description Array of [lng, lat] coordinate pairs defining the route, at most 5000. */
                         coordinates: number[][];
                     };
                     /**
-                     * @description Corridor width in meters when using route mode. Places closer to the route are strongly preferred via exponential decay ranking.
+                     * @description Corridor width in meters when using route mode, at most 50000. Places closer to the route are strongly preferred via exponential decay ranking.
                      * @default 1000
                      * @example 500
                      * @example 1000
@@ -1893,7 +2392,7 @@ export interface operations {
                         [key: string]: string;
                     };
                     /**
-                     * @description Maximum number of results to return.
+                     * @description Maximum number of results to return. At most 200.
                      * @default 20
                      * @example 10
                      * @example 20
@@ -1901,7 +2400,7 @@ export interface operations {
                      */
                     limit?: number;
                     /**
-                     * @description Number of results to skip for pagination (browse mode only).
+                     * @description Number of results to skip for pagination (browse mode only). At most 10000.
                      * @default 0
                      * @example 0
                      * @example 20
@@ -1980,6 +2479,32 @@ export interface operations {
             };
         };
     };
+    "getBrand-logosByQid": {
+        parameters: {
+            query?: {
+                /** @description Version tag from `logoUrl`. Changes when the brand's logo file does; ignored by the server. */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description The brand's Wikidata QID, e.g. `Q38076`.
+                 * @example Q38076
+                 */
+                qid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getContains: {
         parameters: {
             query: {
@@ -2029,13 +2554,13 @@ export interface operations {
                  */
                 categories?: string;
                 /**
-                 * @description Maximum number of children to return.
+                 * @description Maximum number of children to return. At most 200.
                  * @example 20
                  * @example 50
                  */
                 limit?: string;
                 /**
-                 * @description Number of children to skip for pagination.
+                 * @description Number of children to skip for pagination. At most 10000.
                  * @example 0
                  * @example 20
                  */
@@ -2083,6 +2608,143 @@ export interface operations {
                  * @example 123456
                  */
                 osmId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getPlaceByOsmTypeByOsmIdMatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSM element type. */
+                osmType: "node" | "way" | "relation";
+                /**
+                 * @description Numeric OSM element ID.
+                 * @example 6493733562
+                 */
+                osmId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        matches: {
+                            provider: string;
+                            providerPlaceId: (string | null) | null;
+                            confirmed: boolean;
+                            label: (string | null) | null;
+                            /** Format: date-time */
+                            updatedAt: string;
+                        }[];
+                    };
+                    "multipart/form-data": {
+                        matches: {
+                            provider: string;
+                            providerPlaceId: (string | null) | null;
+                            confirmed: boolean;
+                            label: (string | null) | null;
+                            /** Format: date-time */
+                            updatedAt: string;
+                        }[];
+                    };
+                    "text/plain": {
+                        matches: {
+                            provider: string;
+                            providerPlaceId: (string | null) | null;
+                            confirmed: boolean;
+                            label: (string | null) | null;
+                            /** Format: date-time */
+                            updatedAt: string;
+                        }[];
+                    };
+                };
+            };
+        };
+    };
+    putPlaceByOsmTypeByOsmIdMatchesByProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSM element type. */
+                osmType: "node" | "way" | "relation";
+                /**
+                 * @description Numeric OSM element ID.
+                 * @example 6493733562
+                 */
+                osmId: string;
+                /**
+                 * @description Provider the listing belongs to, e.g. `google` or `foursquare`.
+                 * @example foursquare
+                 */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    providerPlaceId: (string | null) | null;
+                    /** @default false */
+                    confirmed?: boolean;
+                    label?: (string | null) | null;
+                };
+                "multipart/form-data": {
+                    providerPlaceId: (string | null) | null;
+                    /** @default false */
+                    confirmed?: boolean;
+                    label?: (string | null) | null;
+                };
+                "text/plain": {
+                    providerPlaceId: (string | null) | null;
+                    /** @default false */
+                    confirmed?: boolean;
+                    label?: (string | null) | null;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deletePlaceByOsmTypeByOsmIdMatchesByProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OSM element type. */
+                osmType: "node" | "way" | "relation";
+                /**
+                 * @description Numeric OSM element ID.
+                 * @example 6493733562
+                 */
+                osmId: string;
+                /**
+                 * @description Provider the listing belongs to, e.g. `google` or `foursquare`.
+                 * @example foursquare
+                 */
+                provider: string;
             };
             cookie?: never;
         };
@@ -2701,6 +3363,83 @@ export interface operations {
             };
         };
     };
+    deleteAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    code?: string;
+                    passkey?: {
+                        id: string;
+                        rawId: string;
+                        type: string;
+                        response: {
+                            clientDataJSON: string;
+                            authenticatorData: string;
+                            signature: string;
+                            userHandle?: string;
+                        };
+                        clientExtensionResults?: unknown;
+                        authenticatorAttachment?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                "multipart/form-data": {
+                    email: string;
+                    code?: string;
+                    passkey?: {
+                        id: string;
+                        rawId: string;
+                        type: string;
+                        response: {
+                            clientDataJSON: string;
+                            authenticatorData: string;
+                            signature: string;
+                            userHandle?: string;
+                        };
+                        clientExtensionResults?: unknown;
+                        authenticatorAttachment?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                "text/plain": {
+                    email: string;
+                    code?: string;
+                    passkey?: {
+                        id: string;
+                        rawId: string;
+                        type: string;
+                        response: {
+                            clientDataJSON: string;
+                            authenticatorData: string;
+                            signature: string;
+                            userHandle?: string;
+                        };
+                        clientExtensionResults?: unknown;
+                        authenticatorAttachment?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     patchAccount: {
         parameters: {
             query?: never;
@@ -2926,6 +3665,57 @@ export interface operations {
             };
         };
     };
+    getAccountExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postAccountDeleteRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "postAccountDeletePasskey-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getBillingConfig: {
         parameters: {
             query?: never;
@@ -2997,6 +3787,35 @@ export interface operations {
                 "text/plain": {
                     plan?: string;
                     creditPack?: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "postBillingChange-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    plan: string;
+                };
+                "multipart/form-data": {
+                    plan: string;
+                };
+                "text/plain": {
+                    plan: string;
                 };
             };
         };
@@ -3154,6 +3973,26 @@ export interface operations {
             };
         };
     };
+    getTilesBySource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tile source with a `.json` suffix: one name (`basemap.json`), a bundle (`detail.json`), a Martin composite (`buildings_3d,parking_areas.json`), or `landmarks.json` */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getTilesBySourceByZByXByY: {
         parameters: {
             query?: never;
@@ -3180,6 +4019,77 @@ export interface operations {
             };
         };
     };
+    getStylesByStyle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `basemap.json` (OSM Bright) or `basemap-dark.json` (Dark Matter) */
+                style: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getFontsByFontstackByRange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description One font or a comma-separated stack, e.g. `Noto Sans Regular,Arial Unicode MS Regular`. The first font we carry is served; a stack naming none of them gets Noto Sans Regular.
+                 * @example Noto Sans Regular
+                 */
+                fontstack: string;
+                /**
+                 * @description A block of 256 code points, e.g. `0-255.pbf`.
+                 * @example 0-255.pbf
+                 */
+                range: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getSpritesByFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description e.g. `osm-bright.json`, `osm-bright@2x.png`, `dark-matter.png`
+                 * @example osm-bright@2x.png
+                 */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     postRoute: {
         parameters: {
             query?: never;
@@ -3188,6 +4098,145 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postRouteHazards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description [lon, lat] */
+                    coordinates: [
+                        number,
+                        number
+                    ][];
+                    profile: "car" | "bike" | "foot";
+                    kinds?: ("traffic_signals" | "stop" | "give_way" | "tram_tracks" | "tram_crossing" | "unlit" | "flood_prone" | "school_zone" | "traffic_calming" | "no_sidewalk" | "low_clearance" | "toll" | "speed_camera" | "movable_bridge" | "hazard")[];
+                };
+                "multipart/form-data": {
+                    /** @description [lon, lat] */
+                    coordinates: [
+                        number,
+                        number
+                    ][];
+                    profile: "car" | "bike" | "foot";
+                    kinds?: ("traffic_signals" | "stop" | "give_way" | "tram_tracks" | "tram_crossing" | "unlit" | "flood_prone" | "school_zone" | "traffic_calming" | "no_sidewalk" | "low_clearance" | "toll" | "speed_camera" | "movable_bridge" | "hazard")[];
+                };
+                "text/plain": {
+                    /** @description [lon, lat] */
+                    coordinates: [
+                        number,
+                        number
+                    ][];
+                    profile: "car" | "bike" | "foot";
+                    kinds?: ("traffic_signals" | "stop" | "give_way" | "tram_tracks" | "tram_crossing" | "unlit" | "flood_prone" | "school_zone" | "traffic_calming" | "no_sidewalk" | "low_clearance" | "toll" | "speed_camera" | "movable_bridge" | "hazard")[];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postRouteLanes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description [lon, lat] */
+                    coordinates: [
+                        number,
+                        number
+                    ][];
+                    ways: {
+                        /** @description Metres along the route */
+                        from: number;
+                        /** @description Metres along the route */
+                        to: number;
+                        osmWayId: number;
+                    }[];
+                    maneuvers?: {
+                        /** @description Metres along the route */
+                        distance: number;
+                        turn?: "through" | "left" | "right" | "slight_left" | "slight_right" | "sharp_left" | "sharp_right" | "reverse";
+                    }[];
+                    /** @description ISO 3166-1 alpha-3 */
+                    country?: string;
+                    drivingSide?: "right" | "left";
+                    /** @default car */
+                    profile?: "car" | "bike";
+                };
+                "multipart/form-data": {
+                    /** @description [lon, lat] */
+                    coordinates: [
+                        number,
+                        number
+                    ][];
+                    ways: {
+                        /** @description Metres along the route */
+                        from: number;
+                        /** @description Metres along the route */
+                        to: number;
+                        osmWayId: number;
+                    }[];
+                    maneuvers?: {
+                        /** @description Metres along the route */
+                        distance: number;
+                        turn?: "through" | "left" | "right" | "slight_left" | "slight_right" | "sharp_left" | "sharp_right" | "reverse";
+                    }[];
+                    /** @description ISO 3166-1 alpha-3 */
+                    country?: string;
+                    drivingSide?: "right" | "left";
+                    /** @default car */
+                    profile?: "car" | "bike";
+                };
+                "text/plain": {
+                    /** @description [lon, lat] */
+                    coordinates: [
+                        number,
+                        number
+                    ][];
+                    ways: {
+                        /** @description Metres along the route */
+                        from: number;
+                        /** @description Metres along the route */
+                        to: number;
+                        osmWayId: number;
+                    }[];
+                    maneuvers?: {
+                        /** @description Metres along the route */
+                        distance: number;
+                        turn?: "through" | "left" | "right" | "slight_left" | "slight_right" | "sharp_left" | "sharp_right" | "reverse";
+                    }[];
+                    /** @description ISO 3166-1 alpha-3 */
+                    country?: string;
+                    drivingSide?: "right" | "left";
+                    /** @default car */
+                    profile?: "car" | "bike";
+                };
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -3455,7 +4504,251 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        itineraries?: Record<string, never>[];
+                        itineraries?: {
+                            legs?: {
+                                /** @description The boarding platform's signed direction ("Uptown & Queens"). */
+                                directionLabel?: string;
+                                /** @description Name of the trip's final stop. Unlike `headsign`, never a bare direction ("Inbound"). */
+                                lastStopName?: string;
+                                /** @description GTFS stop ID of the trip's final stop. */
+                                lastStopId?: string;
+                                /** @description The entrance used to board the first ride that makes the whole walk shortest: the street walk (estimated from the straight line) plus the station path. */
+                                entrance?: {
+                                    id?: string;
+                                    name?: string | null;
+                                    ref?: string | null;
+                                    /** @description "Broadway & West 28th Street · NW corner". */
+                                    cornerLabel?: string | null;
+                                    lat?: number;
+                                    lng?: number;
+                                    streetSeconds?: number;
+                                    stationSeconds?: number;
+                                    totalSeconds?: number;
+                                    /** @description A walk inside a station, from the station paths build. `graph` (walked on the mapped station) and `bridged` (a gap of up to 30 m bridged) walks carry `geometry`, `vertexLevels` and `steps`; `estimated`, `agency` and `straight_line` walks are a time between their ends only (`estimate: true`) and should not be drawn or narrated. */
+                                    walk?: {
+                                        /** @enum {string} */
+                                        source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line";
+                                        estimate?: boolean;
+                                        seconds?: number;
+                                        /** @description p90 error of the source, in seconds. */
+                                        uncertaintyS?: number;
+                                        metres?: number;
+                                        /** @description Levels climbed or descended in all. */
+                                        levels?: number;
+                                        from?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        to?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        /** @description GeoJSON LineString. */
+                                        geometry?: Record<string, never>;
+                                        /** @description The level at each vertex of `geometry`. */
+                                        vertexLevels?: (number | null)[];
+                                        steps?: {
+                                            /** @enum {string} */
+                                            type?: "walk" | "platform" | "stairs" | "escalator" | "elevator" | "bridge" | "fare_gate" | "enter" | "exit" | "board";
+                                            /** @description "Take the stairs down to the mezzanine", "Follow signs for the 7 · Queens · 40 m". */
+                                            instruction?: string;
+                                            /** @description Metres. */
+                                            distance?: number;
+                                            /** @description Expected seconds. */
+                                            duration?: number;
+                                            fromLevel?: number | null;
+                                            toLevel?: number | null;
+                                            /** @description Positive up, negative down. */
+                                            levelChange?: number | null;
+                                            /** @description What to look for: a line and direction, or an exit's name. */
+                                            landmark?: string | null;
+                                            /** @description Across a gap the map does not connect; no turn-by-turn there. */
+                                            bridged?: boolean;
+                                            fromVertex?: number;
+                                            toVertex?: number;
+                                        }[];
+                                    };
+                                };
+                                /** @description The exit used after the last ride that makes the whole walk shortest: the street walk (estimated from the straight line) plus the station path. */
+                                exit?: {
+                                    id?: string;
+                                    name?: string | null;
+                                    ref?: string | null;
+                                    /** @description "Broadway & West 28th Street · NW corner". */
+                                    cornerLabel?: string | null;
+                                    lat?: number;
+                                    lng?: number;
+                                    streetSeconds?: number;
+                                    stationSeconds?: number;
+                                    totalSeconds?: number;
+                                    /** @description A walk inside a station, from the station paths build. `graph` (walked on the mapped station) and `bridged` (a gap of up to 30 m bridged) walks carry `geometry`, `vertexLevels` and `steps`; `estimated`, `agency` and `straight_line` walks are a time between their ends only (`estimate: true`) and should not be drawn or narrated. */
+                                    walk?: {
+                                        /** @enum {string} */
+                                        source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line";
+                                        estimate?: boolean;
+                                        seconds?: number;
+                                        /** @description p90 error of the source, in seconds. */
+                                        uncertaintyS?: number;
+                                        metres?: number;
+                                        /** @description Levels climbed or descended in all. */
+                                        levels?: number;
+                                        from?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        to?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        /** @description GeoJSON LineString. */
+                                        geometry?: Record<string, never>;
+                                        /** @description The level at each vertex of `geometry`. */
+                                        vertexLevels?: (number | null)[];
+                                        steps?: {
+                                            /** @enum {string} */
+                                            type?: "walk" | "platform" | "stairs" | "escalator" | "elevator" | "bridge" | "fare_gate" | "enter" | "exit" | "board";
+                                            /** @description "Take the stairs down to the mezzanine", "Follow signs for the 7 · Queens · 40 m". */
+                                            instruction?: string;
+                                            /** @description Metres. */
+                                            distance?: number;
+                                            /** @description Expected seconds. */
+                                            duration?: number;
+                                            fromLevel?: number | null;
+                                            toLevel?: number | null;
+                                            /** @description Positive up, negative down. */
+                                            levelChange?: number | null;
+                                            /** @description What to look for: a line and direction, or an exit's name. */
+                                            landmark?: string | null;
+                                            /** @description Across a gap the map does not connect; no turn-by-turn there. */
+                                            bridged?: boolean;
+                                            fromVertex?: number;
+                                            toVertex?: number;
+                                        }[];
+                                    };
+                                };
+                                /** @description How the rider gets here from the previous ride. */
+                                transfer?: {
+                                    /**
+                                     * @description `same_platform`: across the platform. `in_station`: inside fare control, by stairs or corridor. `in_system_passage`: a long paid passage between differently named stations. `out_of_system`: tap out and back in, because the agency does not join the lines inside fare control or the walked path crosses a fare gate.
+                                     * @enum {string}
+                                     */
+                                    class?: "same_platform" | "in_station" | "in_system_passage" | "out_of_system";
+                                    /** @description Goes up to street level; null when only an estimate is known. */
+                                    surfaces?: boolean | null;
+                                    /** @description For `out_of_system`: whether one fare covers both rides; null without fare data. */
+                                    reentryFree?: boolean | null;
+                                    /** @description Seconds for tapping out and in, included in `seconds`. */
+                                    fareGateDelayS?: number;
+                                    /** @description Walk plus fare gates. The agency's own time for the pair (never its flat default) outranks an estimated walk. */
+                                    seconds?: number | null;
+                                    /**
+                                     * @description Where `seconds` came from.
+                                     * @enum {string|null}
+                                     */
+                                    source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line" | null;
+                                    /** @description A walk inside a station, from the station paths build. `graph` (walked on the mapped station) and `bridged` (a gap of up to 30 m bridged) walks carry `geometry`, `vertexLevels` and `steps`; `estimated`, `agency` and `straight_line` walks are a time between their ends only (`estimate: true`) and should not be drawn or narrated. */
+                                    walk?: {
+                                        /** @enum {string} */
+                                        source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line";
+                                        estimate?: boolean;
+                                        seconds?: number;
+                                        /** @description p90 error of the source, in seconds. */
+                                        uncertaintyS?: number;
+                                        metres?: number;
+                                        /** @description Levels climbed or descended in all. */
+                                        levels?: number;
+                                        from?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        to?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        /** @description GeoJSON LineString. */
+                                        geometry?: Record<string, never>;
+                                        /** @description The level at each vertex of `geometry`. */
+                                        vertexLevels?: (number | null)[];
+                                        steps?: {
+                                            /** @enum {string} */
+                                            type?: "walk" | "platform" | "stairs" | "escalator" | "elevator" | "bridge" | "fare_gate" | "enter" | "exit" | "board";
+                                            /** @description "Take the stairs down to the mezzanine", "Follow signs for the 7 · Queens · 40 m". */
+                                            instruction?: string;
+                                            /** @description Metres. */
+                                            distance?: number;
+                                            /** @description Expected seconds. */
+                                            duration?: number;
+                                            fromLevel?: number | null;
+                                            toLevel?: number | null;
+                                            /** @description Positive up, negative down. */
+                                            levelChange?: number | null;
+                                            /** @description What to look for: a line and direction, or an exit's name. */
+                                            landmark?: string | null;
+                                            /** @description Across a gap the map does not connect; no turn-by-turn there. */
+                                            bridged?: boolean;
+                                            fromVertex?: number;
+                                            toVertex?: number;
+                                        }[];
+                                    } | null;
+                                };
+                                /** @description Where to stand so the train stops next to the exit or transfer at the alighting station. Only from walked paths with the stairs measured along the platform, and only when the far end costs at least 45 s more. */
+                                boardingPosition?: {
+                                    /** @enum {string} */
+                                    section?: "front" | "middle" | "back";
+                                    /** @description 0 at the back of the train, 1 at the front. */
+                                    fraction?: number;
+                                    savesSeconds?: number;
+                                    /** @enum {string} */
+                                    toward?: "exit" | "transfer";
+                                    /** @description The exit's corner label or name, or the line transferred to. */
+                                    landmark?: string | null;
+                                    /** @description Seconds along the boarding platform from where the walk in reaches it to this spot. Null when that walk is not drawn. */
+                                    platformWalkSeconds?: number | null;
+                                };
+                            }[];
+                        }[];
                         metadata?: Record<string, never>;
                         /** @description One entry per GTFS feed that contributed, each listed once. */
                         attribution?: {
@@ -3465,6 +4758,8 @@ export interface operations {
                             text: (string | null) | null;
                             url: (string | null) | null;
                         }[];
+                        /** @description Present only when no itinerary was found: why, in plain sentences. Such a plan is not charged. */
+                        warnings?: string[];
                     };
                 };
             };
@@ -3576,7 +4871,251 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        itineraries?: Record<string, never>[];
+                        itineraries?: {
+                            legs?: {
+                                /** @description The boarding platform's signed direction ("Uptown & Queens"). */
+                                directionLabel?: string;
+                                /** @description Name of the trip's final stop. Unlike `headsign`, never a bare direction ("Inbound"). */
+                                lastStopName?: string;
+                                /** @description GTFS stop ID of the trip's final stop. */
+                                lastStopId?: string;
+                                /** @description The entrance used to board the first ride that makes the whole walk shortest: the street walk (estimated from the straight line) plus the station path. */
+                                entrance?: {
+                                    id?: string;
+                                    name?: string | null;
+                                    ref?: string | null;
+                                    /** @description "Broadway & West 28th Street · NW corner". */
+                                    cornerLabel?: string | null;
+                                    lat?: number;
+                                    lng?: number;
+                                    streetSeconds?: number;
+                                    stationSeconds?: number;
+                                    totalSeconds?: number;
+                                    /** @description A walk inside a station, from the station paths build. `graph` (walked on the mapped station) and `bridged` (a gap of up to 30 m bridged) walks carry `geometry`, `vertexLevels` and `steps`; `estimated`, `agency` and `straight_line` walks are a time between their ends only (`estimate: true`) and should not be drawn or narrated. */
+                                    walk?: {
+                                        /** @enum {string} */
+                                        source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line";
+                                        estimate?: boolean;
+                                        seconds?: number;
+                                        /** @description p90 error of the source, in seconds. */
+                                        uncertaintyS?: number;
+                                        metres?: number;
+                                        /** @description Levels climbed or descended in all. */
+                                        levels?: number;
+                                        from?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        to?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        /** @description GeoJSON LineString. */
+                                        geometry?: Record<string, never>;
+                                        /** @description The level at each vertex of `geometry`. */
+                                        vertexLevels?: (number | null)[];
+                                        steps?: {
+                                            /** @enum {string} */
+                                            type?: "walk" | "platform" | "stairs" | "escalator" | "elevator" | "bridge" | "fare_gate" | "enter" | "exit" | "board";
+                                            /** @description "Take the stairs down to the mezzanine", "Follow signs for the 7 · Queens · 40 m". */
+                                            instruction?: string;
+                                            /** @description Metres. */
+                                            distance?: number;
+                                            /** @description Expected seconds. */
+                                            duration?: number;
+                                            fromLevel?: number | null;
+                                            toLevel?: number | null;
+                                            /** @description Positive up, negative down. */
+                                            levelChange?: number | null;
+                                            /** @description What to look for: a line and direction, or an exit's name. */
+                                            landmark?: string | null;
+                                            /** @description Across a gap the map does not connect; no turn-by-turn there. */
+                                            bridged?: boolean;
+                                            fromVertex?: number;
+                                            toVertex?: number;
+                                        }[];
+                                    };
+                                };
+                                /** @description The exit used after the last ride that makes the whole walk shortest: the street walk (estimated from the straight line) plus the station path. */
+                                exit?: {
+                                    id?: string;
+                                    name?: string | null;
+                                    ref?: string | null;
+                                    /** @description "Broadway & West 28th Street · NW corner". */
+                                    cornerLabel?: string | null;
+                                    lat?: number;
+                                    lng?: number;
+                                    streetSeconds?: number;
+                                    stationSeconds?: number;
+                                    totalSeconds?: number;
+                                    /** @description A walk inside a station, from the station paths build. `graph` (walked on the mapped station) and `bridged` (a gap of up to 30 m bridged) walks carry `geometry`, `vertexLevels` and `steps`; `estimated`, `agency` and `straight_line` walks are a time between their ends only (`estimate: true`) and should not be drawn or narrated. */
+                                    walk?: {
+                                        /** @enum {string} */
+                                        source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line";
+                                        estimate?: boolean;
+                                        seconds?: number;
+                                        /** @description p90 error of the source, in seconds. */
+                                        uncertaintyS?: number;
+                                        metres?: number;
+                                        /** @description Levels climbed or descended in all. */
+                                        levels?: number;
+                                        from?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        to?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        /** @description GeoJSON LineString. */
+                                        geometry?: Record<string, never>;
+                                        /** @description The level at each vertex of `geometry`. */
+                                        vertexLevels?: (number | null)[];
+                                        steps?: {
+                                            /** @enum {string} */
+                                            type?: "walk" | "platform" | "stairs" | "escalator" | "elevator" | "bridge" | "fare_gate" | "enter" | "exit" | "board";
+                                            /** @description "Take the stairs down to the mezzanine", "Follow signs for the 7 · Queens · 40 m". */
+                                            instruction?: string;
+                                            /** @description Metres. */
+                                            distance?: number;
+                                            /** @description Expected seconds. */
+                                            duration?: number;
+                                            fromLevel?: number | null;
+                                            toLevel?: number | null;
+                                            /** @description Positive up, negative down. */
+                                            levelChange?: number | null;
+                                            /** @description What to look for: a line and direction, or an exit's name. */
+                                            landmark?: string | null;
+                                            /** @description Across a gap the map does not connect; no turn-by-turn there. */
+                                            bridged?: boolean;
+                                            fromVertex?: number;
+                                            toVertex?: number;
+                                        }[];
+                                    };
+                                };
+                                /** @description How the rider gets here from the previous ride. */
+                                transfer?: {
+                                    /**
+                                     * @description `same_platform`: across the platform. `in_station`: inside fare control, by stairs or corridor. `in_system_passage`: a long paid passage between differently named stations. `out_of_system`: tap out and back in, because the agency does not join the lines inside fare control or the walked path crosses a fare gate.
+                                     * @enum {string}
+                                     */
+                                    class?: "same_platform" | "in_station" | "in_system_passage" | "out_of_system";
+                                    /** @description Goes up to street level; null when only an estimate is known. */
+                                    surfaces?: boolean | null;
+                                    /** @description For `out_of_system`: whether one fare covers both rides; null without fare data. */
+                                    reentryFree?: boolean | null;
+                                    /** @description Seconds for tapping out and in, included in `seconds`. */
+                                    fareGateDelayS?: number;
+                                    /** @description Walk plus fare gates. The agency's own time for the pair (never its flat default) outranks an estimated walk. */
+                                    seconds?: number | null;
+                                    /**
+                                     * @description Where `seconds` came from.
+                                     * @enum {string|null}
+                                     */
+                                    source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line" | null;
+                                    /** @description A walk inside a station, from the station paths build. `graph` (walked on the mapped station) and `bridged` (a gap of up to 30 m bridged) walks carry `geometry`, `vertexLevels` and `steps`; `estimated`, `agency` and `straight_line` walks are a time between their ends only (`estimate: true`) and should not be drawn or narrated. */
+                                    walk?: {
+                                        /** @enum {string} */
+                                        source?: "graph" | "bridged" | "agency" | "estimated" | "straight_line";
+                                        estimate?: boolean;
+                                        seconds?: number;
+                                        /** @description p90 error of the source, in seconds. */
+                                        uncertaintyS?: number;
+                                        metres?: number;
+                                        /** @description Levels climbed or descended in all. */
+                                        levels?: number;
+                                        from?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        to?: {
+                                            /** @description OSM id of the platform or entrance. */
+                                            id?: string;
+                                            /** @enum {string} */
+                                            kind?: "platform" | "entrance";
+                                            name?: string | null;
+                                            lat?: number;
+                                            lng?: number;
+                                            /** @description OSM `level`; 0 is usually the street. */
+                                            level?: number | null;
+                                        };
+                                        /** @description GeoJSON LineString. */
+                                        geometry?: Record<string, never>;
+                                        /** @description The level at each vertex of `geometry`. */
+                                        vertexLevels?: (number | null)[];
+                                        steps?: {
+                                            /** @enum {string} */
+                                            type?: "walk" | "platform" | "stairs" | "escalator" | "elevator" | "bridge" | "fare_gate" | "enter" | "exit" | "board";
+                                            /** @description "Take the stairs down to the mezzanine", "Follow signs for the 7 · Queens · 40 m". */
+                                            instruction?: string;
+                                            /** @description Metres. */
+                                            distance?: number;
+                                            /** @description Expected seconds. */
+                                            duration?: number;
+                                            fromLevel?: number | null;
+                                            toLevel?: number | null;
+                                            /** @description Positive up, negative down. */
+                                            levelChange?: number | null;
+                                            /** @description What to look for: a line and direction, or an exit's name. */
+                                            landmark?: string | null;
+                                            /** @description Across a gap the map does not connect; no turn-by-turn there. */
+                                            bridged?: boolean;
+                                            fromVertex?: number;
+                                            toVertex?: number;
+                                        }[];
+                                    } | null;
+                                };
+                                /** @description Where to stand so the train stops next to the exit or transfer at the alighting station. Only from walked paths with the stairs measured along the platform, and only when the far end costs at least 45 s more. */
+                                boardingPosition?: {
+                                    /** @enum {string} */
+                                    section?: "front" | "middle" | "back";
+                                    /** @description 0 at the back of the train, 1 at the front. */
+                                    fraction?: number;
+                                    savesSeconds?: number;
+                                    /** @enum {string} */
+                                    toward?: "exit" | "transfer";
+                                    /** @description The exit's corner label or name, or the line transferred to. */
+                                    landmark?: string | null;
+                                    /** @description Seconds along the boarding platform from where the walk in reaches it to this spot. Null when that walk is not drawn. */
+                                    platformWalkSeconds?: number | null;
+                                };
+                            }[];
+                        }[];
                         metadata?: Record<string, never>;
                         /** @description One entry per GTFS feed that contributed, each listed once. */
                         attribution?: {
@@ -3586,6 +5125,8 @@ export interface operations {
                             text: (string | null) | null;
                             url: (string | null) | null;
                         }[];
+                        /** @description Present only when no itinerary was found: why, in plain sentences. Such a plan is not charged. */
+                        warnings?: string[];
                     };
                 };
             };
@@ -3878,35 +5419,6 @@ export interface operations {
             };
         };
     };
-    "postTransitDiscover-rt-urls": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    feedId?: string;
-                };
-                "multipart/form-data": {
-                    feedId?: string;
-                };
-                "text/plain": {
-                    feedId?: string;
-                };
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getTransitStationByFeedIdByStopId: {
         parameters: {
             query?: never;
@@ -3916,6 +5428,30 @@ export interface operations {
                 feedId: string;
                 stopId: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "getTransitNearest-entrance": {
+        parameters: {
+            query: {
+                lat: string;
+                lon: string;
+                maxDistance?: string;
+                wheelchair?: string;
+                /** @description What the entrance is for. `enter` skips exit-only entrances, `exit` skips entry-only ones. */
+                purpose?: "enter" | "exit";
+            };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -3955,30 +5491,6 @@ export interface operations {
             };
         };
     };
-    "getTransitNearest-entrance": {
-        parameters: {
-            query: {
-                lat: string;
-                lon: string;
-                maxDistance?: string;
-                wheelchair?: string;
-                /** @description What the entrance is for. `enter` skips exit-only entrances, `exit` skips entry-only ones. */
-                purpose?: "enter" | "exit";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getTransitEntrances: {
         parameters: {
             query: {
@@ -4003,6 +5515,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getTransitAttribution: {
+        parameters: {
+            query: {
+                /** @description Comma-separated feed ids, as returned in `feedId`. At most 50. */
+                feedIds: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        attribution: {
+                            /** @description The feed id, as in `feedId` elsewhere in the response. */
+                            feedId: string;
+                            agency: (string | null) | null;
+                            text: (string | null) | null;
+                            url: (string | null) | null;
+                        }[];
+                    };
+                    "multipart/form-data": {
+                        attribution: {
+                            /** @description The feed id, as in `feedId` elsewhere in the response. */
+                            feedId: string;
+                            agency: (string | null) | null;
+                            text: (string | null) | null;
+                            url: (string | null) | null;
+                        }[];
+                    };
+                    "text/plain": {
+                        attribution: {
+                            /** @description The feed id, as in `feedId` elsewhere in the response. */
+                            feedId: string;
+                            agency: (string | null) | null;
+                            text: (string | null) | null;
+                            url: (string | null) | null;
+                        }[];
+                    };
+                };
             };
         };
     };
@@ -4059,6 +5619,100 @@ export interface operations {
                 south: string;
                 east: string;
                 west: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "getGtfs-rtByFeedIdByIndex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedId: string;
+                index: string | number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GTFS-RT FeedMessage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-protobuf": string;
+                };
+            };
+        };
+    };
+    getSearchRegion: {
+        parameters: {
+            query: {
+                /**
+                 * @description Region as `west,south,east,north` in WGS 84. Each side at most 0.5°.
+                 * @example -74.000,40.715,-73.965,40.745
+                 */
+                bbox: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTransitTimetable: {
+        parameters: {
+            query: {
+                /**
+                 * @description Region as `west,south,east,north` in WGS 84. Each side at most 0.5°.
+                 * @example -74.000,40.715,-73.965,40.745
+                 */
+                bbox: string;
+                /** @description Days of service from today (default 14, max 21). */
+                days?: string | number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getRouteGraph: {
+        parameters: {
+            query: {
+                /**
+                 * @description Region as `west,south,east,north` in WGS 84. Each side at most 0.5°.
+                 * @example -74.000,40.715,-73.965,40.745
+                 */
+                bbox: string;
             };
             header?: never;
             path?: never;

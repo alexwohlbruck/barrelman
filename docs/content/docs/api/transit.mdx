@@ -43,20 +43,26 @@ _openapi:
       title: Batch check bikes_allowed for routes
       url: '#batch-check-bikes_allowed-for-routes'
     - depth: 2
-      title: Discover GTFS-RT feed URLs
-      url: '#discover-gtfs-rt-feed-urls'
-    - depth: 2
       title: Get station detail with entrances and building geometry
       url: '#get-station-detail-with-entrances-and-building-geometry'
-    - depth: 2
-      title: Walking paths inside a station complex
-      url: '#walking-paths-inside-a-station-complex'
     - depth: 2
       title: Find nearest station entrance to a coordinate
       url: '#find-nearest-station-entrance-to-a-coordinate'
     - depth: 2
+      title: Walking paths inside a station complex
+      url: '#walking-paths-inside-a-station-complex'
+    - depth: 2
       title: List station entrances near a coordinate
       url: '#list-station-entrances-near-a-coordinate'
+    - depth: 2
+      title: Credit lines for GTFS feeds
+      url: '#credit-lines-for-gtfs-feeds'
+    - depth: 2
+      title: A feed's GTFS-RT, matched to its timetable for MOTIS
+      url: '#a-feeds-gtfs-rt-matched-to-its-timetable-for-motis'
+    - depth: 2
+      title: Timetable package for offline trip planning
+      url: '#timetable-package-for-offline-trip-planning'
   structuredData:
     headings:
       - content: Get transit route between two points
@@ -85,16 +91,20 @@ _openapi:
         id: get-gtfs-rt-service-alerts
       - content: Batch check bikes_allowed for routes
         id: batch-check-bikes_allowed-for-routes
-      - content: Discover GTFS-RT feed URLs
-        id: discover-gtfs-rt-feed-urls
       - content: Get station detail with entrances and building geometry
         id: get-station-detail-with-entrances-and-building-geometry
-      - content: Walking paths inside a station complex
-        id: walking-paths-inside-a-station-complex
       - content: Find nearest station entrance to a coordinate
         id: find-nearest-station-entrance-to-a-coordinate
+      - content: Walking paths inside a station complex
+        id: walking-paths-inside-a-station-complex
       - content: List station entrances near a coordinate
         id: list-station-entrances-near-a-coordinate
+      - content: Credit lines for GTFS feeds
+        id: credit-lines-for-gtfs-feeds
+      - content: A feed's GTFS-RT, matched to its timetable for MOTIS
+        id: a-feeds-gtfs-rt-matched-to-its-timetable-for-motis
+      - content: Timetable package for offline trip planning
+        id: timetable-package-for-offline-trip-planning
     contents:
       - content: >-
           Walk-and-transit itineraries between two coordinates, reaching
@@ -103,29 +113,35 @@ _openapi:
           estimates. Itineraries are ordered by arrival time (latest departure
           for `arriveBy`), list each ride once, and carry `fare` and
           `farePayments` where the feeds publish fare data. An extra fare
-          payment counts as ten minutes in the ordering.
+          payment counts as ten minutes in the ordering. A plan with no
+          itinerary is not charged, and carries `warnings` saying so.
         heading: get-transit-route-between-two-points
       - content: >-
           Transit routing with access mode selection. Walking at both ends is
-          routed between nearby stations, with straight-line walk legs. BIKE,
-          CAR_PARKING, RENTAL and direct modes need MOTIS to have OSM street
+          routed between nearby stations, with straight-line walk legs.
+          CAR_PARKING (or CAR) access with walking at the far end is
+          park-and-ride: a GraphHopper drive to a rail or ferry station,
+          preferring one with a park_ride lot, five minutes to park, then a walk
+          to the platform; the first vehicle boarded is always a train, tram or
+          ferry. BIKE, RENTAL and direct modes need MOTIS to have OSM street
           data loaded, and return real OSM geometry for those legs. Set
           requireBikeTransport to keep only trips that allow bike carriage, for
           BIKE on both ends; it reads GTFS bikes_allowed, and feeds that omit it
           return no results. Itineraries carry `fare` and `farePayments` where
           the feeds publish fare data. Itineraries are ordered by arrival time
           (latest departure for `arriveBy`) and list each ride once; an extra
-          fare payment counts as ten minutes in the ordering. A transit leg
-          carries `directionLabel` where its boarding platform's signed
-          direction is known ("Uptown & The Bronx"); `headsign` still names the
-          terminal. Where the station paths build covers a station, a transit
-          leg also carries `entrance` and `exit` where the train is reached
-          from or left for the street (a bus counts as street), chosen to
+          fare payment counts as ten minutes in the ordering. A plan with no
+          itinerary is not charged. Its `warnings` say no itinerary was found
+          and, on an instance whose MOTIS has no street graph, that access
+          beyond walking is not available there. A transit leg carries
+          `directionLabel` where its boarding platform's signed direction is
+          known ("Uptown & The Bronx"); `headsign` still names the terminal.
+          Where the station paths build covers a station, a transit leg also
+          carries `entrance` (first ride) and `exit` (last ride), chosen to
           minimise street walk plus station path; `transfer`, the class of
-          change from the previous train with its walk; and
-          `boardingPosition`, where to stand on the train. Walks on the mapped
-          station come with a drawn line and written steps. A transfer's walk
-          leg lasts as long as the walk; the per-interchange margin is waiting.
+          change from the previous ride with its walk; and `boardingPosition`,
+          where to stand on the train. Walks on the mapped station come with a
+          drawn line and written steps.
         heading: intermodal-routing-with-mode-selection
       - content: >-
           Returns transit stops within a radius of the given coordinates,
@@ -213,12 +229,6 @@ _openapi:
           still in the future. Sorted worst-first. Cached 60s per feed.
         heading: get-gtfs-rt-service-alerts
       - content: >-
-          Queries Transitland to discover GTFS-RT feed URLs (vehicle positions,
-          trip updates, alerts) for existing feeds. If feedId is provided, only
-          discovers for that feed; otherwise discovers for all feeds missing RT
-          URLs.
-        heading: discover-gtfs-rt-feed-urls
-      - content: >-
           Returns a GTFS station with its OSM-linked entrances (subway/train
           station entrances within 200m) and building polygon geometry.
           Entrances include descriptions, wheelchair accessibility, and level
@@ -226,6 +236,18 @@ _openapi:
           transitland onestop id, so a transitland stop key
           `<feed-onestop-id>:<stop_id>` maps straight onto this route.
         heading: get-station-detail-with-entrances-and-building-geometry
+      - content: >-
+          Returns the closest subway or train station entrance to the given
+          coordinate, within maxDistance meters (default 500m). Pass
+          wheelchair=true for accessible access points only: entrances tagged
+          wheelchair=no are excluded, vertical access requires elevators instead
+          of stairs, and confirmed-accessible entrances are preferred. Pass
+          `purpose` to skip entrances that only let you in or only let you out.
+          Each entrance carries `cornerLabel`, where it is from the streets
+          around it ("Broadway & West 28th Street · NW corner"), and
+          `entryAllowed`/`exitAllowed`, from OSM `entrance=exit|entry` and
+          agency open data; null means unknown.
+        heading: find-nearest-station-entrance-to-a-coordinate
       - content: >-
           Every platform-to-platform and platform-to-entrance time in a station
           complex, built from OSM at import. Each path says how it was made:
@@ -242,27 +264,37 @@ _openapi:
           has graph and bridged paths only.
         heading: walking-paths-inside-a-station-complex
       - content: >-
-          Returns the closest subway or train station entrance to the given
-          coordinate, within maxDistance meters (default 500m). Pass
-          wheelchair=true for accessible access points only: entrances tagged
-          wheelchair=no are excluded, vertical access requires elevators instead
-          of stairs, and confirmed-accessible entrances are preferred. Pass
-          `purpose` to skip entrances that only let you in or only let you out.
-          Each entrance carries `cornerLabel`, where it is from the streets
-          around it ("Broadway & West 28th Street · NW corner"), and
-          `entryAllowed`/`exitAllowed`, from OSM `entrance=exit|entry` and
-          agency open data; null means unknown.
-        heading: find-nearest-station-entrance-to-a-coordinate
-      - content: >-
           The candidates `/transit/nearest-entrance` chooses from, nearest
           first: every access point of the best tier within maxDistance, with
           the same fields. Lets a router weigh each entrance against the walk to
           it rather than taking the one nearest the platform.
         heading: list-station-entrances-near-a-coordinate
+      - content: >-
+          Resolves feed ids to the credit each feed is owed: the agency name,
+          the attribution text its licence asks for, and the licence URL. `text`
+          and `url` are null where the licence on record publishes none. Use it
+          for `/transit/stops` and `/transit/routes`, whose rows carry `feedId`
+          but no `attribution`; the other transit responses include
+          `attribution` themselves.
+        heading: credit-lines-for-gtfs-feeds
+      - content: >-
+          Trip updates restated against the static timetable by stop times,
+          unscheduled trains added as NEW trips, and scheduled runs the feed
+          shows are not running cancelled. Internal: requires the instance
+          service key.
+        heading: a-feeds-gtfs-rt-matched-to-its-timetable-for-motis
+      - content: >-
+          The scheduled service of every feed with stops in a region: stops,
+          routes, stop patterns and trips with their running days and times,
+          clipped to the calls inside the region, plus walking transfers between
+          stops. It starts the day before today so trips running past midnight
+          are included. Schedule only, no realtime. Read from the feeds on
+          request, one build at a time.
+        heading: timetable-package-for-offline-trip-planning
 ---
 
 {/* This file was generated by Fumadocs. Do not edit this file directly. Any changes should be made by running the generation command again. */}
 
 Trip planning via MOTIS plus live GTFS-RT data — vehicle positions, departures, alerts, stops, route detail, and station geometry.
 
-<APIPage document={"openapi.json"} operations={[{"path":"/transit/route","method":"post"},{"path":"/transit/intermodal-route","method":"post"},{"path":"/transit/stops","method":"get"},{"path":"/transit/routes","method":"get"},{"path":"/transit/departures","method":"get"},{"path":"/transit/vehicles","method":"get"},{"path":"/transit/shapes","method":"get"},{"path":"/transit/route-detail","method":"get"},{"path":"/transit/resolve-route","method":"get"},{"path":"/transit/route-vehicles","method":"get"},{"path":"/transit/trip-stops","method":"get"},{"path":"/transit/alerts","method":"get"},{"path":"/transit/bikes-allowed","method":"get"},{"path":"/transit/discover-rt-urls","method":"post"},{"path":"/transit/station/{feedId}/{stopId}","method":"get"},{"path":"/transit/stations/{id}/paths","method":"get"},{"path":"/transit/nearest-entrance","method":"get"},{"path":"/transit/entrances","method":"get"}]} webhooks={[]} hasHead={true} />
+<APIPage document={"openapi.json"} operations={[{"path":"/transit/route","method":"post"},{"path":"/transit/intermodal-route","method":"post"},{"path":"/transit/stops","method":"get"},{"path":"/transit/routes","method":"get"},{"path":"/transit/departures","method":"get"},{"path":"/transit/vehicles","method":"get"},{"path":"/transit/shapes","method":"get"},{"path":"/transit/route-detail","method":"get"},{"path":"/transit/resolve-route","method":"get"},{"path":"/transit/route-vehicles","method":"get"},{"path":"/transit/trip-stops","method":"get"},{"path":"/transit/alerts","method":"get"},{"path":"/transit/bikes-allowed","method":"get"},{"path":"/transit/station/{feedId}/{stopId}","method":"get"},{"path":"/transit/nearest-entrance","method":"get"},{"path":"/transit/stations/{id}/paths","method":"get"},{"path":"/transit/entrances","method":"get"},{"path":"/transit/attribution","method":"get"},{"path":"/gtfs-rt/{feedId}/{index}","method":"get"},{"path":"/transit/timetable","method":"get"}]} webhooks={[]} hasHead={true} />

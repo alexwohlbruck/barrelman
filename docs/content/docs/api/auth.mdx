@@ -106,7 +106,10 @@ _openapi:
           registration is open. Always reports success so account existence is
           not disclosed.
         heading: request-a-sign-in-code
-      - content: Returns the signed-in account, or 204 when not signed in.
+      - content: >-
+          Returns the signed-in account, or 204 when not signed in. For an
+          administrator, `adminAccess` says whether this session may use the
+          admin API from this address, and why not when it may not.
         heading: current-session
       - content: >-
           Ends every session for this account, or every session but the current
