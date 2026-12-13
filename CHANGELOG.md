@@ -18,6 +18,9 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * `barrelman-ops` is capped at 8 GB with no swap (`BARRELMAN_OPS_MEM_LIMIT`), so a runaway job is killed on its own instead of pushing the API and routing engines into swap. Recreate the worker to apply it.
 
+### Fixed
+
+* Check for GTFS Updates no longer runs the host out of memory while dropping trips another feed already runs. That step now streams each feed's stop times and needs about a fifth of the memory.
 
 ## [0.10.74] - 2026-12-12
 
