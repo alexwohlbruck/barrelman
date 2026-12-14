@@ -29,6 +29,7 @@ function harness(opts: { maxBytes?: number; concurrency?: number } = {}) {
     generation: () => generation,
     maxBytes: opts.maxBytes ?? Number.MAX_SAFE_INTEGER,
     concurrency: opts.concurrency ?? 2,
+    rebuildConcurrency: 1,
   })
   return {
     cache, loads,
@@ -63,7 +64,7 @@ describe('relay index cache', () => {
     await cache.get('b.zip')
     await cache.get('a.zip')
     await cache.get('c.zip')
-    expect(cache.stats()).toEqual({ entries: 2, bytes: one * 2 })
+    expect(cache.stats()).toMatchObject({ entries: 2, bytes: one * 2 })
     await cache.get('a.zip')
     await cache.get('b.zip')
     expect(loads).toEqual(['a.zip', 'b.zip', 'c.zip', 'b.zip'])
@@ -81,9 +82,54 @@ describe('relay index cache', () => {
       generation: () => 'g',
       maxBytes: Number.MAX_SAFE_INTEGER,
       concurrency: 2,
+      rebuildConcurrency: 1,
     })
     await Promise.all(Array.from({ length: 6 }, (_, i) => cache.get(`${i}.zip`)))
     expect(most).toBe(2)
+  })
+
+  it('after a dataset swap, rebuilds one feed at a time while each keeps serving its old index', async () => {
+    let generation = 'build-1'
+    let rebuilding = 0, mostRebuilding = 0
+    const release = new Map<string, () => void>()
+    const cache = createIndexCache({
+      load: async path => {
+        if (generation === 'build-2') {
+          mostRebuilding = Math.max(mostRebuilding, ++rebuilding)
+          await new Promise<void>(resolve => release.set(path, resolve))
+          rebuilding--
+        }
+        return index(`${path}@${generation}`)
+      },
+      generation: () => generation,
+      maxBytes: Number.MAX_SAFE_INTEGER,
+      concurrency: 4,
+      rebuildConcurrency: 1,
+    })
+    const label = async (path: string) => (await cache.get(path)).trips[0]!.tripId
+    const settle = () => Bun.sleep(1)
+    const feeds = ['a.zip', 'b.zip', 'c.zip']
+    await Promise.all(feeds.map(path => cache.get(path)))
+
+    generation = 'build-2'
+    for (const path of feeds) expect(await label(path)).toBe(`${path}@build-1`)
+    await settle()
+    expect([...release.keys()]).toEqual(['a.zip'])
+    expect(cache.stats()).toMatchObject({ building: 1, queued: 2 })
+
+    release.get('a.zip')!()
+    await settle()
+    expect(await label('a.zip')).toBe('a.zip@build-2')
+    expect(await label('b.zip')).toBe('b.zip@build-1')
+    expect([...release.keys()]).toEqual(['a.zip', 'b.zip'])
+
+    release.get('b.zip')!()
+    await settle()
+    release.get('c.zip')!()
+    await settle()
+    expect(await Promise.all(feeds.map(label))).toEqual(feeds.map(path => `${path}@build-2`))
+    expect(mostRebuilding).toBe(1)
+    expect(cache.stats()).toMatchObject({ building: 0, queued: 0 })
   })
 
   it('retries a feed that failed to load, and keeps the old index when a rebuild fails', async () => {
