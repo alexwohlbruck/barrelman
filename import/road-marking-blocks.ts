@@ -61,10 +61,11 @@ export async function countCells(sql: Sql, cell: number, bbox?: [number, number,
 /** Cells holding road surfaces from an earlier build: where the roads have since gone, a rebuild clears them. */
 export async function builtCells(sql: Sql, cell: number, bbox?: [number, number, number, number]): Promise<[number, number][]> {
   if (!(await liveTablesExist(sql))) return []
-  const area = bbox ? sql`WHERE geom && ST_MakeEnvelope(${bbox[0]}, ${bbox[1]}, ${bbox[2]}, ${bbox[3]}, 4326)` : sql``
+  const area = bbox ? sql`AND geom && ST_MakeEnvelope(${bbox[0]}, ${bbox[1]}, ${bbox[2]}, ${bbox[3]}, 4326)` : sql``
+  // An empty surface has no box, so it has no cell either.
   const rows = await sql<{ x: number; y: number }[]>`
     SELECT DISTINCT floor((ST_XMin(geom) + ST_XMax(geom)) / 2 / ${cell}::float8)::int AS x, floor((ST_YMin(geom) + ST_YMax(geom)) / 2 / ${cell}::float8)::int AS y
-    FROM road_surfaces ${area}`
+    FROM road_surfaces WHERE NOT ST_IsEmpty(geom) ${area}`
   return rows.map(r => [r.x, r.y])
 }
 
