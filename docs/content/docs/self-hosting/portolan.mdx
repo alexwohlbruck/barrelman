@@ -70,6 +70,12 @@ A feed that leaves the map after a patch run can also be a rail extract that is 
 
 Portolan and Barrelman name feeds differently, so the wrapper joins them on the **Transitland onestop id**: `portolan.json` carries `onestop` per feed entry, and imported feeds carry `gtfs_feeds.onestop_id`. An exported zip whose key has no onestop id, or whose onestop id no imported feed carries, is skipped with a logged reason — never guessed.
 
+### OSM stop names
+
+Portolan matches stops to OSM and exports the names on the signs ("McDowell Street", not the feed's "McDowell St CityLYNX"), with bus stops moved onto their poles. The GTFS importer carries those corrections onto every feed it downloads, matched by onestop id and `stop_id`, so the nightly **Check for GTFS Updates** keeps them when a feed changes upstream. A stop the agency has renamed or moved since portolan built keeps the agency's version.
+
+A feed that hasn't changed upstream since portolan exported it picks the names up only when **Apply Portolan Stop Names** runs. That job rewrites `stops.txt` in the zips on disk and the matching `gtfs_stops` rows, then marks the feeds pending, so the next MOTIS rebuild publishes them. Run it after a portolan run that renamed stops.
+
 ## Curating fares and transfers
 
 Portolan is a preprocessor, so it is also where a feed's missing data gets
