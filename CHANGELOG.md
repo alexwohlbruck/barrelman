@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* After a MOTIS rebuild, the realtime relay re-indexes its feeds one at a time (`RT_STATIC_INDEX_REBUILDS`), each still served by its old index meanwhile. Swapping in a new dataset no longer briefly doubles the API's memory.
+
 ## [0.10.76] - 2026-12-13
 
 ### Fixed

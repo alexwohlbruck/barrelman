@@ -369,6 +369,7 @@ services:
       # Memory and build concurrency of the realtime relay's timetable indexes.
       RT_STATIC_INDEX_MAX_MB: ${RT_STATIC_INDEX_MAX_MB:-}
       RT_STATIC_INDEX_BUILDS: ${RT_STATIC_INDEX_BUILDS:-}
+      RT_STATIC_INDEX_REBUILDS: ${RT_STATIC_INDEX_REBUILDS:-}
       GTFS_DATA_DIR: /gtfs-zips
       # Read by the "Refresh Feed Licences" task, which runs in this process.
       TRANSITLAND_API_KEY: ${TRANSITLAND_API_KEY:-}

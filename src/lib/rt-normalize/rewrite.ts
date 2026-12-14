@@ -40,6 +40,7 @@ export function createRewriter(): Rewriter {
     generation: path => datasetStamp() ?? `zip:${statSync(path).mtimeMs}`,
     maxBytes: envNumber('RT_STATIC_INDEX_MAX_MB', 3072) * 1024 * 1024,
     concurrency: envNumber('RT_STATIC_INDEX_BUILDS', 2),
+    rebuildConcurrency: envNumber('RT_STATIC_INDEX_REBUILDS', 1),
     onEvict: path => console.warn(`[rt-normalize] dropped the index of ${path}: RT_STATIC_INDEX_MAX_MB is full`),
   })
 
