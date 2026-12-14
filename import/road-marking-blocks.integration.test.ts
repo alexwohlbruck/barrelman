@@ -86,6 +86,8 @@ run('road marking blocks', () => {
     await reset()
     await buildBlock(sql, EAST, CELL)
     expect(await builtCells(sql, CELL)).toEqual([[EAST.x, EAST.y]])
+    await sql`INSERT INTO road_surfaces (bridge, kind, geom) VALUES (false, NULL, 'SRID=4326;MULTIPOLYGON EMPTY')`
+    expect(await builtCells(sql, CELL)).toEqual([[EAST.x, EAST.y]])
     await sql.unsafe('ALTER TABLE geo_places RENAME TO geo_places_kept; CREATE TABLE geo_places (LIKE geo_places_kept)')
     try {
       await buildBlock(sql, EAST, CELL)

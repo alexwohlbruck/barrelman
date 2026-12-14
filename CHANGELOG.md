@@ -13,6 +13,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * The realtime relay no longer spikes the API's memory while Check for GTFS Updates runs. It re-reads a feed's timetable only after MOTIS loads a new dataset, keeps those timetables within `RT_STATIC_INDEX_MAX_MB`, and fetches each feed at most once per MOTIS poll.
+* Build Road Markings no longer fails with `invalid input syntax for type integer: "NaN"` when run without an area. An earlier build that left empty road surfaces made it plan a cell with no coordinates.
 
 ## [0.10.75] - 2026-12-13
 
