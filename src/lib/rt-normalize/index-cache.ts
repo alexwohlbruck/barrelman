@@ -9,7 +9,10 @@ export interface IndexCacheOptions {
   /** What a cached index must have been built under; a change rebuilds it in the background. */
   generation: (path: string) => string
   maxBytes: number
+  /** Builds at once for feeds with no index yet, which have nothing to serve meanwhile. */
   concurrency: number
+  /** Builds at once after a dataset swap. The old index serves meanwhile, so each one in flight holds both copies. */
+  rebuildConcurrency: number
   onEvict?: (path: string, bytes: number) => void
 }
 
@@ -32,22 +35,30 @@ export function estimateIndexBytes(index: StaticIndex): number {
   return bytes
 }
 
+function limiter(concurrency: number) {
+  let running = 0
+  const waiting: Array<() => void> = []
+  return {
+    async run<T>(work: () => Promise<T>): Promise<T> {
+      if (running >= concurrency) await new Promise<void>(resolve => waiting.push(resolve))
+      running++
+      try {
+        return await work()
+      } finally {
+        running--
+        waiting.shift()?.()
+      }
+    },
+    get running() { return running },
+    get queued() { return waiting.length },
+  }
+}
+
 export function createIndexCache(options: IndexCacheOptions) {
   const entries = new Map<string, Entry>()
   let total = 0
-  let running = 0
-  const waiting: Array<() => void> = []
-
-  async function slot<T>(work: () => Promise<T>): Promise<T> {
-    if (running >= options.concurrency) await new Promise<void>(resolve => waiting.push(resolve))
-    running++
-    try {
-      return await work()
-    } finally {
-      running--
-      waiting.shift()?.()
-    }
-  }
+  const firstLoads = limiter(options.concurrency)
+  const rebuilds = limiter(options.rebuildConcurrency)
 
   function evict(keep: string) {
     for (const [path, entry] of entries) {
@@ -61,7 +72,8 @@ export function createIndexCache(options: IndexCacheOptions) {
 
   function build(path: string, entry: Entry): Promise<StaticIndex> {
     const generation = options.generation(path)
-    const pending = slot(() => options.load(path))
+    const queue = entry.index ? rebuilds : firstLoads
+    const pending = queue.run(() => options.load(path))
       .then(index => {
         const bytes = estimateIndexBytes(index)
         total += bytes - entry.bytes
@@ -97,6 +109,11 @@ export function createIndexCache(options: IndexCacheOptions) {
       }
       return entry.pending ?? build(path, entry)
     },
-    stats: () => ({ entries: entries.size, bytes: total }),
+    stats: () => ({
+      entries: entries.size,
+      bytes: total,
+      building: firstLoads.running + rebuilds.running,
+      queued: firstLoads.queued + rebuilds.queued,
+    }),
   }
 }
