@@ -46,6 +46,7 @@ import { rtEgressProxy } from '../src/services/rt-url-selection'
 import { columnValues, selectRealtime } from './select-realtime'
 import { measureRtNormalize } from './measure-rt-normalize'
 import JSZip from 'jszip'
+import { applyPortolanStopNames } from '../src/lib/portolan/stop-names'
 
 // ── CLI args ────────────────────────────────────────────────────────
 
@@ -188,6 +189,24 @@ function downloadAlternate(url: string): Promise<ArrayBuffer | null> {
   return pending
 }
 
+
+/**
+ * Carry portolan's OSM stop names (and bus-pole positions) onto a feed's zip.
+ * A raw Transitland download would otherwise replace them every time the feed
+ * changes upstream. Enrichment: a failure keeps the feed's own names.
+ */
+async function withPortolanStopNames(buffer: ArrayBuffer, onestopId: string | undefined): Promise<ArrayBuffer> {
+  try {
+    const result = await applyPortolanStopNames(buffer, onestopId)
+    if (result.renamed || result.moved) {
+      console.log(`  ✓ Portolan: renamed ${result.renamed} stops from OSM, moved ${result.moved} onto their poles`)
+    }
+    return result.buffer
+  } catch (err) {
+    console.warn(`  ! portolan stop names: ${(err as Error).message}`)
+    return buffer
+  }
+}
 /**
  * Align the feed, or one of its operator's other static feeds in its place.
  *
@@ -377,6 +396,7 @@ async function main() {
         const chosen = await alignBestStatic(buffer, merged)
         merged.url = chosen.url
         merged.rtUrls = await measureRtNormalize(chosen.buffer, merged.rtUrls)
+        chosen.buffer = await withPortolanStopNames(chosen.buffer, merged.onestopId)
 
         // Step 3: Parse and import. Staged beside the feed's zip and moved
         // into place only once the import commits, so a feed that fails or is
@@ -448,8 +468,9 @@ async function main() {
         feed.rtUrls = await selectRealtime(cleanBuffer, feed)
         const aligned = await alignTripIds(cleanBuffer, feed)
         feed.rtUrls = await measureRtNormalize(aligned, feed.rtUrls)
-        if (aligned !== existingBuffer) {
-          writeFileSync(filepath, Buffer.from(aligned))
+        const named = await withPortolanStopNames(aligned, feed.onestopId)
+        if (named !== existingBuffer) {
+          writeFileSync(filepath, Buffer.from(named))
         }
       } catch (err) {
         console.error(`  ⚠ Zip preparation failed for ${basename(filepath)}: ${err}`)

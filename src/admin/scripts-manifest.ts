@@ -1660,6 +1660,37 @@ export const SCRIPTS: ScriptDef[] = [
     notes: 'Rewrites only tiles whose inputs changed. A feed whose max zoom or mode widths differ from the rest of its tier stays out and draws from its own pyramid; the run lists them.',
   },
   {
+    id: 'portolan-stop-names',
+    name: 'Apply Portolan Stop Names',
+    description:
+      "Rename stops in the GTFS zips on disk to portolan's OSM names (\"McDowell St CityLYNX\" → \"McDowell Street\"), and move bus stops onto their poles. The GTFS importer already does this for every feed it downloads; this catches up feeds that haven't changed upstream since.",
+    category: 'transit',
+    danger: 'caution',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bun', args: ['run', 'import/apply-portolan-stop-names.ts'] },
+    params: [
+      {
+        name: 'feed-ids',
+        label: 'Feed ids',
+        type: 'string',
+        apply: 'flag',
+        description: 'Comma-separated feed ids or onestop ids. Empty means every feed.',
+      },
+      {
+        name: 'dry-run',
+        label: 'Dry run',
+        type: 'boolean',
+        apply: 'flag',
+        default: false,
+        description: 'List what would be renamed without writing anything.',
+      },
+    ],
+    source: 'import/apply-portolan-stop-names.ts',
+    notes: 'Rewrites only stops.txt and the matching gtfs_stops rows, then marks the feeds motis_pending; the next Check for GTFS Updates (or Rebuild MOTIS) publishes them. A stop the agency has renamed or moved since portolan built keeps the agency\'s version.',
+  },
+  {
     id: 'search-intersections',
     name: 'Generate Intersections',
     description: 'Find points where differently-named roads cross and insert synthetic intersection rows for search.',
