@@ -10,6 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.78] - 2026-12-17
+
+### Fixed
+
+* Stops keep portolan's OSM names ("McDowell Street", not "McDowell St CityLYNX") through every GTFS import. Check for GTFS Updates used to replace them with the raw Transitland download whenever a feed changed. A stop the agency has renamed or moved since portolan built keeps the agency's version.
+
+### Added
+
+* **Apply Portolan Stop Names** (`import/apply-portolan-stop-names.ts`) applies those names to the GTFS zips already on disk and to `gtfs_stops`, then marks the feeds for the next MOTIS rebuild.
+
 ## [0.10.77] - 2026-12-14
 
 ### Fixed
