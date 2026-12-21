@@ -443,6 +443,29 @@ function osm2pgsql.process_node(object)
     })
 end
 
+-- A closed `highway` way is a loop you travel round (a roundabout, a path
+-- circling a lawn, a cul-de-sac bulb), not a surface, unless it says `area=yes`.
+-- The few highway values that are places rather than ways are areas when
+-- closed, and so is a way some other tag makes an area: a room indoors, a
+-- building, a car park mapped on its own service road.
+-- import/backfill-highway-loops.sql mirrors this for an existing database.
+local HIGHWAY_AREA_VALUES = {
+    services = true, rest_area = true, escape = true, elevator = true, platform = true,
+}
+local AREA_KEYS = {
+    'building', 'building:part', 'indoor', 'landuse', 'leisure', 'amenity',
+    'natural', 'man_made', 'tourism', 'shop',
+}
+
+local function is_highway_loop(tags)
+    local highway = tags['highway']
+    if not highway or HIGHWAY_AREA_VALUES[highway] or tags['area'] == 'yes' then return false end
+    for _, key in ipairs(AREA_KEYS) do
+        if tags[key] then return false end
+    end
+    return true
+end
+
 function osm2pgsql.process_way(object)
     if not next(object.tags) then return end
 
@@ -451,7 +474,7 @@ function osm2pgsql.process_way(object)
     local tags = clean_tags(object.tags)
     if not next(tags) then return end
 
-    if object.is_closed and tags['area'] ~= 'no' then
+    if object.is_closed and tags['area'] ~= 'no' and not is_highway_loop(tags) then
         -- Closed way = area (building, park, etc.)
         local polygon = object:as_polygon()
         if polygon:is_null() then return end
@@ -469,7 +492,7 @@ function osm2pgsql.process_way(object)
             admin_level = get_admin_level(tags),
         })
     else
-        -- Open way = line (road, river, path, etc.)
+        -- Open way, or a highway loop = line (road, river, path, etc.)
         local linestring = object:as_linestring()
         if linestring:is_null() then return end
         local centroid = linestring:centroid()

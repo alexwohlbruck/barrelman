@@ -11,7 +11,7 @@ const truthy = (v: string | null) => v !== null && !['no', 'false', '0'].include
 
 export type WayRow = { id?: string | number; highway: string | null; railway: string | null; tunnel: string | null; bridge: string | null; ford: string | null; layer: string | null; coords: number[][] }
 
-// A closed way is stored as an area, but unless it is tagged area=yes the basemap draws it as a line, as a roundabout or a loop in a garage.
+// A roundabout or a loop in a garage is a line, but a database imported before the highway-loop rule still holds a closed way as an area unless it is tagged area=yes.
 export const wayColumns = (sql: Sql) => sql`
   g.osm_id AS id, g.tags->>'highway' AS highway, g.tags->>'railway' AS railway, g.tags->>'tunnel' AS tunnel, g.tags->>'bridge' AS bridge,
   g.tags->>'ford' AS ford, g.tags->>'layer' AS layer,
