@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* `GET /building` returns the building at a point, unnamed ones included, with its footprint and whether it stands detached from its neighbours.
+
 ## [0.10.77] - 2026-12-14
 
 ### Fixed

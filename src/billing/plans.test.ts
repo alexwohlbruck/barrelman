@@ -66,6 +66,7 @@ describe('groupForPath', () => {
     ['/place/node/123', 'places'],
     ['/brands?q=star', 'places'],
     ['/contains?lat=1&lng=2', 'spatial'],
+    ['/building?lat=1&lng=2', 'spatial'],
     ['/children?id=node/1', 'spatial'],
     ['/geocode/reverse', 'geocode'],
     ['/tiles/pois/12/1/2', 'tiles'],
