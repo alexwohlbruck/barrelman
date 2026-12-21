@@ -7,6 +7,7 @@ import { searchRoutes } from './routes/search'
 import { brandsRoutes, brandLogoRoutes } from './routes/brands'
 import { mapAssetRoutes } from './routes/map-assets'
 import { containsRoutes } from './routes/contains'
+import { buildingRoutes } from './routes/building'
 import { childrenRoutes } from './routes/children'
 import { placeRoutes } from './routes/place'
 import { placeMatchRoutes } from './routes/place-matches'
@@ -186,6 +187,7 @@ const app = new Elysia()
   .use(brandsRoutes)
   .use(brandLogoRoutes)
   .use(containsRoutes)
+  .use(buildingRoutes)
   .use(childrenRoutes)
   .use(placeRoutes)
   .use(placeMatchRoutes)

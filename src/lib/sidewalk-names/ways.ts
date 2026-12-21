@@ -36,8 +36,9 @@ export function taggedStreet(tags: { sidepathOf?: string | null; streetName?: st
 
 /**
  * Pedestrian ways that can be named: unnamed footways, paths and cycleways,
- * not crossings or islands. A closed one is stored as an area unless tagged
- * area=yes, a plaza.
+ * not crossings or islands. A closed one is a line too, though a database
+ * imported before the highway-loop rule still holds it as an area; tagged
+ * area=yes it is a plaza.
  */
 export const PEDESTRIAN_PREDICATE = `g.tags->>'highway' IN ('footway', 'path', 'cycleway')
   AND COALESCE(g.tags->>'name', '') = ''

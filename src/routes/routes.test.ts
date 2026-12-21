@@ -19,6 +19,7 @@ import { createHealthRoutes }   from './health'
 import { healthFixture }        from '../services/health.fixture'
 import { createSearchRoutes }   from './search'
 import { createContainsRoutes } from './contains'
+import { createBuildingRoutes } from './building'
 import { createChildrenRoutes } from './children'
 import { createPlaceRoutes }    from './place'
 import { createGeocodeRoutes }  from './geocode'
@@ -29,6 +30,7 @@ const mockCheckHealth      = mock(async () => healthFixture())
 const mockSearchPlaces     = mock(async () => [] as any[])
 const mockFindContaining   = mock(async () => [] as any[])
 const mockFindChildren     = mock(async () => [] as any[])
+const mockFindBuildingAt   = mock(async () => null as any)
 const mockGetPlace         = mock(async () => null as any)
 const mockGetPlaceReviews  = mock(async () => null as any)
 const mockReverseGeocode   = mock(async () => ({ address: {}, hierarchy: [] }))
@@ -42,6 +44,7 @@ function makeApp() {
     .use(createSearchRoutes({ searchPlaces: mockSearchPlaces }))
     .use(createContainsRoutes({ findContainingAreas: mockFindContaining }))
     .use(createChildrenRoutes({ findChildren: mockFindChildren }))
+    .use(createBuildingRoutes({ findBuildingAt: mockFindBuildingAt }))
     .use(createPlaceRoutes({ getPlace: mockGetPlace, getPlaceReviews: mockGetPlaceReviews }))
     .use(createGeocodeRoutes({
       reverseGeocode: mockReverseGeocode,
@@ -82,6 +85,7 @@ beforeEach(() => {
   mockSearchPlaces.mockReset()
   mockFindContaining.mockReset()
   mockFindChildren.mockReset()
+  mockFindBuildingAt.mockReset()
   mockGetPlace.mockReset()
   mockGetPlaceReviews.mockReset()
   mockGetPlaceReviews.mockImplementation(async () => null)
@@ -278,6 +282,24 @@ describe('GET /contains', () => {
     const app = makeApp()
     await app.handle(get('/contains?lat=36.2&lng=-81.6&exclude=relation/178973'))
     expect(captured.exclude).toBe('relation/178973')
+  })
+})
+
+// ── GET /building ─────────────────────────────────────────────────────────────
+
+describe('GET /building', () => {
+  test('returns the building at the point', async () => {
+    mockFindBuildingAt.mockImplementation(async () => ({ id: 'way/1', tags: { building: 'house' }, area_m2: 180, distance_m: 0, detached: true }))
+    const res = await makeApp().handle(get('/building?lat=35.0&lng=-80.6'))
+    expect(res.status).toBe(200)
+    expect((await json(res)).detached).toBe(true)
+  })
+
+  test('clamps the radius', async () => {
+    let captured: any
+    mockFindBuildingAt.mockImplementation(async (p: any) => { captured = p; return null })
+    await makeApp().handle(get('/building?lat=35.0&lng=-80.6&radius=5000'))
+    expect(captured).toEqual({ lat: 35, lng: -80.6, radiusM: 100 })
   })
 })
 
