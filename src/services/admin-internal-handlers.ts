@@ -117,5 +117,6 @@ export const INTERNAL_HANDLERS: Record<string, (log: LogFn) => Promise<void>> = 
   'sql:build-state-parts.sql': (log) => runSqlFile(log, 'build-state-parts.sql'),
   'sql:generate-intersections.sql': (log) => runSqlFile(log, 'generate-intersections.sql'),
   'sql:backfill-power-outlets.sql': (log) => runSqlFile(log, 'backfill-power-outlets.sql'),
+  'sql:backfill-highway-loops.sql': (log) => runSqlFile(log, 'backfill-highway-loops.sql'),
   'sql:queue-bridge-decks-ele.sql': (log) => runSqlFile(log, 'queue-bridge-decks-ele.sql'),
 }
