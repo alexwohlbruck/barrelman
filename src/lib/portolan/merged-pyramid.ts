@@ -141,9 +141,12 @@ function planLive(tilesDir: string): { index: IndexEntry[]; plan: MergePlan } {
   return { index, plan: planMerge(index, feed => readJson<{ modes?: unknown }>(join(tilesDir, feed, 'style.json'))?.modes) }
 }
 
+// Whole milliseconds: a merge is stamped with a JS Date, which has no finer
+// resolution, so a member written in the same millisecond the merge started
+// would otherwise read as newer than the merge that already took it in.
 const mtime = (path: string) => {
   try {
-    return statSync(path).mtimeMs
+    return Math.floor(statSync(path).mtimeMs)
   } catch {
     return undefined
   }

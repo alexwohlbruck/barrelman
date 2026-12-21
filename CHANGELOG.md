@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.79] - 2026-12-20
+
 ### Added
 
 * `GET /building` returns the building at a point, unnamed ones included, with its footprint and whether it stands detached from its neighbours.
@@ -17,6 +19,18 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * **Closed roads and paths are lines again.** The OSM import stored every closed way as a polygon, so a path circling a lawn, a roundabout or a cul-de-sac bulb was invisible to anything looking for the nearest road or path. Benches around such a path turned their backs on it and faced a pavement farther off. A closed `highway` way is now a line unless it says `area=yes`, is a rest area, services, escape lane, lift or platform, or carries another tag that makes it an area. Closed cycleways reach `bicycle_ways` too. Imports and OSM updates apply the rule from now on. For an existing database, run **Backfill Highway Loops** and then **Refresh Street Furniture**. The backfill cannot tell which way a loop was drawn, so one mapped clockwise stays reversed until an update or reimport rewrites it.
+
+## [0.10.78] - 2026-12-17
+
+### Fixed
+
+* Stops keep portolan's OSM names ("McDowell Street", not "McDowell St CityLYNX") through every GTFS import. Check for GTFS Updates used to replace them with the raw Transitland download whenever a feed changed. A stop the agency has renamed or moved since portolan built keeps the agency's version.
+
+* Merge Transit Tiles no longer reports a pyramid stale right after merging it when a member was written in the same millisecond the merge started.
+
+### Added
+
+* **Apply Portolan Stop Names** (`import/apply-portolan-stop-names.ts`) applies those names to the GTFS zips already on disk and to `gtfs_stops`, then marks the feeds for the next MOTIS rebuild.
 
 ## [0.10.77] - 2026-12-14
 
