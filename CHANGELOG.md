@@ -10,6 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.79] - 2026-12-20
+
+### Added
+
+* `GET /building` returns the building at a point, unnamed ones included, with its footprint and whether it stands detached from its neighbours.
+
+### Fixed
+
+* **Closed roads and paths are lines again.** The OSM import stored every closed way as a polygon, so a path circling a lawn, a roundabout or a cul-de-sac bulb was invisible to anything looking for the nearest road or path. Benches around such a path turned their backs on it and faced a pavement farther off. A closed `highway` way is now a line unless it says `area=yes`, is a rest area, services, escape lane, lift or platform, or carries another tag that makes it an area. Closed cycleways reach `bicycle_ways` too. Imports and OSM updates apply the rule from now on. For an existing database, run **Backfill Highway Loops** and then **Refresh Street Furniture**. The backfill cannot tell which way a loop was drawn, so one mapped clockwise stays reversed until an update or reimport rewrites it.
+
 ## [0.10.78] - 2026-12-17
 
 ### Fixed

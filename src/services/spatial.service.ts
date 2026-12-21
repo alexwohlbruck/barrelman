@@ -173,3 +173,65 @@ export async function findChildren({
   spatialCache.set(cacheKey, rows)
   return rows
 }
+
+/** Outbuildings stand beside a house without making it any less detached. */
+const OUTBUILDINGS = ['shed', 'garage', 'garages', 'carport', 'roof', 'greenhouse', 'hut']
+const DEFAULT_BUILDING_RADIUS_M = 15
+/** Buildings closer than this share a wall, as row houses and attached blocks do. */
+const ATTACHED_GAP_M = 1
+
+export interface BuildingAtParams {
+  lat: number
+  lng: number
+  radiusM?: number
+}
+
+export interface BuildingAt {
+  id: string
+  tags: Record<string, string>
+  area_m2: number | null
+  distance_m: number
+  detached: boolean
+}
+
+export async function findBuildingAt({
+  lat,
+  lng,
+  radiusM = DEFAULT_BUILDING_RADIUS_M,
+}: BuildingAtParams): Promise<BuildingAt | null> {
+  const cacheKey = `building:${lat}:${lng}:${radiusM}`
+  const cached = spatialCache.get(cacheKey)
+  if (cached) return cached.building
+
+  const point = sql`ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)`
+  // Widened past radiusM so longitude still covers it far from the equator.
+  const searchDeg = (radiusM / 111_000) * 3
+  const outbuildings = sql.join(OUTBUILDINGS.map((b) => sql`${b}`), sql`, `)
+  const results = await db.execute(sql`
+    SELECT * FROM (
+      SELECT b.id, b.tags, b.area_m2,
+        ST_Distance(b.geom::geography, ${point}::geography) AS distance_m,
+        NOT EXISTS (
+          SELECT 1 FROM geo_places o
+          WHERE o.geom && ST_Expand(b.geom, ${(ATTACHED_GAP_M / 111_000) * 3})
+            AND o.id <> b.id
+            AND o.geom_type = 'area'
+            AND o.tags ? 'building'
+            AND o.tags->>'building' NOT IN (${outbuildings})
+            AND ST_DWithin(o.geom::geography, b.geom::geography, ${ATTACHED_GAP_M})
+        ) AS detached
+      FROM geo_places b
+      WHERE b.geom && ST_Expand(${point}, ${searchDeg})
+        AND b.geom_type = 'area'
+        AND b.tags ? 'building'
+        AND b.tags->>'building:part' IS NULL
+      ORDER BY b.geom <-> ${point}
+      LIMIT 1
+    ) nearest
+    WHERE distance_m <= ${radiusM}
+  `)
+  const [row] = Array.from(results as any[])
+  const building = row ? { ...row, distance_m: Number(row.distance_m) } : null
+  spatialCache.set(cacheKey, { building })
+  return building
+}

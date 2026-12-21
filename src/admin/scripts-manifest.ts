@@ -457,6 +457,20 @@ export const SCRIPTS: ScriptDef[] = [
       'Refreshes concurrently, so furniture keeps serving the old rows until the new ones are ready. Runs after every OSM update. Fastest once the "Map Detail Indexes" task has built the highway index it searches.',
   },
   {
+    id: 'osm-highway-loops',
+    name: 'Backfill Highway Loops',
+    description:
+      'Turn closed roads and paths (a roundabout, a path circling a lawn, a cul-de-sac bulb) from polygons into lines, as the import now stores them. Until then street furniture beside one faces some other way.',
+    category: 'osm',
+    danger: 'caution',
+    longRunning: true,
+    confirm: true,
+    exec: { kind: 'internal', handler: 'sql:backfill-highway-loops.sql' },
+    source: 'import/backfill-highway-loops.sql',
+    notes:
+      'Run once on a database imported before closed roads were stored as lines, then Refresh Street Furniture. Imports and replication keep it current after that. A polygon does not remember which way its way was drawn, so a loop mapped clockwise comes out anticlockwise until an OSM update or a reimport rewrites it. One full scan of geo_places. Idempotent.',
+  },
+  {
     id: 'osm-sport-pitches',
     name: 'Refresh Sport Pitches',
     description:
