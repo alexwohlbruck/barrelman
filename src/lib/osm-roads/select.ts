@@ -1,0 +1,82 @@
+/**
+ * Which OSM ways are roads for `osm_roads`, and whether one comes near a box.
+ *
+ * The same rules as the query in osm-roads.service.ts, for ways read from a
+ * file rather than the database, and as import/osm2pgsql.lua for what counts
+ * as an area.
+ */
+import type { RawTags } from './tags'
+
+export const MOTOR = [
+  'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
+  'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service', 'road', 'busway',
+]
+export const FAST = MOTOR.slice(0, 4)
+
+const motor = new Set(MOTOR)
+const fast = new Set(FAST)
+const FOOTWAYS = new Set(['sidewalk', 'crossing', 'traffic_island'])
+const PATHS = new Set(['sidewalk', 'crossing'])
+const AREA_KEYS = [
+  'building', 'building:part', 'indoor', 'landuse', 'leisure', 'amenity', 'natural', 'man_made', 'tourism', 'shop',
+]
+
+/** `fast` roads reach further into neighbouring tiles than the rest. */
+export type RoadReach = 'near' | 'fast'
+
+export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReach | null {
+  const highway = tags.highway
+  const isMotor = highway !== undefined && motor.has(highway)
+  if (isArea(tags, closed)) {
+    const wanted = tags.amenity === 'parking' || 'area:highway' in tags || (isMotor && (tags.area ?? 'no') === 'no')
+    return wanted ? 'near' : null
+  }
+  if (highway === undefined) return null
+  if (fast.has(highway)) return 'fast'
+  const wanted =
+    isMotor || highway === 'cycleway' || FOOTWAYS.has(tags.footway) || PATHS.has(tags.path) || tags.cycleway === 'crossing'
+  return wanted ? 'near' : null
+}
+
+/** A closed way is a surface, except a road that only loops back to where it began. */
+export function isArea(tags: NonNullable<RawTags>, closed: boolean): boolean {
+  if (!closed || tags.area === 'no') return false
+  return !tags.highway || tags.area === 'yes' || AREA_KEYS.some((key) => key in tags)
+}
+
+export type Box = readonly [west: number, south: number, east: number, north: number]
+
+/** Does a line (or the outline and inside of an area) touch the box? Any one unit for both. */
+export function touches(lng: ArrayLike<number>, lat: ArrayLike<number>, area: boolean, box: Box): boolean {
+  const [west, south, east, north] = box
+  const last = lng.length - 1
+  for (let i = 0; i <= last; i++) {
+    if (lng[i] >= west && lng[i] <= east && lat[i] >= south && lat[i] <= north) return true
+  }
+  for (let i = 0; i < last; i++) {
+    if (crosses(lng[i], lat[i], lng[i + 1], lat[i + 1], box)) return true
+  }
+  // Nothing of the outline is in the box, so the area holds all of it or none.
+  return area && contains(lng, lat, west, south)
+}
+
+/** Clip a segment against the four sides, Liang and Barsky's way. */
+function crosses(ax: number, ay: number, bx: number, by: number, [west, south, east, north]: Box): boolean {
+  let [from, to] = [0, 1]
+  const [dx, dy] = [bx - ax, by - ay]
+  for (const [step, room] of [[-dx, ax - west], [dx, east - ax], [-dy, ay - south], [dy, north - ay]]) {
+    if (step === 0) {
+      if (room < 0) return false
+    } else if (step < 0) from = Math.max(from, room / step)
+    else to = Math.min(to, room / step)
+  }
+  return from <= to
+}
+
+function contains(lng: ArrayLike<number>, lat: ArrayLike<number>, x: number, y: number): boolean {
+  let inside = false
+  for (let i = 0, j = lng.length - 1; i < lng.length; j = i++) {
+    if (lat[i] > y !== lat[j] > y && x < ((lng[j] - lng[i]) * (y - lat[i])) / (lat[j] - lat[i]) + lng[i]) inside = !inside
+  }
+  return inside
+}

@@ -1,13 +1,17 @@
-/** A reader for `osm_roads` tiles, written from the format's documentation, for tests. */
+/** A reader for `osm_roads` tiles. See format.ts for the layout. */
 export function decodeRoadTile(bytes: Uint8Array) {
   let at = 0
+  const byte = () => {
+    if (at >= bytes.length) throw new RangeError('road tile ends early')
+    return bytes[at++]
+  }
   const uint = () => {
     let value = 0
     let scale = 1
     for (;;) {
-      const byte = bytes[at++]
-      value += (byte & 0x7f) * scale
-      if (byte < 0x80) return value
+      const next = byte()
+      value += (next & 0x7f) * scale
+      if (next < 0x80) return value
       scale *= 0x80
     }
   }
@@ -15,20 +19,33 @@ export function decodeRoadTile(bytes: Uint8Array) {
     const raw = uint()
     return raw % 2 ? -(raw + 1) / 2 : raw / 2
   }
-  const list = <T>(read: () => T): T[] => Array.from({ length: uint() }, read)
+  const list = <T>(read: () => T): T[] => {
+    const out: T[] = []
+    for (let left = uint(); left > 0; left--) out.push(read())
+    return out
+  }
 
-  const magic = new TextDecoder().decode(bytes.subarray(0, 4))
+  const text = new TextDecoder()
+  const magic = text.decode(bytes.subarray(0, 4))
+  if (magic !== 'OSMR') throw new RangeError('not a road tile')
   at = 4
-  const version = bytes[at++]
+  const version = byte()
   const headerEnd = uint() + at
   const [z, x, y, margin, fastMargin] = [uint(), uint(), uint(), uint(), uint()]
   at = headerEnd
   const strings = list(() => {
     const length = uint()
     at += length
-    return new TextDecoder().decode(bytes.subarray(at - length, at))
+    return text.decode(bytes.subarray(at - length, at))
   })
-  const tags = () => Object.fromEntries(list(() => [strings[uint()], strings[uint()]]))
+  const tags = () => {
+    const out: Record<string, string> = {}
+    for (let left = uint(); left > 0; left--) {
+      const key = strings[uint()]
+      out[key] = strings[uint()]
+    }
+    return out
+  }
 
   let [id, lat, lng] = [0, 0, 0]
   const nodes = list(() => ({ id: (id += uint()), lat: (lat += sint()), lng: (lng += sint()), tags: {} as Record<string, string> }))

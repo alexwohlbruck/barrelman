@@ -12,6 +12,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
+
+### Added
+
 * `GET /tiles/osm_roads/15/{x}/{y}` returns the raw OpenStreetMap roads, cycleways, mapped sidewalks, crossings and parking outlines around a tile, with their node ids, exact coordinates and street tags, for clients that generate their own street geometry. It is a compact binary format described in the API reference, not a vector tile. It is read live from osm2pgsql's own tables, so there is no import step and nothing to run. At most four are read at once, so it cannot crowd out search, and finished tiles are kept in memory for an hour (64 MB at most). An import that keeps its nodes in a flat file cannot serve it and answers `501`.
 
 ## [0.10.79] - 2026-12-20
