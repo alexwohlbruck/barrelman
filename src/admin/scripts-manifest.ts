@@ -662,6 +662,7 @@ export const SCRIPTS: ScriptDef[] = [
     category: 'osm',
     danger: 'safe',
     longRunning: true,
+    confirm: false,
     exclusive: true,
     exec: { kind: 'process', command: 'bun', args: ['run', 'scripts/build-osm-roads.ts'] },
     source: 'scripts/build-osm-roads.ts',
