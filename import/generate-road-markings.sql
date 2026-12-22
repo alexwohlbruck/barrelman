@@ -2013,12 +2013,12 @@ WHERE side.present AND d IS NOT NULL;
 -- before, and `run` metres of way behind.
 CREATE OR REPLACE FUNCTION pg_temp.road_legs(at geometry)
 RETURNS TABLE (osm_id bigint, dir int, s float8, pt geometry, tx float8, ty float8, kerb float8, lanes int,
-               all_lanes int, run float8, flip boolean)
+               all_lanes int, run float8, flip boolean, bridge boolean)
 LANGUAGE sql STABLE AS $$
   SELECT r.osm_id, l.dir, r.s, ST_ClosestPoint(r.g, at), l.dir * d.u[1], l.dir * d.u[2],
          CASE WHEN l.dir = 1 THEN -1 ELSE 1 END * (k.now + (k.was - k.now) * (1 - road_smoothstep(least(1, f.f * r.len_m / nullif(r.ease, 0))))),
          CASE WHEN l.dir = 1 THEN r.fwd ELSE r.bwd END, r.fwd + r.bwd + r.both_ways,
-         CASE WHEN l.dir = 1 THEN f.f ELSE 1 - f.f END * ST_Length(r.g) / r.s, r.flip
+         CASE WHEN l.dir = 1 THEN f.f ELSE 1 - f.f END * ST_Length(r.g) / r.s, r.flip, r.bridge
   FROM _rm_roads r
   CROSS JOIN LATERAL (SELECT ST_LineLocatePoint(r.g, at) as f) f
   CROSS JOIN LATERAL (SELECT road_dir(r.g, f.f, 3 * r.s) as u) d
@@ -2026,7 +2026,8 @@ LANGUAGE sql STABLE AS $$
   CROSS JOIN LATERAL (SELECT CASE WHEN l.dir = 1 THEN r.kerb_r ELSE r.kerb_l END as now,
                              CASE WHEN l.dir = 1 THEN COALESCE(r.prev_kerb_r, r.kerb_r) ELSE COALESCE(r.prev_kerb_l, r.kerb_l) END as was) k
   -- A constant reach, so the lookup stays an index probe: no road's `s` is 4.
-  WHERE r.g && ST_Expand(at, 4) AND ST_DWithin(r.g, at, r.s) AND NOT r.bridge AND d.u IS NOT NULL
+  -- A bridge counts only where the point is a node of its own, not one it passes over.
+  WHERE r.g && ST_Expand(at, 4) AND ST_DWithin(r.g, at, CASE WHEN r.bridge THEN 0.02 ELSE 1 END * r.s) AND d.u IS NOT NULL
     AND CASE WHEN l.dir = 1 THEN r.fwd > 0 AND f.f > 0.001 ELSE r.bwd > 0 AND f.f < 0.999 END
 $$;
 
@@ -2064,9 +2065,10 @@ CREATE INDEX ON _rm_signalled USING gist (p);
 
 -- A mast on the far right corner of every approach, past the road it
 -- crosses, as in US practice. Where the approach goes on to cross the other
--- carriageway of a divided road, its mast stands past that one instead.
+-- carriageway of a divided road, its mast stands past that one instead. One on
+-- a bridge has a name of its own, so only a client that draws the deck stands it.
 INSERT INTO road_glyphs_next (glyph, direction, bridge, geom)
-SELECT 'signal-' || least(l.lanes, 4), ((round(degrees(atan2(l.tx, l.ty)))::int % 360) + 360) % 360, false,
+SELECT CASE WHEN l.bridge THEN 'bridge-signal-' ELSE 'signal-' END || least(l.lanes, 4), ((round(degrees(atan2(l.tx, l.ty)))::int % 360) + 360) % 360, l.bridge,
        ST_Transform(pg_temp.road_leg_at(l.pt, l.tx, l.ty, l.s, COALESCE(a.cross_w, 0) / 2 / greatest(COALESCE(a.sine, 1), 0.5) + 1.5, l.kerb + 1), 4326)
 FROM _rm_signalled n
 CROSS JOIN LATERAL pg_temp.road_legs(n.p) l
@@ -2085,7 +2087,7 @@ WHERE (l.run >= 20 OR EXISTS (
 -- A signal between junctions stands just past its node, for the way its
 -- direction names (`forward` is along the way as mapped), else both ways.
 INSERT INTO road_glyphs_next (glyph, direction, bridge, geom)
-SELECT 'signal-' || least(l.lanes, 4), ((round(degrees(atan2(l.tx, l.ty)))::int % 360) + 360) % 360, false,
+SELECT CASE WHEN l.bridge THEN 'bridge-signal-' ELSE 'signal-' END || least(l.lanes, 4), ((round(degrees(atan2(l.tx, l.ty)))::int % 360) + 360) % 360, l.bridge,
        ST_Transform(pg_temp.road_leg_at(l.pt, l.tx, l.ty, l.s, 4, l.kerb + 1), 4326)
 FROM _rm_vehicle_signals c
 CROSS JOIN LATERAL pg_temp.road_legs(c.g) l
@@ -2147,20 +2149,20 @@ CROSS JOIN LATERAL (
     FROM _rm_rails r WHERE r.g && ST_Expand(c.g, 50 * l.s)
   ) f WHERE NOT ST_IsEmpty(free)
 ) clear
-WHERE l.lanes IS NOT NULL
+WHERE l.lanes IS NOT NULL AND NOT l.bridge
 ORDER BY c.cluster, l.osm_id, l.dir, side.sign, CASE WHEN side.sign = -1 THEN l.run ELSE -l.run END;
 
 -- Gear placed on the asphalt, by a corner's rounded kerb or a road wider
 -- than its tags say, steps out to its right until it stands clear, or goes.
 WITH placed AS (
-  SELECT g.fid, ST_Transform(g.geom, 3857) as p, radians(g.direction) as b, 1 / cos(radians(ST_Y(g.geom))) as s
+  SELECT g.fid, g.bridge, ST_Transform(g.geom, 3857) as p, radians(g.direction) as b, 1 / cos(radians(ST_Y(g.geom))) as s
   FROM road_glyphs_next g
   WHERE g.glyph NOT LIKE 'road-%' AND g.glyph <> 'traffic-signals'
-    AND EXISTS (SELECT 1 FROM road_surfaces_next r WHERE r.kind IS NULL AND NOT r.bridge AND r.geom && g.geom AND ST_Intersects(r.geom, g.geom))
+    AND EXISTS (SELECT 1 FROM road_surfaces_next r WHERE r.kind IS NULL AND r.bridge = g.bridge AND r.geom && g.geom AND ST_Intersects(r.geom, g.geom))
 ), moved AS (
   SELECT p.*, (SELECT min(m) FROM generate_series(0.5, 15, 0.5) m
                WHERE NOT EXISTS (SELECT 1 FROM road_surfaces_next r
-                                 WHERE r.kind IS NULL AND NOT r.bridge AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_MakePoint(
+                                 WHERE r.kind IS NULL AND r.bridge = p.bridge AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_MakePoint(
                                    ST_X(p.p) + cos(p.b) * m * p.s, ST_Y(p.p) - sin(p.b) * m * p.s), 3857), 4326)))) as m
   FROM placed p
 ), stepped AS (
