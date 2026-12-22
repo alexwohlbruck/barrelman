@@ -80,6 +80,15 @@ Where an instance has built them, `/tiles/contours.json` serves contour lines
 in metres (`contour`) and feet (`contour_ft`) from z10, each with its height
 `ele` and `idx` set on index lines. It owes the Mapterhorn credit alone.
 
+## Raw roads
+
+`/tiles/osm_roads/15/{x}/{y}` serves the OpenStreetMap ways and nodes behind the
+streets, for a renderer that builds carriageways, lanes and junctions itself. It
+is not a vector tile and has no TileJSON, so MapLibre cannot read it. Each tile
+also holds the roads up to 250 m past its edges, so two neighbours can generate
+the same geometry along the edge they share. The [API reference](/api/tiles)
+describes the format. It owes the OpenStreetMap credit.
+
 ## Style licence
 
 `basemap.json` is based on [OSM Bright](https://github.com/openmaptiles/osm-bright-gl-style)
