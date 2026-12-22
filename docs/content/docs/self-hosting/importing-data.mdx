@@ -501,6 +501,9 @@ it into place in one step:
 bun run scripts/build-osm-roads.ts --pbf region.osm.pbf --out osm-roads.osmr
 ```
 
+Add `--date 2026-12-21T21:21:00Z` for extracts joined with `osmium merge`, which
+drops the date of the data.
+
 The file is OpenStreetMap data under the
 [ODbL](https://opendatacommons.org/licenses/odbl/). It holds the roads unchanged
 and carries the licence, the credit and the date of the data. Anyone you give the

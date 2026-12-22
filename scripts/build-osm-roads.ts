@@ -26,6 +26,8 @@ const { values: args } = parseArgs({
     out: { type: 'string', default: process.env.OSM_ROADS_FILE || '/data/osm-roads.osmr' },
     /** osmium's store of node positions. `sparse_file_array,<path>` uses disk in place of memory. */
     index: { type: 'string', default: process.env.OSM_ROADS_INDEX || 'flex_mem' },
+    /** When the data was current, for an extract that no longer says, such as a merged one. */
+    date: { type: 'string' },
   },
 })
 
@@ -267,7 +269,7 @@ async function osmDate(pbf: string): Promise<string | null> {
 async function main() {
   const { pbf, out, index } = args
   if (!existsSync(pbf)) throw new Error(`${pbf} not found`)
-  const date = await osmDate(pbf)
+  const date = args.date ?? (await osmDate(pbf))
   log(`reading ${pbf}, OSM data of ${date ?? 'unknown date'}`)
 
   const buckets = new Buckets(`${out}.tmp`)
