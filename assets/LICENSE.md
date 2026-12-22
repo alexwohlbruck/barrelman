@@ -1,7 +1,7 @@
 # Vendored map assets
 
 Served by `/fonts` and `/sprites` (`src/routes/map-assets.ts`) for the styles
-in `src/styles/`. Baked into the image by the Dockerfile's `COPY . .`.
+in `src/styles/`, and by `/tiles/objects/models` (`src/routes/object-models.ts`). Baked into the image by the Dockerfile's `COPY . .`.
 
 ## Fonts
 
@@ -32,3 +32,11 @@ licence text is in `fonts/LICENSE-OFL.txt`, copied from
 Renamed from `sprite*` to the style's name and otherwise unchanged. They are
 part of each style and under the same licences: code BSD-3-Clause, design
 CC-BY 4.0. Both licences are reproduced in `src/styles/LICENSE.md`.
+
+## Object models
+
+`objects/objects.<hash>.pack` holds the models of trees, street furniture,
+fences and other small objects from [Parchment](https://github.com/alexwohlbruck/parchment)
+(`web/public/models`), unchanged, under Parchment's licence, which is this
+repository's too. The hash is the first 12 hex digits of its SHA-256. To
+update it, replace the file with the newer one; there must be only one.
