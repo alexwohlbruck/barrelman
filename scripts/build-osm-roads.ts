@@ -24,8 +24,8 @@ const { values: args } = parseArgs({
   options: {
     pbf: { type: 'string', default: process.env.OSM_PBF_FILE || '/data/region.osm.pbf' },
     out: { type: 'string', default: process.env.OSM_ROADS_FILE || '/data/osm-roads.osmr' },
-    /** osmium's store of node positions. `sparse_file_array,<path>` uses disk in place of memory. */
-    index: { type: 'string', default: process.env.OSM_ROADS_INDEX || 'flex_mem' },
+    /** osmium's store of node positions: 16 bytes a node, some 4 GB for the US. `sparse_file_array,<path>` uses disk instead. */
+    index: { type: 'string', default: process.env.OSM_ROADS_INDEX || 'sparse_mmap_array' },
     /** When the data was current, for an extract that no longer says, such as a merged one. */
     date: { type: 'string' },
   },
@@ -334,8 +334,9 @@ async function main() {
         }
       }
     }
-    for (const [name, run] of [['tags-filter', filter], ['add-locations-to-ways', locate]] as const) {
-      if ((await run.exited) !== 0) throw new Error(`osmium ${name} failed`)
+    // When the second fails the first does too, for want of a reader.
+    for (const [name, run] of [['add-locations-to-ways', locate], ['tags-filter', filter]] as const) {
+      if ((await run.exited) !== 0) throw new Error(`osmium ${name} failed (${run.signalCode ?? run.exitCode})`)
     }
     if (!ways) throw new Error('no roads in the extract')
     log(`${ways} roads, ${tagged.count} marked nodes, ${missing} positions missing`)
