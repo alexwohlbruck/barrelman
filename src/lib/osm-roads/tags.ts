@@ -1,0 +1,52 @@
+/**
+ * Which raw OSM tags an `osm_roads` tile carries.
+ *
+ * The tile is for drawing the street itself (carriageway, lanes, kerbs, paint),
+ * so tags that say nothing about its shape are left out: names in other
+ * languages, TIGER and import bookkeeping, addresses. Values are never changed.
+ * Adding a key is not a format change; a reader looks keys up by name.
+ */
+
+const WAY_KEYS = new Set([
+  'access', 'amenity', 'area', 'area:highway', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay', 'busway',
+  'change', 'covered', 'crossing', 'cutting', 'cycleway', 'direction', 'divider', 'embankment', 'est_width', 'foot',
+  'footway', 'highway', 'incline', 'indoor', 'junction', 'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location',
+  'maxspeed', 'motor_vehicle', 'motorroad', 'name', 'narrow', 'oneway', 'overtaking', 'parking', 'path', 'placement',
+  'psv', 'ref', 'segregated', 'service', 'shoulder', 'sidewalk', 'smoothness', 'surface', 'surface:colour', 'tracktype',
+  'traffic_calming', 'tunnel', 'turn', 'verge', 'width',
+])
+
+const WAY_PREFIXES = [
+  'access:lanes', 'bicycle:lanes', 'bus:lanes', 'busway:', 'change:', 'crossing:', 'cycleway:', 'hgv:lanes', 'kerb:',
+  'lanes:', 'maxspeed:', 'motor_vehicle:lanes', 'oneway:', 'parking:', 'placement:', 'psv:lanes', 'shoulder:',
+  'sidewalk:', 'surface:lanes', 'traffic_signals:', 'turn:', 'vehicle:lanes', 'verge:', 'width:',
+]
+
+const NODE_KEYS = new Set([
+  'barrier', 'bus', 'button_operated', 'crossing', 'cycleway', 'direction', 'flashing_lights', 'footway', 'give_way',
+  'highway', 'junction', 'kerb', 'noexit', 'public_transport', 'railway', 'ref', 'stop', 'tactile_paving',
+  'traffic_calming', 'traffic_signals',
+])
+
+const NODE_PREFIXES = ['crossing:', 'kerb:', 'railway:', 'traffic_calming:', 'traffic_signals:']
+
+/** A node with only these says nothing by itself. */
+const NODE_QUALIFIERS = new Set(['bus', 'direction', 'ref'])
+
+export type RawTags = Record<string, string> | null | undefined
+
+function kept(tags: RawTags, keys: ReadonlySet<string>, prefixes: readonly string[]): [string, string][] {
+  if (!tags) return []
+  return Object.entries(tags)
+    .filter(([key]) => keys.has(key) || prefixes.some((prefix) => key.startsWith(prefix)))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/** The tags of a way that shape a street, sorted by key. */
+export const roadWayTags = (tags: RawTags) => kept(tags, WAY_KEYS, WAY_PREFIXES)
+
+/** The tags of a node that mark something on a road (signals, crossings, signs, kerbs), sorted by key. */
+export function roadNodeTags(tags: RawTags): [string, string][] {
+  const out = kept(tags, NODE_KEYS, NODE_PREFIXES)
+  return out.every(([key]) => NODE_QUALIFIERS.has(key)) ? [] : out
+}

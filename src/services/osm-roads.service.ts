@@ -1,0 +1,179 @@
+import { LRUCache } from 'lru-cache'
+import type { Sql } from 'postgres'
+import { connection } from '../db'
+import { encodeRoadTile, type RoadNode, type RoadWay } from '../lib/osm-roads/format'
+import { roadNodeTags, roadWayTags, type RawTags } from '../lib/osm-roads/tags'
+
+/** The one zoom these tiles are cut at: about a kilometre across at mid latitudes. */
+export const OSM_ROADS_ZOOM = 15
+
+/**
+ * How far past its edges a tile reaches, in metres. Two neighbours then see the
+ * same roads around the edge they share, so a client that generates streets
+ * from each gets the same kerbs, lanes and junctions on both sides.
+ */
+export const OSM_ROADS_MARGIN_M = 250
+
+/**
+ * The same for motorways and trunk roads. Their lanes are laid out over long
+ * stretches between junctions, so what happens half a mile on matters at the
+ * edge. There are few of them, so the wider net costs little.
+ */
+export const OSM_ROADS_FAST_MARGIN_M = 1000
+
+export type Bounds = readonly [west: number, south: number, east: number, north: number]
+
+/** A tile's bounds in degrees, grown by `margin` metres on every side. */
+export function tileBounds(z: number, x: number, y: number, margin = 0): Bounds {
+  const n = 2 ** z
+  const lng = (column: number) => (column / n) * 360 - 180
+  const lat = (row: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * row) / n))) * 180) / Math.PI
+  const [south, north] = [lat(y + 1), lat(y)]
+  const dLat = margin / 110_574
+  // Longitude degrees are shortest towards the pole, so the far edge sets the margin.
+  const widest = Math.min(89, Math.max(Math.abs(south), Math.abs(north)))
+  const dLng = margin / (111_320 * Math.cos((widest * Math.PI) / 180))
+  return [
+    Math.max(-180, lng(x) - dLng),
+    Math.max(-90, south - dLat),
+    Math.min(180, lng(x + 1) + dLng),
+    Math.min(90, north + dLat),
+  ]
+}
+
+export interface RoadRows {
+  ways: { id: number; nodes: number[]; tags: RawTags }[]
+  nodes: { id: number; lat: number; lng: number; tags: RawTags }[]
+}
+
+/** This instance's import kept no raw ways and nodes to serve. */
+export class RawOsmUnavailable extends Error {}
+
+const MOTOR = [
+  'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
+  'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service', 'road', 'busway',
+]
+const FAST = MOTOR.slice(0, 4)
+
+/** Postgres's code for a table that does not exist. */
+const UNDEFINED_TABLE = '42P01'
+
+/**
+ * Ways are found through geo_places' spatial indexes, then read whole from
+ * osm2pgsql's own middle tables: geo_places keeps neither node ids nor the tags
+ * of nodes that are not places. Nothing here is derived by an import step.
+ *
+ * Each branch matches a partial index (highway lines, parking areas); the last
+ * one, closed ways stored as areas, uses the plain spatial index.
+ */
+export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connection): Promise<RoadRows> {
+  const rows = await sql<{ kind: 'w' | 'n'; id: number; lat: number; lng: number; nodes: number[]; tags: RawTags }[]>`
+    WITH near AS MATERIALIZED (
+      SELECT ST_MakeEnvelope(${near[0]}::float8, ${near[1]}::float8, ${near[2]}::float8, ${near[3]}::float8, 4326) AS box
+    ), far AS MATERIALIZED (
+      SELECT ST_MakeEnvelope(${far[0]}::float8, ${far[1]}::float8, ${far[2]}::float8, ${far[3]}::float8, 4326) AS box
+    ), found AS MATERIALIZED (
+      SELECT g.osm_id FROM geo_places g, near
+      WHERE g.geom && near.box AND ST_Intersects(g.geom, near.box) AND g.osm_type = 'W'
+        AND g.geom_type = 'line' AND g.tags ? 'highway'
+        AND (g.tags->>'highway' = ANY(${MOTOR}) OR g.tags->>'highway' = 'cycleway'
+          OR g.tags->>'footway' IN ('sidewalk', 'crossing', 'traffic_island')
+          OR g.tags->>'path' IN ('sidewalk', 'crossing')
+          OR g.tags->>'cycleway' = 'crossing')
+      UNION
+      SELECT g.osm_id FROM geo_places g, far
+      WHERE g.geom && far.box AND ST_Intersects(g.geom, far.box) AND g.osm_type = 'W'
+        AND g.geom_type = 'line' AND g.tags ? 'highway' AND g.tags->>'highway' = ANY(${FAST})
+      UNION
+      SELECT g.osm_id FROM geo_places g, near
+      WHERE g.geom && near.box AND ST_Intersects(g.geom, near.box) AND g.osm_type = 'W'
+        AND g.geom_type = 'area' AND g.tags->>'amenity' = 'parking'
+      UNION
+      SELECT g.osm_id FROM geo_places g, near
+      WHERE g.geom && near.box AND ST_Intersects(g.geom, near.box) AND g.osm_type = 'W'
+        AND g.geom_type = 'area'
+        AND (g.tags ? 'area:highway'
+          OR (g.tags->>'highway' = ANY(${MOTOR}) AND COALESCE(g.tags->>'area', 'no') = 'no'))
+    ), ways AS MATERIALIZED (
+      SELECT w.id, w.nodes, w.tags FROM found JOIN planet_osm_ways w ON w.id = found.osm_id
+    ), refs AS (
+      SELECT DISTINCT unnest(nodes) AS id FROM ways
+    )
+    SELECT 'w' AS kind, id::float8 AS id, NULL::int AS lat, NULL::int AS lng, to_json(nodes) AS nodes, tags FROM ways
+    UNION ALL
+    SELECT 'n', n.id::float8, n.lat, n.lon, NULL, n.tags FROM refs JOIN planet_osm_nodes n USING (id)
+  `.catch((error) => {
+    if ((error as { code?: string }).code === UNDEFINED_TABLE) throw new RawOsmUnavailable()
+    throw error
+  })
+  const out: RoadRows = { ways: [], nodes: [] }
+  for (const { kind, id, lat, lng, nodes, tags } of rows) {
+    if (kind === 'w') out.ways.push({ id, nodes, tags })
+    else out.nodes.push({ id, lat, lng, tags })
+  }
+  // With --flat-nodes the coordinates live in a file Postgres cannot read.
+  if (out.ways.length && !out.nodes.length) throw new RawOsmUnavailable()
+  return out
+}
+
+const EMPTY = new Uint8Array(0)
+
+/** Build one tile from its rows. Empty when no road comes near it. */
+export function buildRoadTile(z: number, x: number, y: number, rows: RoadRows): Uint8Array {
+  const ways: RoadWay[] = rows.ways.map((way) => ({ ...way, tags: roadWayTags(way.tags) }))
+  const nodes: RoadNode[] = rows.nodes.map((node) => ({ ...node, tags: roadNodeTags(node.tags) }))
+  if (!ways.length) return EMPTY
+  return encodeRoadTile({ z, x, y, margin: OSM_ROADS_MARGIN_M, fastMargin: OSM_ROADS_FAST_MARGIN_M, nodes, ways })
+}
+
+/** Tiles read from the database at once. The rest wait, so a map opening cannot take the pool from search. */
+const MAX_READS = 4
+const CACHE_BYTES = 64 * 1024 * 1024
+/** Short beside the daily OSM update, long enough to carry a busy place. */
+const CACHE_TTL_MS = 60 * 60 * 1000
+
+export function createRoadTiles(
+  read: (near: Bounds, far: Bounds) => Promise<RoadRows> = readRoadRows,
+  maxReads = MAX_READS,
+) {
+  const cache = new LRUCache<string, Uint8Array>({
+    maxSize: CACHE_BYTES,
+    sizeCalculation: (tile) => tile.byteLength + 64,
+    ttl: CACHE_TTL_MS,
+  })
+  const building = new Map<string, Promise<Uint8Array>>()
+  const waiting: (() => void)[] = []
+  let reading = 0
+
+  async function build(z: number, x: number, y: number): Promise<Uint8Array> {
+    if (reading >= maxReads) await new Promise<void>((resolve) => waiting.push(resolve))
+    else reading++
+    try {
+      const rows = await read(tileBounds(z, x, y, OSM_ROADS_MARGIN_M), tileBounds(z, x, y, OSM_ROADS_FAST_MARGIN_M))
+      return buildRoadTile(z, x, y, rows)
+    } finally {
+      // Hand the slot straight to the next in line, or give it back.
+      const next = waiting.shift()
+      if (next) next()
+      else reading--
+    }
+  }
+
+  return async function roadTile(z: number, x: number, y: number): Promise<Uint8Array> {
+    const key = `${z}/${x}/${y}`
+    const hit = cache.get(key)
+    if (hit) return hit
+    const running = building.get(key)
+    if (running) return running
+    const work = build(z, x, y)
+      .then((tile) => {
+        cache.set(key, tile)
+        return tile
+      })
+      .finally(() => building.delete(key))
+    building.set(key, work)
+    return work
+  }
+}
+
+export const roadTile = createRoadTiles()
