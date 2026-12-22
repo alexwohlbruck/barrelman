@@ -150,6 +150,10 @@ def halved_chunk(at):
 
 # ── 3. Tiles ─────────────────────────────────────────────────────────────
 
+# Tiles with one class all over, as at sea and on the ice caps, are all alike.
+PLAIN = {}
+
+
 def tile(at):
     z, x, y = at
     last = z == MAX_ZOOM
@@ -157,12 +161,19 @@ def tile(at):
     rim = polygons.rim(least)
     side = SIDE + 2 * rim
     a = window(z, x * SIDE - rim, y * SIDE - rim, side, side)
+    low, high = int(a.min()), int(a.max())
+    plain = (z, high) if low == high else None
+    if plain in PLAIN:
+        return at, PLAIN[plain]
     # Clients overzoom the last tiles, perhaps past every other source of
     # water, so those carry their own and cover the open sea too.
     if not last and not a.any():
         return at, None
     body = polygons.build(a, least=least, tol=1.0, votes=2, water=last)[0]
-    return at, gzip.compress(body, 9, mtime=0) if body else None
+    out = gzip.compress(body, 9, mtime=0) if body else None
+    if plain:
+        PLAIN[plain] = out
+    return at, out
 
 
 def blocks(n, xs, ys):
