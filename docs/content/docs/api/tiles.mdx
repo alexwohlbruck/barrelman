@@ -16,6 +16,9 @@ _openapi:
       title: 3D landmark model
       url: '#3d-landmark-model'
     - depth: 2
+      title: Raw OpenStreetMap roads
+      url: '#raw-openstreetmap-roads'
+    - depth: 2
       title: Portolan corrected-geometry tile
       url: '#portolan-corrected-geometry-tile'
     - depth: 2
@@ -43,6 +46,8 @@ _openapi:
         id: 3d-landmark-placements
       - content: 3D landmark model
         id: 3d-landmark-model
+      - content: Raw OpenStreetMap roads
+        id: raw-openstreetmap-roads
       - content: Portolan corrected-geometry tile
         id: portolan-corrected-geometry-tile
       - content: TileJSON for a tile source
@@ -96,6 +101,61 @@ _openapi:
           named `window*` (glowing where a painted texture's alpha is 0),
           `glass` and `entrance` follow the Open Landmarks lighting convention.
         heading: 3d-landmark-model
+      - content: >-
+          The OpenStreetMap ways and nodes behind the streets in a tile,
+          untouched, for a client that generates its own street geometry.
+          Nothing is derived: no lane, kerb or marking is worked out here. Zoom
+          15 only.
+
+
+          This is **not** a vector tile. It keeps what one loses: node ids, so
+          ways that share a node still do; coordinates at OSM's own precision
+          (1e-7°); and whole ways, uncut.
+
+
+          **What is in it.** Every road for motor traffic, cycleway, mapped
+          sidewalk, crossing and traffic island (`highway=*`), every
+          `area:highway` outline and every `amenity=parking` outline that comes
+          within 250 m of the tile, and motorways, trunk roads and their links
+          within 1 km. Neighbouring tiles therefore hold the same roads around
+          the edge they share, and overlap: match by id. Ways carry the tags
+          that shape a street (lanes, turns, widths, sidewalks, parking, bridges
+          and so on, and `name` and `ref`); nodes carry signals, crossings,
+          signs, kerbs and barriers. Further tags may be added.
+
+
+          **Format.** Version 1. Every number is an unsigned LEB128 varint, and
+          signed ones are zigzag encoded first. In order:
+
+
+          - the 4 bytes `OSMR`, then one byte, the version
+
+          - header: its length in bytes, then `z`, `x`, `y`, the margin and the
+          motorway margin in metres
+
+          - strings: a count, then each as a byte length and UTF-8 bytes
+
+          - nodes, by ascending id: a count, then for each its id, latitude and
+          longitude (signed, 1e-7°), each less the previous node's
+
+          - node tags: a count, then for each tagged node its index less the
+          previous one's, a tag count, and key and value string indices
+
+          - ways, by ascending id: a count, then for each its id less the
+          previous one's, a count of nodes and their indices (signed, each less
+          the one before, starting from 0 in every way), a tag count, and key
+          and value string indices
+
+
+          Skip header bytes past the fields listed, and ignore anything after
+          the ways: both may grow within version 1.
+
+
+          `204` where there are no roads, which includes places this instance
+          has no OpenStreetMap data for. `501` on an instance that keeps no raw
+          ways and nodes. Needs a key with the `tiles` scope and costs one
+          credit. Each tile carries a weak `ETag`.
+        heading: raw-openstreetmap-roads
       - content: >-
           Serves a static MVT tile from the portolan pyramid. 204 for tiles
           inside the pyramid with no features. Each tile carries a weak `ETag`;
@@ -218,4 +278,4 @@ _openapi:
 
 Mapbox Vector Tiles served by Martin, plus precomputed bridge deck meshes, 3D landmark placements and models, and corrected transit geometry. TileJSON for every source and MapLibre styles for the basemap (`/styles`). Tile URLs accept `?api_key=` because map libraries fetch tiles themselves and cannot set a header.
 
-<APIPage document={"openapi.json"} operations={[{"path":"/tiles/bridges/index/{z}/{x}/{y}","method":"get"},{"path":"/tiles/bridges/models/{file}","method":"get"},{"path":"/tiles/landmarks/{z}/{x}/{y}","method":"get"},{"path":"/tiles/landmarks/models/{file}","method":"get"},{"path":"/tiles/portolan/{feed}/{z}/{x}/{y}","method":"get"},{"path":"/tiles/{source}","method":"get"},{"path":"/tiles/{source}/{z}/{x}/{y}","method":"get"},{"path":"/styles/{style}","method":"get"},{"path":"/fonts/{fontstack}/{range}","method":"get"},{"path":"/sprites/{file}","method":"get"}]} webhooks={[]} hasHead={true} />
+<APIPage document={"openapi.json"} operations={[{"path":"/tiles/bridges/index/{z}/{x}/{y}","method":"get"},{"path":"/tiles/bridges/models/{file}","method":"get"},{"path":"/tiles/landmarks/{z}/{x}/{y}","method":"get"},{"path":"/tiles/landmarks/models/{file}","method":"get"},{"path":"/tiles/osm_roads/{z}/{x}/{y}","method":"get"},{"path":"/tiles/portolan/{feed}/{z}/{x}/{y}","method":"get"},{"path":"/tiles/{source}","method":"get"},{"path":"/tiles/{source}/{z}/{x}/{y}","method":"get"},{"path":"/styles/{style}","method":"get"},{"path":"/fonts/{fontstack}/{range}","method":"get"},{"path":"/sprites/{file}","method":"get"}]} webhooks={[]} hasHead={true} />

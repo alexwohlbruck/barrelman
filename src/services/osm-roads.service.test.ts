@@ -1,0 +1,77 @@
+import { describe, expect, test } from 'bun:test'
+import { decodeRoadTile } from '../lib/osm-roads/decode.fixture'
+import { createRoadTiles, tileBounds, type RoadRows } from './osm-roads.service'
+
+const ROWS: RoadRows = {
+  ways: [{ id: 7, nodes: [1, 2], tags: { highway: 'service', source: 'survey' } }],
+  nodes: [
+    { id: 1, lat: 407_644_228, lng: -739_923_918, tags: { highway: 'stop' } },
+    { id: 2, lat: 407_644_230, lng: -739_923_910, tags: null },
+  ],
+}
+
+describe('tileBounds', () => {
+  const metres = (degrees: number, lat = 0) => degrees * 111_320 * Math.cos((lat * Math.PI) / 180)
+
+  test('neighbours share an edge, and a margin reaches past it', () => {
+    const [, , east] = tileBounds(15, 9649, 12315)
+    expect(tileBounds(15, 9650, 12315)[0]).toBe(east)
+    const [west, south, , north] = tileBounds(15, 9649, 12315)
+    const grown = tileBounds(15, 9649, 12315, 250)
+    expect(metres(west - grown[0], north)).toBeCloseTo(250, 0)
+    expect(metres(south - grown[1])).toBeGreaterThan(249)
+    expect(metres(grown[3] - north)).toBeGreaterThan(249)
+  })
+
+  test('stays on the globe at its edges', () => {
+    const [west, south, east, north] = tileBounds(15, 0, 0, 1000)
+    expect(west).toBe(-180)
+    expect(east).toBeLessThan(180)
+    expect(south).toBeLessThan(north)
+    expect(north).toBeLessThanOrEqual(90)
+  })
+})
+
+describe('createRoadTiles', () => {
+  test('encodes the rows, keeping only street tags', async () => {
+    const tile = decodeRoadTile(await createRoadTiles(async () => ROWS)(15, 9649, 12315))
+    expect(tile.ways).toEqual([{ id: 7, nodes: [1, 2], tags: { highway: 'service' } }])
+    expect(tile.nodes[0].tags).toEqual({ highway: 'stop' })
+  })
+
+  test('is empty where there are no roads', async () => {
+    expect(await createRoadTiles(async () => ({ ways: [], nodes: [] }))(15, 1, 1)).toHaveLength(0)
+  })
+
+  test('reads a tile once for callers at the same time and after', async () => {
+    let reads = 0
+    const tile = createRoadTiles(async () => (reads++, ROWS))
+    await Promise.all([tile(15, 1, 1), tile(15, 1, 1)])
+    await tile(15, 1, 1)
+    expect(reads).toBe(1)
+  })
+
+  test('never reads more tiles at once than allowed, and serves them all', async () => {
+    let [running, most] = [0, 0]
+    const tile = createRoadTiles(async () => {
+      most = Math.max(most, ++running)
+      await Bun.sleep(1)
+      running--
+      return ROWS
+    }, 2)
+    const tiles = await Promise.all(Array.from({ length: 9 }, (_, x) => tile(15, x, 1)))
+    expect(tiles.every((bytes) => bytes.length > 0)).toBe(true)
+    expect(most).toBe(2)
+  })
+
+  test('a failed read frees its place and is not remembered', async () => {
+    let fail = true
+    const tile = createRoadTiles(async () => {
+      if (fail) throw new Error('cancelled')
+      return ROWS
+    }, 1)
+    await expect(tile(15, 1, 1)).rejects.toThrow('cancelled')
+    fail = false
+    expect((await tile(15, 1, 1)).length).toBeGreaterThan(0)
+  })
+})

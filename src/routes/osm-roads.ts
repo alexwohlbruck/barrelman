@@ -1,0 +1,94 @@
+import Elysia, { t } from 'elysia'
+import { apiAuthAfter } from '../middleware/api-auth'
+import { OSM_ROADS_ZOOM, RawOsmUnavailable, roadTile } from '../services/osm-roads.service'
+import { compressBytes, etagMatches, negotiateEncoding, weakEtag } from '../lib/http-encoding'
+import { serverError } from '../lib/errors'
+import { tileAuthHandler } from './tiles'
+
+const INT_RE = /^\d{1,10}$/
+const Y_RE = /^\d{1,10}(\.[A-Za-z0-9]+)?$/
+
+const TILE_CACHE = 'public, max-age=86400, stale-while-revalidate=604800'
+
+/**
+ * Raw OpenStreetMap roads per tile, for clients that generate street geometry
+ * themselves. Under /tiles and metered as tiles, like the landmarks: the static
+ * segment outranks the Martin proxy's `/:source`.
+ */
+export function createOsmRoadRoutes(deps: { tile?: typeof roadTile } = {}) {
+  const tile = deps.tile ?? roadTile
+
+  return new Elysia({ prefix: '/tiles/osm_roads' })
+    .onBeforeHandle(tileAuthHandler)
+    .onAfterHandle(apiAuthAfter)
+    .get(
+      '/:z/:x/:y',
+      async ({ params, headers, set, request }) => {
+        const { z, x, y } = params
+        const [column, row] = [Number(x), Number(y.replace(/\..*$/, ''))]
+        if (!INT_RE.test(z) || !INT_RE.test(x) || !Y_RE.test(y) || column >= 2 ** Number(z) || row >= 2 ** Number(z)) {
+          set.status = 400
+          return { error: 'Invalid tile coordinates' }
+        }
+        if (Number(z) !== OSM_ROADS_ZOOM) {
+          set.status = 404
+          return { error: `osm_roads tiles exist at zoom ${OSM_ROADS_ZOOM} only` }
+        }
+
+        let bytes: Uint8Array
+        try {
+          bytes = await tile(OSM_ROADS_ZOOM, column, row)
+        } catch (error) {
+          if (error instanceof RawOsmUnavailable) {
+            set.status = 501
+            return { error: 'This instance keeps no raw OSM ways and nodes, so it cannot serve osm_roads' }
+          }
+          return serverError(request, set, error, 'Road tile failed')
+        }
+
+        const shared = { 'cache-control': TILE_CACHE, 'access-control-allow-origin': '*', vary: 'Accept-Encoding' }
+        if (!bytes.length) return new Response(null, { status: 204, headers: shared })
+
+        const encoding = negotiateEncoding(headers['accept-encoding'])
+        const sent = encoding ? compressBytes(bytes, encoding, { brQuality: 5, gzipLevel: 6 }) : bytes
+        const etag = weakEtag(sent)
+        if (etagMatches(headers['if-none-match'], etag)) {
+          return new Response(null, { status: 304, headers: { ...shared, etag } })
+        }
+        return new Response(sent as Uint8Array<ArrayBuffer>, {
+          headers: {
+            ...shared,
+            etag,
+            'content-type': 'application/octet-stream',
+            ...(encoding ? { 'content-encoding': encoding } : {}),
+          },
+        })
+      },
+      {
+        params: t.Object({
+          z: t.String({ description: 'Zoom level. Always 15', examples: ['15'] }),
+          x: t.String({ description: 'Tile X coordinate', examples: ['9649'] }),
+          y: t.String({ description: 'Tile Y coordinate', examples: ['12315'] }),
+        }),
+        detail: {
+          tags: ['Tiles'],
+          summary: 'Raw OpenStreetMap roads',
+          description:
+            'The OpenStreetMap ways and nodes behind the streets in a tile, untouched, for a client that generates its own street geometry. Nothing is derived: no lane, kerb or marking is worked out here. Zoom 15 only.\n\n' +
+            'This is **not** a vector tile. It keeps what one loses: node ids, so ways that share a node still do; coordinates at OSM\'s own precision (1e-7°); and whole ways, uncut.\n\n' +
+            '**What is in it.** Every road for motor traffic, cycleway, mapped sidewalk, crossing and traffic island (`highway=*`), every `area:highway` outline and every `amenity=parking` outline that comes within 250 m of the tile, and motorways, trunk roads and their links within 1 km. Neighbouring tiles therefore hold the same roads around the edge they share, and overlap: match by id. Ways carry the tags that shape a street (lanes, turns, widths, sidewalks, parking, bridges and so on, and `name` and `ref`); nodes carry signals, crossings, signs, kerbs and barriers. Further tags may be added.\n\n' +
+            '**Format.** Version 1. Every number is an unsigned LEB128 varint, and signed ones are zigzag encoded first. In order:\n\n' +
+            '- the 4 bytes `OSMR`, then one byte, the version\n' +
+            '- header: its length in bytes, then `z`, `x`, `y`, the margin and the motorway margin in metres\n' +
+            '- strings: a count, then each as a byte length and UTF-8 bytes\n' +
+            '- nodes, by ascending id: a count, then for each its id, latitude and longitude (signed, 1e-7°), each less the previous node\'s\n' +
+            '- node tags: a count, then for each tagged node its index less the previous one\'s, a tag count, and key and value string indices\n' +
+            '- ways, by ascending id: a count, then for each its id less the previous one\'s, a count of nodes and their indices (signed, each less the one before, starting from 0 in every way), a tag count, and key and value string indices\n\n' +
+            'Skip header bytes past the fields listed, and ignore anything after the ways: both may grow within version 1.\n\n' +
+            '`204` where there are no roads, which includes places this instance has no OpenStreetMap data for. `501` on an instance that keeps no raw ways and nodes. Needs a key with the `tiles` scope and costs one credit. Each tile carries a weak `ETag`.',
+        },
+      },
+    )
+}
+
+export const osmRoadRoutes = createOsmRoadRoutes()
