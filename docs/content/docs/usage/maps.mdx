@@ -97,6 +97,16 @@ both by OpenMapTiles. Their code is BSD-3-Clause and their design is
 [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each style's
 `metadata` names its origin.
 
+## Object models
+
+The `detail` tiles say where trees, street lamps, benches and fences are, not
+what they look like. `GET /tiles/objects/models` returns the name of a pack of
+3D models for them, `{ "file": "objects.<hash>.pack" }`, and
+`/tiles/objects/models/<file>` serves it, about 0.5 MB compressed. The name
+changes with the content, so the pack can be cached for good. It holds a
+32-bit little-endian length, a JSON index of name to `[offset, length]`, then
+the binary glTF files end to end.
+
 ## Glyphs and sprites
 
 Both styles load their label fonts and icons from Barrelman:

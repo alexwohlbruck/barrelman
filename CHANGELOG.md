@@ -13,6 +13,9 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Added
 
 * `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
+* `GET /tiles/objects/models` names a pack of 3D models for the trees, street furniture, fences and other small objects in the detail tiles, and `/tiles/objects/models/{file}` serves it. The models are Parchment's own, in one file of about 0.5 MB compressed.
+
+## [0.10.80] - 2026-12-22
 
 ### Added
 
