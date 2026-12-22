@@ -17,6 +17,7 @@ make it a requirement of using the API.
 | OpenStreetMap | Nearly everything: places, addresses, roads, buildings, the routing graph, the basemap | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/) | [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) |
 | OpenMapTiles | The schema the basemap tiles follow | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [© OpenMapTiles](https://openmaptiles.org) |
 | Mapterhorn | Terrain heights behind elevation-derived layers | Per source, mostly CC-BY 4.0 | [© Mapterhorn](https://mapterhorn.com/attribution) |
+| ESA WorldCover | The `land_cover` tiles | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium](https://esa-worldcover.org/en/data-access) |
 | Transit agencies | Stops, routes and schedules | Each feed's own licence | The agency, as its licence asks |
 | 3D landmarks | Landmark models on the map | CC0, or CC-BY 4.0 for Open Landmarks | The model's `attribution` field, where set |
 | Brand logos | Logos returned by `/brands` and search | Per file, on Wikimedia Commons | The brand's `logoAttribution`, when `logoLicense.attributionRequired` |
@@ -55,6 +56,13 @@ Most are CC-BY 4.0.
 Show `© Mapterhorn`, linked to its attribution page, only when you draw an
 elevation-derived layer. A map that draws only the basemap needs no terrain
 credit.
+
+### Land cover from ESA WorldCover
+
+The `land_cover` tiles are simplified from
+[ESA WorldCover 2021](https://esa-worldcover.org) (v200), licensed under
+CC-BY 4.0. Show the credit in the table, in full, on any map that draws them.
+Their TileJSON carries it.
 
 ### Transit data
 
