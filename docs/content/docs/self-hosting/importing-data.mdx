@@ -501,8 +501,15 @@ it into place in one step:
 bun run scripts/build-osm-roads.ts --pbf region.osm.pbf --out osm-roads.osmr
 ```
 
-Add `--date 2026-12-21T21:21:00Z` for extracts joined with `osmium merge`, which
-drops the date of the data.
+**Large regions.** Reading an extract takes 16 bytes of memory for every node on a
+road, about 8 GB for the United States at once. Give `--pbf` once for each
+regional extract instead: they are read one after another, and a road in two of
+them is kept once. The file is dated by the oldest, or by `--date` if an extract
+has no date of its own.
+
+```bash
+bun run scripts/build-osm-roads.ts --pbf us-west.osm.pbf --pbf us-south.osm.pbf --out osm-roads.osmr
+```
 
 The file is OpenStreetMap data under the
 [ODbL](https://opendatacommons.org/licenses/odbl/). It holds the roads unchanged

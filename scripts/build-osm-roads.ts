@@ -4,6 +4,10 @@
  *
  *   bun run scripts/build-osm-roads.ts [--pbf /data/region.osm.pbf] [--out /data/osm-roads.osmr]
  *
+ * Give --pbf several times to join extracts. They are read one after another, so
+ * a country in parts needs only the memory of its largest: 16 bytes for every
+ * node on a road. A road in two of them is kept once.
+ *
  * Needs osmium-tool and no database, so it can run on another machine and the
  * file be copied over. It reads the extract as it is and stores roads untouched:
  * no lane, kerb or marking is worked out here.
@@ -22,9 +26,9 @@ import { roadNodeTags, roadWayTags } from '../src/lib/osm-roads/tags'
 
 const { values: args } = parseArgs({
   options: {
-    pbf: { type: 'string', default: process.env.OSM_PBF_FILE || '/data/region.osm.pbf' },
+    pbf: { type: 'string', multiple: true, default: [process.env.OSM_PBF_FILE || '/data/region.osm.pbf'] },
     out: { type: 'string', default: process.env.OSM_ROADS_FILE || '/data/osm-roads.osmr' },
-    /** osmium's store of node positions: 16 bytes a node, some 4 GB for the US. `sparse_file_array,<path>` uses disk instead. */
+    /** osmium's store of node positions. `sparse_file_array,<path>` uses disk instead. */
     index: { type: 'string', default: process.env.OSM_ROADS_INDEX || 'sparse_mmap_array' },
     /** When the data was current, for an extract that no longer says, such as a merged one. */
     date: { type: 'string' },
@@ -266,80 +270,90 @@ async function osmDate(pbf: string): Promise<string | null> {
   return null
 }
 
+/** Sorts the roads of one extract into buckets. */
+async function readRoads(pbf: string, index: string, buckets: Buckets, sets: TagSets): Promise<number> {
+  const filter = Bun.spawn(
+    [
+      'osmium', 'tags-filter', '--no-progress', '-f', 'pbf,pbf_compression=none', '-o', '-', pbf,
+      `w/highway=${MOTOR.join(',')},cycleway`, 'w/footway=sidewalk,crossing,traffic_island',
+      'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking',
+    ],
+    { stdout: 'pipe', stderr: 'inherit' },
+  )
+  const locate = Bun.spawn(
+    [
+      'osmium', 'add-locations-to-ways', '--no-progress', '--ignore-missing-nodes', '-i', index, '-F', 'pbf',
+      '-f', 'opl,add_metadata=false,locations_on_ways=true', '-o', '-', '-',
+    ],
+    { stdin: filter.stdout, stdout: 'pipe', stderr: 'inherit' },
+  )
+
+  const tagged = new TaggedNodes()
+  let [ways, missing] = [0, 0]
+  for await (const batch of lines(locate.stdout)) {
+    for (const line of batch) {
+      const fields = line.split(' ')
+      const id = Number(fields[0].slice(1))
+      const tags = parseTags(fields.find((field) => field[0] === 'T')?.slice(1) ?? '')
+      if (line[0] === 'n') {
+        const kept = roadNodeTags(tags)
+        if (kept.length) tagged.add(id, sets.add(kept))
+      } else if (line[0] === 'w') {
+        const list = fields.find((field) => field[0] === 'N')?.slice(1)
+        if (!list) continue
+        const way: Record_ = { id, area: false, refs: [], lng: [], lat: [], marks: [], tags: [] }
+        const points = list.split(',')
+        for (const point of points) {
+          const [x, y] = [point.indexOf('x'), point.indexOf('y')]
+          // A node outside the extract has no position.
+          if (x < 0 || y <= x + 1) {
+            missing++
+            continue
+          }
+          const ref = Number(point.slice(1, x))
+          way.refs.push(ref)
+          way.lng.push(e7(point.slice(x + 1, y)))
+          way.lat.push(e7(point.slice(y + 1)))
+          way.marks.push(tagged.find(ref))
+        }
+        const closed = points.length > 2 && way.refs.length > 2 && way.refs[0] === way.refs.at(-1)
+        if (way.refs.length < 2 || !roadReach(tags, closed)) continue
+        way.area = isArea(tags, closed)
+        way.tags = roadWayTags(tags)
+        const packed = pack(way)
+        const { x0, y0, x1, y1 } = span(way.lng, way.lat)
+        for (let x = Math.floor(x0 / PER_BUCKET); x <= Math.floor(x1 / PER_BUCKET); x++) {
+          for (let y = Math.floor(y0 / PER_BUCKET); y <= Math.floor(y1 / PER_BUCKET); y++) {
+            buckets.add(x * 2 ** BUCKET_ZOOM + y, packed)
+          }
+        }
+        if (++ways % 5_000_000 === 0) log(`${ways} roads read`)
+      }
+    }
+  }
+  // When the second fails the first does too, for want of a reader.
+  for (const [name, run] of [['add-locations-to-ways', locate], ['tags-filter', filter]] as const) {
+    if ((await run.exited) !== 0) throw new Error(`osmium ${name} failed (${run.signalCode ?? run.exitCode})`)
+  }
+  log(`${pbf}: ${ways} roads, ${tagged.count} marked nodes, ${missing} positions missing`)
+  return ways
+}
+
 async function main() {
-  const { pbf, out, index } = args
-  if (!existsSync(pbf)) throw new Error(`${pbf} not found`)
-  const date = args.date ?? (await osmDate(pbf))
-  log(`reading ${pbf}, OSM data of ${date ?? 'unknown date'}`)
+  const { pbf: extracts, out, index } = args
+  for (const pbf of extracts) if (!existsSync(pbf)) throw new Error(`${pbf} not found`)
+  // Roads are only as current as the oldest extract.
+  const dates = await Promise.all(extracts.map(osmDate))
+  const date = args.date ?? (dates.includes(null) ? null : dates.sort()[0])
+  log(`reading ${extracts.join(', ')}, OSM data of ${date ?? 'unknown date'}`)
 
   const buckets = new Buckets(`${out}.tmp`)
   const next = `${out}.next`
   try {
-    const filter = Bun.spawn(
-      [
-        'osmium', 'tags-filter', '--no-progress', '-f', 'pbf,pbf_compression=none', '-o', '-', pbf,
-        `w/highway=${MOTOR.join(',')},cycleway`, 'w/footway=sidewalk,crossing,traffic_island',
-        'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking',
-      ],
-      { stdout: 'pipe', stderr: 'inherit' },
-    )
-    const locate = Bun.spawn(
-      [
-        'osmium', 'add-locations-to-ways', '--no-progress', '--ignore-missing-nodes', '-i', index, '-F', 'pbf',
-        '-f', 'opl,add_metadata=false,locations_on_ways=true', '-o', '-', '-',
-      ],
-      { stdin: filter.stdout, stdout: 'pipe', stderr: 'inherit' },
-    )
-
-    const [sets, tagged] = [new TagSets(), new TaggedNodes()]
-    let [ways, missing] = [0, 0]
-    for await (const batch of lines(locate.stdout)) {
-      for (const line of batch) {
-        const fields = line.split(' ')
-        const id = Number(fields[0].slice(1))
-        const tags = parseTags(fields.find((field) => field[0] === 'T')?.slice(1) ?? '')
-        if (line[0] === 'n') {
-          const kept = roadNodeTags(tags)
-          if (kept.length) tagged.add(id, sets.add(kept))
-        } else if (line[0] === 'w') {
-          const list = fields.find((field) => field[0] === 'N')?.slice(1)
-          if (!list) continue
-          const way: Record_ = { id, area: false, refs: [], lng: [], lat: [], marks: [], tags: [] }
-          const points = list.split(',')
-          for (const point of points) {
-            const [x, y] = [point.indexOf('x'), point.indexOf('y')]
-            // A node outside the extract has no position.
-            if (x < 0 || y <= x + 1) {
-              missing++
-              continue
-            }
-            const ref = Number(point.slice(1, x))
-            way.refs.push(ref)
-            way.lng.push(e7(point.slice(x + 1, y)))
-            way.lat.push(e7(point.slice(y + 1)))
-            way.marks.push(tagged.find(ref))
-          }
-          const closed = points.length > 2 && way.refs.length > 2 && way.refs[0] === way.refs.at(-1)
-          if (way.refs.length < 2 || !roadReach(tags, closed)) continue
-          way.area = isArea(tags, closed)
-          way.tags = roadWayTags(tags)
-          const packed = pack(way)
-          const { x0, y0, x1, y1 } = span(way.lng, way.lat)
-          for (let x = Math.floor(x0 / PER_BUCKET); x <= Math.floor(x1 / PER_BUCKET); x++) {
-            for (let y = Math.floor(y0 / PER_BUCKET); y <= Math.floor(y1 / PER_BUCKET); y++) {
-              buckets.add(x * 2 ** BUCKET_ZOOM + y, packed)
-            }
-          }
-          if (++ways % 5_000_000 === 0) log(`${ways} roads read`)
-        }
-      }
-    }
-    // When the second fails the first does too, for want of a reader.
-    for (const [name, run] of [['add-locations-to-ways', locate], ['tags-filter', filter]] as const) {
-      if ((await run.exited) !== 0) throw new Error(`osmium ${name} failed (${run.signalCode ?? run.exitCode})`)
-    }
+    const sets = new TagSets()
+    let ways = 0
+    for (const pbf of extracts) ways += await readRoads(pbf, index, buckets, sets)
     if (!ways) throw new Error('no roads in the extract')
-    log(`${ways} roads, ${tagged.count} marked nodes, ${missing} positions missing`)
 
     const file = await RoadFileWriter.create(next)
     let largest = 0
@@ -379,8 +393,11 @@ function* cutBucket(bucket: number, buckets: Buckets, sets: TagSets): Generator<
   const [column, row] = [Math.floor(bucket / 2 ** BUCKET_ZOOM), bucket % 2 ** BUCKET_ZOOM]
   const inside = (x: number, y: number) => Math.floor(x / PER_BUCKET) === column && Math.floor(y / PER_BUCKET) === row
   const cells = new Map<number, Uint8Array[]>()
+  const seen = new Set<number>()
   for (const bytes of buckets.records(bucket)) {
     const way = unpack(bytes)
+    if (seen.has(way.id)) continue
+    seen.add(way.id)
     const { x0, y0, x1, y1 } = span(way.lng, way.lat)
     const one = x0 === x1 && y0 === y1
     for (let x = x0; x <= x1; x++) {
