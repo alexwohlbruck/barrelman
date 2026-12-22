@@ -1074,6 +1074,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tiles/osm_roads/{z}/{x}/{y}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Raw OpenStreetMap roads
+         * @description The OpenStreetMap ways and nodes behind the streets in a tile, untouched, for a client that generates its own street geometry. Nothing is derived: no lane, kerb or marking is worked out here. Zoom 15 only.
+         *
+         *     This is **not** a vector tile. It keeps what one loses: node ids, so ways that share a node still do; coordinates at OSM's own precision (1e-7°); and whole ways, uncut.
+         *
+         *     **What is in it.** Every road for motor traffic, cycleway, mapped sidewalk, crossing and traffic island (`highway=*`), every `area:highway` outline and every `amenity=parking` outline that comes within 250 m of the tile, and motorways, trunk roads and their links within 1 km. Neighbouring tiles therefore hold the same roads around the edge they share, and overlap: match by id. Ways carry the tags that shape a street (lanes, turns, widths, sidewalks, parking, bridges and so on, and `name` and `ref`); nodes carry signals, crossings, signs, kerbs and barriers. Further tags may be added.
+         *
+         *     **Format.** Version 1. Every number is an unsigned LEB128 varint, and signed ones are zigzag encoded first. In order:
+         *
+         *     - the 4 bytes `OSMR`, then one byte, the version
+         *     - header: its length in bytes, then `z`, `x`, `y`, the margin and the motorway margin in metres
+         *     - strings: a count, then each as a byte length and UTF-8 bytes
+         *     - nodes, by ascending id: a count, then for each its id, latitude and longitude (signed, 1e-7°), each less the previous node's
+         *     - node tags: a count, then for each tagged node its index less the previous one's, a tag count, and key and value string indices
+         *     - ways, by ascending id: a count, then for each its id less the previous one's, a count of nodes and their indices (signed, each less the one before, starting from 0 in every way), a tag count, and key and value string indices
+         *
+         *     Skip header bytes past the fields listed, and ignore anything after the ways: both may grow within version 1.
+         *
+         *     `204` where there are no roads, which includes places this instance has no OpenStreetMap data for. `501` on an instance that keeps no raw ways and nodes. Needs a key with the `tiles` scope and costs one credit. Each tile carries a weak `ETag`.
+         */
+        get: operations["getTilesOsm_roadsByZByXByY"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tiles/portolan/{feed}/{z}/{x}/{y}": {
         parameters: {
             query?: never;
@@ -3934,6 +3971,39 @@ export interface operations {
             path: {
                 /** @description Model file name from a landmark tile, e.g. "eiffel-tower.3fa9c2d1e0b4.glb" */
                 file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTilesOsm_roadsByZByXByY: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Zoom level. Always 15
+                 * @example 15
+                 */
+                z: string;
+                /**
+                 * @description Tile X coordinate
+                 * @example 9649
+                 */
+                x: string;
+                /**
+                 * @description Tile Y coordinate
+                 * @example 12315
+                 */
+                y: string;
             };
             cookie?: never;
         };
