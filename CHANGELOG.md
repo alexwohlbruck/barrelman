@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* Rate-limit penalties load from the database again. Reading them back failed on every refresh, so a caller boxed on one replica was not refused by the others and a restart cleared every box.
+
 ### Added
 
 * `GET /tiles/osm_roads/15/{x}/{y}` returns the raw OpenStreetMap roads, cycleways, mapped sidewalks, crossings and parking outlines around a tile, with their node ids, exact coordinates and street tags, for clients that generate their own street geometry. It is a compact binary format described in the API reference, not a vector tile. It is read live from osm2pgsql's own tables, so there is no import step and nothing to run. At most four are read at once, so it cannot crowd out search, and finished tiles are kept in memory for an hour (64 MB at most). An import that keeps its nodes in a flat file cannot serve it and answers `501`.
