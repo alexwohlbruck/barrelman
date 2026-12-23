@@ -31,18 +31,28 @@ export interface PenaltyStore {
 
 const DECAY_SECONDS = STRIKE_DECAY_MS / 1000
 
+interface StoredPenalty {
+  id: string
+  strikes: number
+  penalised_until: Date | string
+  last_strike_at: Date | string
+}
+
+/** Drizzle turns off date parsing on the connection it wraps, so timestamps can arrive as text. */
+export const penaltyRow = (row: StoredPenalty): PenaltyRow => ({
+  id: row.id,
+  strikes: row.strikes,
+  until: new Date(row.penalised_until).getTime(),
+  lastStrikeAt: new Date(row.last_strike_at).getTime(),
+})
+
 export const pgPenaltyStore: PenaltyStore = {
   async load() {
-    const rows = await sql<{ id: string; strikes: number; penalised_until: Date; last_strike_at: Date }[]>`
+    const rows = await sql<StoredPenalty[]>`
       SELECT id, strikes, penalised_until, last_strike_at
       FROM accounts_throttle_penalties
       WHERE penalised_until > now() OR last_strike_at > now() - make_interval(secs => ${DECAY_SECONDS})`
-    return rows.map((r) => ({
-      id: r.id,
-      strikes: r.strikes,
-      until: r.penalised_until.getTime(),
-      lastStrikeAt: r.last_strike_at.getTime(),
-    }))
+    return rows.map(penaltyRow)
   },
 
   async upsert(rows) {

@@ -655,6 +655,21 @@ export const SCRIPTS: ScriptDef[] = [
       'Contours follow the terrain, not OSM, so nothing runs this after an import. Each z10 cell is recorded as it finishes, so a stopped or killed build resumes; the archive is swapped in, and martin restarted, only when every cell is done. Uncomment the mbtiles source in martin-config.yaml after the first build.',
   },
   {
+    id: 'osm-roads-file',
+    name: 'Build Raw Roads File',
+    description:
+      'Collect the roads in region.osm.pbf into osm-roads.osmr, which /tiles/osm_roads reads when the database keeps no raw OSM ways and nodes.',
+    category: 'osm',
+    danger: 'safe',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'bun', args: ['run', 'scripts/build-osm-roads.ts'] },
+    source: 'scripts/build-osm-roads.ts',
+    notes:
+      'Only for an import without middle tables. The file is as new as the extract, so run it after a refresh; monthly is enough. It touches no database, and the API picks the new file up within a minute. Illinois takes 90 seconds and 93 MB. The script needs only osmium-tool, so a large region can be built on another machine and copied over.',
+  },
+  {
     id: 'osm-init-replication',
     name: 'Initialize Replication State',
     description:

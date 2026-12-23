@@ -60,7 +60,7 @@ export interface RoadTile {
   ways: readonly RoadWay[]
 }
 
-class Writer {
+export class Writer {
   private bytes = new Uint8Array(64 * 1024)
   private at = 0
 
@@ -90,6 +90,15 @@ class Writer {
 
   sint(value: number) {
     this.uint(value < 0 ? -value * 2 - 1 : value * 2)
+  }
+
+  get length() {
+    return this.at
+  }
+
+  /** Forget what was written, keeping the room. */
+  clear() {
+    this.at = 0
   }
 
   done(): Uint8Array {

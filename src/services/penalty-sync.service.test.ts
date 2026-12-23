@@ -4,7 +4,7 @@
  */
 import { describe, test, expect } from 'bun:test'
 import { PenaltyBox, type PenaltyRow } from './penalty-box'
-import { flushPenalties, refreshPenalties, type PenaltyStore } from './penalty-sync.service'
+import { flushPenalties, penaltyRow, refreshPenalties, type PenaltyStore } from './penalty-sync.service'
 
 function box() {
   return new PenaltyBox({ strikesBeforePenalty: 3, decayMs: 600_000, maxPenaltyMs: 1_800_000, hash: (k) => `h(${k})` })
@@ -72,4 +72,12 @@ describe('refreshPenalties', () => {
     await refreshPenalties(b, store)
     expect(b.remaining('ip:5.6.7.8')).toBeGreaterThan(100)
   })
+})
+
+test('a stored row reads the same whether its times arrive as text or as dates', () => {
+  const at = Date.UTC(2026, 11, 22, 18, 30, 5, 250)
+  const row = { id: 'a', strikes: 2, penalised_until: '2026-12-22 18:30:05.25+00', last_strike_at: '2026-12-22 13:30:05.25-05' }
+  const read = { id: 'a', strikes: 2, until: at, lastStrikeAt: at }
+  expect(penaltyRow(row)).toEqual(read)
+  expect(penaltyRow({ ...row, penalised_until: new Date(at), last_strike_at: new Date(at) })).toEqual(read)
 })

@@ -473,6 +473,49 @@ shell): each replication cycle queues the box around every highway it touched,
 and "Update Sidewalk Street Names" renames the sidewalks there, at most
 `SIDEWALK_STREET_NAMES_MAX_BOXES` boxes a run.
 
+### Raw roads (optional)
+
+`/tiles/osm_roads` serves raw OpenStreetMap ways and nodes to clients that build
+their own street geometry. An import with middle tables (`planet_osm_ways` and
+`planet_osm_nodes`) needs nothing more. Without them the endpoint answers `501`
+until you build a file of roads:
+
+```bash
+docker exec barrelman-ops bun run scripts/build-osm-roads.ts
+```
+
+or run **Build Raw Roads File** in the console. It reads `region.osm.pbf` and
+writes `osm-roads.osmr` beside it. Illinois takes 90 seconds and makes 93 MB.
+The API picks a new file up within a minute, without a restart. A missing or
+damaged file only turns the endpoint back to `501`; the reason is in the API log.
+
+The file is as current as the extract it came from. Build it again after a
+refresh; monthly is enough for most uses.
+
+**Building elsewhere.** The script needs Bun, `osmium-tool` and an extract, and no
+database, so a large region need not be built on the serving machine. Copy the
+result next to the live file under another name, check its `sha256sum`, then move
+it into place in one step:
+
+```bash
+bun run scripts/build-osm-roads.ts --pbf region.osm.pbf --out osm-roads.osmr
+```
+
+**Large regions.** Reading an extract takes 16 bytes of memory for every node on a
+road, about 8 GB for the United States at once. Give `--pbf` once for each
+regional extract instead: they are read one after another, and a road in two of
+them is kept once. The file is dated by the oldest, or by `--date` if an extract
+has no date of its own.
+
+```bash
+bun run scripts/build-osm-roads.ts --pbf us-west.osm.pbf --pbf us-south.osm.pbf --out osm-roads.osmr
+```
+
+The file is OpenStreetMap data under the
+[ODbL](https://opendatacommons.org/licenses/odbl/). It holds the roads unchanged
+and carries the licence, the credit and the date of the data. Anyone you give the
+file to receives it under the same licence.
+
 ### Contour lines (optional)
 
 **Build Contours** (`scripts/build-contours.sh`) draws contour lines from

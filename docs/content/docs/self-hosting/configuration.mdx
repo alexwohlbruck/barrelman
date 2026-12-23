@@ -377,6 +377,7 @@ Read by the scripts running in `barrelman-ops` (and, for the osm2pgsql step, in
 | `SIDEWALK_STREET_NAMES_MAX_BOXES` | `2000` | Queued boxes renamed per run by Update Sidewalk Street Names; the rest wait for the next run |
 | `BARRELMAN_OPS_MEM_LIMIT` | `8g` | Memory cap for `barrelman-ops`, with no swap on top. A job that passes it is killed alone (exit 137) instead of pushing the API and routing engines into swap. Work the scripts hand to another container (osm2pgsql in `barrelman-db`, the MOTIS, GraphHopper, basemap and contour builds) counts against that container instead. Recreate the worker to apply it: `docker compose up -d barrelman-ops`, between jobs |
 | `BARRELMAN_DATA_DIR` | `/data` | Where PBFs and derived extracts live. Set by the DB image |
+| `OSM_ROADS_FILE` | `/data/osm-roads.osmr` | Roads for `/tiles/osm_roads` when the database keeps no raw ways and nodes. See [Raw roads](/self-hosting/importing-data#raw-roads-optional) |
 | `OSM_DATA_DIR` | `./data` | Where `prepare-motis-osm.sh` looks for `region.osm.pbf` |
 | `GTFS_DATA_DIR` | `./data/gtfs` | GTFS ZIP output. Compose sets `/gtfs-zips` |
 | `GTFS_REGION` | — | Overrides a single GTFS search area, bypassing `REGIONS` |

@@ -10,6 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.83] - 2026-12-22
+
+### Fixed
+
+* Rate-limit penalties load from the database again. Reading them back failed on every refresh, so a caller boxed on one replica was not refused by the others and a restart cleared every box.
+
+### Added
+
+* `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
+
 ## [0.10.82] - 2026-12-22
 
 ### Added

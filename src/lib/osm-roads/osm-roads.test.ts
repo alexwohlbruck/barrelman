@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { decodeRoadTile } from './decode.fixture'
+import { decodeRoadTile } from './decode'
 import { encodeRoadTile, type RoadTile } from './format'
 import { roadNodeTags, roadWayTags } from './tags'
 
