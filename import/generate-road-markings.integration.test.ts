@@ -391,6 +391,13 @@ const hdWays: [number, string, Record<string, string>][] = [
   [1332, line([-74.901, 40.713], [-74.900, 40.713]), { highway: 'secondary', lanes: '2' }],
   [1333, line([-74.900, 40.713], [-74.899, 40.713]), { highway: 'secondary', lanes: '2' }],
   [1340, line([-74.905, 40.712], [-74.905, 40.714]), { highway: 'secondary', lanes: '2' }],
+  // The same junction on a deck.
+  [1335, line([-74.960, 40.712], [-74.960, 40.713]), { highway: 'secondary', lanes: '2', bridge: 'yes', layer: '1' }],
+  [1336, line([-74.960, 40.713], [-74.960, 40.714]), { highway: 'secondary', lanes: '2', bridge: 'yes', layer: '1' }],
+  [1337, line([-74.961, 40.713], [-74.960, 40.713]), { highway: 'secondary', lanes: '2', bridge: 'yes', layer: '1' }],
+  [1338, line([-74.960, 40.713], [-74.959, 40.713]), { highway: 'secondary', lanes: '2', bridge: 'yes', layer: '1' }],
+  // A bridge right over a signal between junctions, which is not its own.
+  [1339, line([-74.9060, 40.712995], [-74.9040, 40.712995]), { highway: 'secondary', lanes: '2', bridge: 'yes', layer: '1' }],
   // A give way sign mid-way, for the northbound lane.
   [1345, line([-74.9075, 40.712], [-74.9075, 40.714]), { highway: 'secondary', lanes: '2' }],
   // Level crossings: half gates, double gates, a crossbuck alone, an untagged
@@ -426,6 +433,7 @@ const hdFeatures: [string, string, Record<string, string>, string][] = [
   ['N272', 'POINT(-74.335 40.7135)', { highway: 'crossing', crossing: 'marked', 'crossing:markings': 'zebra', traffic_calming: 'table' }, 'point'],
   ['N1334', 'POINT(-74.900 40.713)', { highway: 'traffic_signals' }, 'point'],
   ['N1346', 'POINT(-74.9075 40.713)', { highway: 'give_way', direction: 'forward' }, 'point'],
+  ['N1335', 'POINT(-74.960 40.713)', { highway: 'traffic_signals' }, 'point'],
   ['N1341', 'POINT(-74.905 40.713)', { highway: 'traffic_signals', 'traffic_signals:direction': 'forward' }, 'point'],
   ['N1352', 'POINT(-74.910 40.713)', { railway: 'level_crossing', 'crossing:barrier': 'half' }, 'point'],
   ['N1357', 'POINT(-74.915 40.713)', { railway: 'level_crossing', 'crossing:barrier': 'double_half' }, 'point'],
@@ -1407,6 +1415,13 @@ run('generate-road-markings.sql', () => {
       const east = masts.find(m => m.direction === 90)!
       expect(east.x).toBeGreaterThan(-74.900)
       expect(east.y).toBeLessThan(40.713)
+    })
+
+    test('names the masts of a junction on a bridge apart', async () => {
+      const masts = await near(-74.960, 40.713)
+      expect(masts.map(m => [m.glyph, m.direction])).toEqual([0, 90, 180, 270].map(d => ['bridge-signal-1', d]))
+      const [{ n }] = await sql`SELECT count(*)::int as n FROM road_glyphs WHERE glyph LIKE 'bridge-signal-%' AND NOT bridge`
+      expect(n).toBe(0)
     })
 
     test('marks the signal itself for the map', async () => {

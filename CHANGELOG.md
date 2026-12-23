@@ -10,6 +10,14 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.82] - 2026-12-22
+
+### Added
+
+* An optional `land_cover` tile source: worldwide forest, scrub, grass, crops, bare ground, ice and wetland as crisp polygons from z0 to z8, for zoomed-out maps where the basemap has almost no land cover. It is one static archive simplified from ESA WorldCover 2021 (CC-BY 4.0), built off the server and served by Martin. It ships commented out in `martin-config.yaml`; copy the archive into place before enabling it. `tools/land-cover` builds it, and the self-hosting guide covers installing it. No existing source changes.
+
+* Traffic signals on bridges get masts in the `road_glyphs` tiles, named `bridge-signal-1` to `bridge-signal-4` so that only a client drawing bridge decks stands them. They appear where road markings are next built.
+
 ## [0.10.81] - 2026-12-22
 
 ### Added

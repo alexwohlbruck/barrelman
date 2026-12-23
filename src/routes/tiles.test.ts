@@ -1019,4 +1019,12 @@ describe('tile attribution', () => {
   test('a credit owed by several members appears once', () => {
     expect(tileAttribution('detail').split(OSM).length).toBe(2)
   })
+
+  test('land cover owes ESA WorldCover and not OpenStreetMap', () => {
+    const credit = tileAttribution('land_cover')
+    expect(credit).toContain('ESA WorldCover project 2021')
+    expect(credit).toContain('Contains modified Copernicus Sentinel data (2021)')
+    expect(credit).not.toContain(OSM)
+    expect(tileAttribution('basemap')).not.toContain('WorldCover')
+  })
 })

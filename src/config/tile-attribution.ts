@@ -9,17 +9,20 @@
 
 import { resolveTileBundle } from './tile-bundles'
 
-type Credit = 'osm' | 'openmaptiles' | 'mapterhorn'
+type Credit = 'osm' | 'openmaptiles' | 'mapterhorn' | 'worldcover'
 
 /** HTML, because that is what MapLibre renders in the control. */
 const CREDIT_HTML: Record<Credit, string> = {
   osm: '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a>',
   openmaptiles: '<a href="https://openmaptiles.org" target="_blank">© OpenMapTiles</a>',
   mapterhorn: '<a href="https://mapterhorn.com/attribution" target="_blank">© Mapterhorn</a>',
+  // ESA's own wording for a map made from the 2021 product, licensed CC-BY 4.0.
+  worldcover:
+    '<a href="https://esa-worldcover.org/en/data-access" target="_blank">© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium</a>',
 }
 
 /** The order credits appear in when a bundle owes several. */
-const CREDIT_ORDER: readonly Credit[] = ['osm', 'openmaptiles', 'mapterhorn']
+const CREDIT_ORDER: readonly Credit[] = ['osm', 'openmaptiles', 'mapterhorn', 'worldcover']
 
 /**
  * Sources owing more than OpenStreetMap, or something else. Anything absent is
@@ -37,6 +40,7 @@ const SOURCE_CREDITS: Record<string, readonly Credit[]> = {
   cycling_tiles: ['osm', 'mapterhorn'],
   landmarks: ['osm'],
   contours: ['mapterhorn'],
+  land_cover: ['worldcover'],
 }
 
 const DEFAULT_CREDITS: readonly Credit[] = ['osm']
