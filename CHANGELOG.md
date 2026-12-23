@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* `cycling_tiles` colours a street down where it crosses a busier one. From z14 a way's `score` dips to what the crossing costs, from the busier street's speed, lanes and class. Traffic signals take 60 % of that off and an all-way stop 40 %. `way_score` and route scoring are unchanged.
+
 ## [0.10.85] - 2026-12-23
 
 ### Added
@@ -22,7 +26,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * Browsers may remember for a day, instead of five seconds, that a page may send its key (`Access-Control-Max-Age`), which saves a round trip on most tile requests from another origin.
 * Empty tiles (`204`) from Martin sources and `/tiles/osm_roads` are cacheable for an hour, instead of a day plus a week of stale answers, so data added by an import shows up sooner.
-* `cycling_tiles` colours a street down where it crosses a busier one. From z14 a way's `score` dips to what the crossing costs, from the busier street's speed, lanes and class. Traffic signals take 60 % of that off and an all-way stop 40 %. `way_score` and route scoring are unchanged.
 
 ## [0.10.83] - 2026-12-22
 

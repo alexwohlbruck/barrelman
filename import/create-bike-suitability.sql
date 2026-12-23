@@ -240,15 +240,26 @@ END
 $$;
 
 -- The share of a crossing's stress that traffic control within 30 m takes away.
+-- Signals and stops come first, off `geo_places_route_hazard_points_idx`; only a
+-- junction without signals reads every point around it for a signalled crossing.
 CREATE OR REPLACE FUNCTION bike_crossing_relief(pt geometry) RETURNS real
 LANGUAGE sql STABLE PARALLEL SAFE AS $$
-  SELECT COALESCE(max(CASE WHEN tags->>'stop' = 'all' THEN 0.4 ELSE 0.6 END), 0)::real
-  FROM geo_places
-  WHERE geom_type = 'point'
-    AND geom && ST_Expand(pt, 30 / (111320 * cos(radians(ST_Y(pt)))), 30 / 111320.0)
-    AND (tags->>'highway' LIKE 'traffic_signals%' OR tags->>'crossing' = 'traffic_signals'
-      OR tags->>'crossing:signals' = 'yes' OR tags->>'stop' = 'all')
-    AND ST_DWithin(geom::geography, pt::geography, 30)
+  WITH near AS (
+    SELECT ST_Expand(pt, 30 / (111320 * cos(radians(ST_Y(pt)))), 30 / 111320.0) AS box
+  )
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM geo_places, near WHERE geom_type = 'point' AND geom && box
+      AND tags->>'highway' = 'traffic_signals'
+      AND ST_DWithin(geom::geography, pt::geography, 30)) THEN 0.6
+    WHEN EXISTS (SELECT 1 FROM geo_places, near WHERE geom_type = 'point' AND geom && box
+      AND (tags->>'crossing' = 'traffic_signals' OR tags->>'crossing:signals' = 'yes'
+        OR tags->>'highway' LIKE 'traffic_signals;%')
+      AND ST_DWithin(geom::geography, pt::geography, 30)) THEN 0.6
+    WHEN EXISTS (SELECT 1 FROM geo_places, near WHERE geom_type = 'point' AND geom && box
+      AND tags->>'highway' IN ('traffic_signals', 'stop') AND tags->>'stop' = 'all'
+      AND ST_DWithin(geom::geography, pt::geography, 30)) THEN 0.4
+    ELSE 0
+  END::real
 $$;
 
 -- Where each rideable way in `box` crosses a busier street, and the score of
@@ -276,14 +287,22 @@ LANGUAGE sql STABLE PARALLEL SAFE AS $$
            max(l.stress) AS top,
            (array_agg(l.name ORDER BY l.stress DESC))[1] AS top_name
     FROM legs l GROUP BY l.pt HAVING sum(l.n) >= 4 AND max(l.stress) > min(l.stress)
-  )
-  SELECT w.id, j.pt, (100 - busier.stress * (1 - bike_crossing_relief(j.pt)))::real
-  FROM nodes j, unnest(j.ids, j.stresses, j.rideables) w(id, stress, rideable),
-    LATERAL (SELECT max(x.stress) AS stress, sum(x.n) AS n
-      FROM unnest(j.stresses, j.ns) x(stress, n) WHERE x.stress > w.stress) busier
-  WHERE w.rideable AND busier.n >= 2
-    AND (SELECT sum(x.n) FROM unnest(j.stresses, j.names, j.ns) x(stress, name, n)
-      WHERE x.stress < j.top AND COALESCE(x.name <> j.top_name, true)) >= 2
+  ),
+  met AS (
+    SELECT w.id, j.pt, busier.stress
+    FROM nodes j, unnest(j.ids, j.stresses, j.rideables) w(id, stress, rideable),
+      LATERAL (SELECT max(x.stress) AS stress, sum(x.n) AS n
+        FROM unnest(j.stresses, j.ns) x(stress, n) WHERE x.stress > w.stress) busier
+    WHERE w.rideable AND busier.n >= 2
+      AND (SELECT sum(x.n) FROM unnest(j.stresses, j.names, j.ns) x(stress, name, n)
+        WHERE x.stress < j.top AND COALESCE(x.name <> j.top_name, true)) >= 2
+  ),
+  places AS MATERIALIZED (
+    SELECT m.pt, array_agg(m.id) AS ids, array_agg(m.stress) AS stresses FROM met m GROUP BY m.pt
+  ),
+  relieved AS MATERIALIZED (SELECT p.*, bike_crossing_relief(p.pt) AS relief FROM places p)
+  SELECT u.id, p.pt, (100 - u.stress * (1 - p.relief))::real
+  FROM relieved p, unnest(p.ids, p.stresses) u(id, stress)
 $$;
 
 -- No window functions or joins, so Martin's tile envelope reaches the
