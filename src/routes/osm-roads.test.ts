@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { brotliDecompressSync } from 'node:zlib'
 import Elysia from 'elysia'
-import { RawOsmUnavailable } from '../services/osm-roads.service'
+import { RawOsmUnavailable, type RoadTile } from '../services/osm-roads.service'
 import { createOsmRoadRoutes } from './osm-roads'
 import { createTileRoutes } from './tiles'
 
 const BODY = new Uint8Array(200).fill(7)
+const TILE: RoadTile = { bytes: BODY }
 const savedKey = process.env.BARRELMAN_API_KEY
 
 beforeEach(() => {
@@ -16,7 +17,7 @@ afterEach(() => {
   else process.env.BARRELMAN_API_KEY = savedKey
 })
 
-function app(tile: (z: number, x: number, y: number) => Promise<Uint8Array> = async () => BODY) {
+function app(tile: (z: number, x: number, y: number) => Promise<RoadTile> = async () => TILE) {
   const martin = createTileRoutes({ fetchTile: async () => new Response('martin') })
   return new Elysia().use(martin).use(createOsmRoadRoutes({ tile }))
 }
@@ -25,7 +26,7 @@ const get = (path: string, headers?: Record<string, string>) => new Request(`htt
 describe('GET /tiles/osm_roads/:z/:x/:y', () => {
   test('answers itself rather than through the Martin proxy, compressed and cacheable', async () => {
     const asked: number[][] = []
-    const res = await app(async (...at) => (asked.push(at), BODY)).handle(get('/tiles/osm_roads/15/9649/12315', { 'accept-encoding': 'br' }))
+    const res = await app(async (...at) => (asked.push(at), TILE)).handle(get('/tiles/osm_roads/15/9649/12315', { 'accept-encoding': 'br' }))
     expect(res.status).toBe(200)
     expect(asked).toEqual([[15, 9649, 12315]])
     expect(res.headers.get('content-encoding')).toBe('br')
@@ -39,9 +40,16 @@ describe('GET /tiles/osm_roads/:z/:x/:y', () => {
   })
 
   test('is 204 with no roads', async () => {
-    const res = await app(async () => new Uint8Array()).handle(get('/tiles/osm_roads/15/1/1'))
+    const res = await app(async () => ({ bytes: new Uint8Array() })).handle(get('/tiles/osm_roads/15/1/1'))
     expect(res.status).toBe(204)
     expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
+  })
+
+  test('without its bridge decks a tile is sent, but kept for a minute only', async () => {
+    for (const [bytes, status] of [[BODY, 200], [new Uint8Array(), 204]] as const) {
+      const res = await app(async () => ({ bytes, withoutDecks: true })).handle(get('/tiles/osm_roads/15/1/1'))
+      expect([res.status, res.headers.get('cache-control')]).toEqual([status, 'public, max-age=60'])
+    }
   })
 
   test.each([
@@ -50,7 +58,7 @@ describe('GET /tiles/osm_roads/:z/:x/:y', () => {
     ['/tiles/osm_roads/15/1/x', 400],
   ])('%s is %i and reads nothing', async (path, status) => {
     let reads = 0
-    const res = await app(async () => (reads++, BODY)).handle(get(path))
+    const res = await app(async () => (reads++, TILE)).handle(get(path))
     expect([res.status, reads]).toEqual([status, 0])
   })
 
@@ -65,7 +73,7 @@ describe('GET /tiles/osm_roads/:z/:x/:y', () => {
   test('needs a key once the instance has one', async () => {
     process.env.BARRELMAN_API_KEY = 'service-key'
     let reads = 0
-    const guarded = app(async () => (reads++, BODY))
+    const guarded = app(async () => (reads++, TILE))
     expect((await guarded.handle(get('/tiles/osm_roads/15/1/1'))).status).toBe(401)
     expect(reads).toBe(0)
     expect((await guarded.handle(get('/tiles/osm_roads/15/1/1', { authorization: 'Bearer service-key' }))).status).toBe(200)
