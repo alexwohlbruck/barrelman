@@ -10,6 +10,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.85] - 2026-12-23
+
+### Added
+
+* `/tiles/osm_roads` tiles end with the bridge decks near them: the line, width and height, about every 6 m, of each roadway, path and track on a bridge, and the ways it is made of. A renderer that builds its own streets can raise them onto the bridge. They come from the table "Build Bridge Decks" fills, joined when a tile is served, so no road file needs rebuilding. If they cannot be read, the roads are sent without them and cached for a minute only. Readers that know nothing of them ignore them; compressed, a tile without bridges barely changes and a city tile typically grows by 1 to 7 %, or up to 20 % under elevated railways and stacked interchanges.
+
 ## [0.10.84] - 2026-12-23
 
 ### Changed

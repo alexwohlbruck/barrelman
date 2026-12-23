@@ -1,3 +1,5 @@
+import { decodeDecks } from './decks'
+
 /** A reader for `osm_roads` tiles. See format.ts for the layout. */
 export function decodeRoadTile(bytes: Uint8Array) {
   let at = 0
@@ -60,5 +62,5 @@ export function decodeRoadTile(bytes: Uint8Array) {
     let ref = 0
     return { id: way, nodes: list(() => nodes[(ref += sint())].id), tags: tags() }
   })
-  return { magic, version, z, x, y, margin, fastMargin, nodes, ways, end: at }
+  return { magic, version, z, x, y, margin, fastMargin, nodes, ways, decks: decodeDecks(bytes.subarray(at)), end: at }
 }

@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import postgres from 'postgres'
 import { dbUrl } from '../db'
-import { RawOsmUnavailable, readRoadRows, tileBounds } from './osm-roads.service'
+import { RawOsmUnavailable, readDecks, readRoadRows, tileBounds } from './osm-roads.service'
 
 const enabled = process.env.BARRELMAN_INTEGRATION_TESTS === '1'
 const [Z, X, Y] = [15, 9649, 12315]
@@ -71,4 +71,67 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     await sql`CREATE TEMP TABLE planet_osm_nodes (id bigint PRIMARY KEY, lat int, lon int, tags jsonb)`
     await expect(read()).rejects.toBeInstanceOf(RawOsmUnavailable)
   })
+})
+
+describe.skipIf(!enabled)('readDecks', () => {
+  const sql = postgres(dbUrl, { max: 1, onnotice: () => {} })
+  const read = () => readDecks(tileBounds(Z, X, Y, 400), sql)
+  const step = 6 * metre
+  /** A deck running north from `lat`, a point every 6 m, climbing a decimetre a point. */
+  const deck = (id: string, lat: number, points: number, sides: boolean) => {
+    const line = Array.from({ length: points }, (_, i) => `${west} ${lat + i * step}`).join(',')
+    const each = Array.from({ length: points }, (_, i) => i / 10)
+    return sql`INSERT INTO bridge_decks (id, kind, layer, ways, grounded, edges, heights, left_edges, right_edges, geom)
+      VALUES (${id}, 'path', 2, '{21,22}', '{t,f}', '{1.5,2}', ${each}, ${sides ? each : null}, ${sides ? each : null},
+        ST_GeomFromText(${`LINESTRING(${line})`}, 4326))`
+  }
+
+  beforeAll(async () => {
+    await sql`CREATE TEMP TABLE geo_places (osm_type char(1), osm_id bigint, tags jsonb)`
+    await sql`INSERT INTO geo_places VALUES ('W', 21, '{"highway": "cycleway"}'), ('N', 21, '{"highway": "crossing"}')`
+    await sql`CREATE TEMP TABLE bridge_decks (id text, kind text, layer int, ways bigint[], grounded boolean[], edges real[], heights real[],
+      left_edges real[], right_edges real[], geom geometry(LineString, 4326))`
+    await deck('a long one', north - 600 * metre, 400, true)
+    await deck('beyond', north + 450 * metre, 10, false)
+    await deck('near', north + 350 * metre, 4, false)
+  })
+  afterAll(() => sql.end())
+
+  test('gives the decks near a tile, cut to what lies there', async () => {
+    const [long, near, ...more] = await read()
+    expect(more).toEqual([])
+    expect(near).toMatchObject({ kind: 'path', layer: 2, what: 'cycleway', ways: [21, 22], grounded: [true, false], whole: [true, true], edges: [[1.5, 2]] })
+    expect(near.heights[3]).toBeCloseTo(0.3, 5)
+    expect(near.points[1][1] - near.points[0][1]).toBeCloseTo(step, 6)
+    expect(long.whole).toEqual([true, false])
+    expect(long.points.length).toBeWithin(165, 170)
+    expect(long.edges).toHaveLength(long.points.length)
+  })
+
+  test('has none where decks were never built', async () => {
+    await sql`DROP TABLE bridge_decks`
+    // Where this runs against an instance's own database, its decks come into view.
+    const [{ gone }] = await sql`SELECT to_regclass('bridge_decks') IS NULL AS gone`
+    if (gone) expect(await read()).toEqual([])
+  })
+
+  test('gives up on a query that takes too long, leaving the connection free', async () => {
+    const locked = postgres(dbUrl, { max: 1, onnotice: () => {} })
+    try {
+      await locked`CREATE SCHEMA IF NOT EXISTS osm_roads_slow_test`
+      await locked`CREATE OR REPLACE VIEW osm_roads_slow_test.bridge_decks AS
+        SELECT 'a'::text AS id, 'road'::text AS kind, 1 AS layer, '{1}'::bigint[] AS ways, '{t,t}'::boolean[] AS grounded, '{1,1}'::real[] AS edges,
+          '{1,1}'::real[] AS heights, NULL::real[] AS left_edges, NULL::real[] AS right_edges,
+          ST_MakeLine(ST_SetSRID(ST_MakePoint(pg_sleep(30)::text::float8, 0), 4326), ST_SetSRID(ST_MakePoint(1, 1), 4326)) AS geom`
+      await locked`CREATE TABLE IF NOT EXISTS osm_roads_slow_test.geo_places (osm_type char(1), osm_id bigint, tags jsonb)`
+      await locked`SET search_path = osm_roads_slow_test, public`
+      const started = performance.now()
+      await expect(readDecks(tileBounds(Z, X, Y, 400), locked, 200)).rejects.toThrow()
+      expect(performance.now() - started).toBeLessThan(3000)
+      expect((await locked`SELECT 1 AS one`)[0].one).toBe(1)
+    } finally {
+      await locked`DROP SCHEMA IF EXISTS osm_roads_slow_test CASCADE`
+      await locked.end()
+    }
+  }, 15_000)
 })
