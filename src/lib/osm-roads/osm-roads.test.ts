@@ -68,6 +68,15 @@ describe('tag selection', () => {
     ).toEqual([['highway', 'primary'], ['parking:left', 'lane'], ['turn:lanes:forward', 'left|through']])
   })
 
+  test('keeps who uses a path and what it is made of', () => {
+    const path = {
+      bicycle: 'designated', 'cycleway:surface:colour': 'green', foot: 'designated', 'footway:surface': 'concrete',
+      'footway:width': '1.5', highway: 'cycleway', lane_markings: 'yes', segregated: 'yes', surface: 'asphalt',
+      'surface:colour': 'red', width: '4',
+    }
+    expect(roadWayTags(path)).toEqual(Object.entries(path))
+  })
+
   test('leaves a node with only qualifiers untagged', () => {
     expect(roadNodeTags({ direction: 'forward', source: 'survey' })).toEqual([])
     expect(roadNodeTags({ direction: 'forward', highway: 'stop' })).toEqual([['direction', 'forward'], ['highway', 'stop']])

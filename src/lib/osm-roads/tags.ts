@@ -20,8 +20,8 @@ const WAY_KEYS = new Set([
 ])
 
 const WAY_PREFIXES = [
-  'access:lanes', 'bicycle:lanes', 'bus:lanes', 'busway:', 'change:', 'crossing:', 'cycleway:', 'hgv:lanes', 'kerb:',
-  'lanes:', 'maxspeed:', 'motor_vehicle:lanes', 'oneway:', 'parking:', 'placement:', 'psv:lanes', 'ramp:', 'shoulder:',
+  'access:lanes', 'bicycle:lanes', 'bus:lanes', 'busway:', 'change:', 'crossing:', 'cycleway:', 'footway:', 'hgv:lanes',
+  'kerb:', 'lanes:', 'maxspeed:', 'motor_vehicle:lanes', 'oneway:', 'parking:', 'placement:', 'psv:lanes', 'ramp:', 'shoulder:',
   'sidewalk:', 'surface:lanes', 'traffic_signals:', 'turn:', 'vehicle:lanes', 'verge:', 'width:',
 ]
 
