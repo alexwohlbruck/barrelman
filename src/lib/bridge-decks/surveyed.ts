@@ -8,6 +8,7 @@
  * held to them meets it. They come before anything OSM's tags or the rules in
  * elevation.ts say: every place of the profile is a pin of the way it is on.
  */
+import type { Deck } from './build'
 import { terrainHeight } from './datum'
 import { beside, mercator, metresPerUnit, type Kind, type Point, type Way } from './profile'
 
@@ -121,4 +122,36 @@ export function surveyedWays(ways: Way[], surveyed: Surveyed[], landed: Set<stri
 export function surveyedBounds(s: Surveyed): [number, number, number, number] {
   const [xs, ys] = [s.line.map(p => p[0]), s.line.map(p => p[1])]
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+
+/** Farthest a built deck may lie from its survey, up or down and sideways, in metres. */
+export const OFF = { height: 0.5, side: 1 }
+/** Metres from a deck's end on the ground within which its height is not compared: it eases onto the terrain there. */
+const EASED = 40
+
+export type Off = { ways: number[]; lng: number; lat: number; height: number; side: number }
+
+/**
+ * The places, at each point of a surveyed roadway, where the deck built on it stands off the survey by more than OFF allows. A deck is matched
+ * by its ways; `read` counts the places compared, so that nothing found and
+ * nothing looked at can be told apart.
+ */
+export function offSurvey(decks: Array<Pick<Deck, 'ways' | 'kind' | 'points' | 'heights' | 'grounded' | 'length'>>, surveyed: Surveyed[]): { read: number; off: Off[] } {
+  const found = { read: 0, off: [] as Off[] }
+  for (const s of surveyed) {
+    const on = decks.filter(d => d.kind === s.kind && d.ways.some(w => s.ways.includes(w)))
+    if (!on.length) continue
+    for (const [lng, lat, want] of s.line) {
+      const point = mercator(lng, lat)
+      const near = on.map(d => ({ d, ...beside(d.points, point) })).filter(b => b.alongside).sort((a, b) => a.distance - b.distance)[0]
+      if (!near) continue
+      const { d, segment, t } = near
+      const run = ((segment - 1 + t) / (d.points.length - 1)) * d.length
+      if ((d.grounded[0] && run < EASED) || (d.grounded[1] && d.length - run < EASED)) continue
+      const height = d.heights[segment - 1] + (d.heights[segment] - d.heights[segment - 1]) * t - want
+      found.read++
+      if (Math.abs(height) > OFF.height || near.distance > OFF.side) found.off.push({ ways: s.ways, lng, lat, height, side: near.distance })
+    }
+  }
+  return found
 }

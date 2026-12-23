@@ -173,7 +173,7 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
 }
 
 /** The surveyed roadways of landmark models in a box: none before landmarks are first imported. */
-async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Surveyed[]> {
+export async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Surveyed[]> {
   const [{ known }] = await sql`SELECT to_regclass('landmark_roadways') IS NOT NULL AS known`
   if (!known) return []
   const rows: Array<{ kind: Kind; layer: number; ways: string[]; heights: number[]; coords: number[][] }> = await sql`

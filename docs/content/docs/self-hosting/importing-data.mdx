@@ -953,6 +953,11 @@ profile queues the decks near it, and Update Bridge Decks rebuilds them. A
 dataset release imported before Barrelman read these is not read again until
 the next one: run "Import 3D landmarks (full)" once after upgrading.
 
+`bun run import/check-surveyed-decks.ts` compares the stored decks with those
+profiles, at every point of them, and exits with 1 where a deck stands more than
+0.5 m above or below its survey or 1 m beside it. It only reads. Run it once the
+decks near new surveys are rebuilt; name landmarks to compare only those.
+
 Mapterhorn keeps each terrain source's own vertical datum, so an `ele`, on
 EGM96, is converted to the datum of the terrain under it
 (`src/lib/bridge-decks/datum.ts`). In the conterminous US the terrain is USGS

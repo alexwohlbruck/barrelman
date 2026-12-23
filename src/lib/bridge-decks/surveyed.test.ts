@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { mercator, type Way } from './profile'
-import { readSurveyed, surveyedWays, type Surveyed } from './surveyed'
+import { offSurvey, readSurveyed, surveyedWays, type Surveyed } from './surveyed'
 
 const Y = 35.225
 const M = 1 / 110940
@@ -53,4 +53,15 @@ test('a file is read whole or not at all', () => {
     { datum: 'NAVD88', roadways: [{ ...roadway, line: [[-80.8, Y, 10], [-80.7, Y, null]] }] },
     { datum: 'NAVD88', roadways: [{ ...roadway, kind: 'canal' }] }])
     expect(readSurveyed(bad)).toHaveProperty('skip')
+})
+
+test('a built deck is compared with its survey, height and side', () => {
+  const deck = (rise: number, north = 0) => {
+    const points = Array.from({ length: 101 }, (_, i) => mercator(-80.835 + i * 5e-5, Y + north * M))
+    return { ways: [7], kind: 'road' as const, points, heights: points.map((_, i) => 20 - Math.abs(i - 50) / 5 + rise), grounded: [true, false] as [boolean, boolean], length: 455 }
+  }
+  expect(offSurvey([deck(0)], [roadway])).toEqual({ read: 2, off: [] })
+  expect(offSurvey([deck(0.6)], [roadway]).off.map(o => Math.round(o.height * 10) / 10)).toEqual([0.6, 0.6])
+  expect(offSurvey([deck(0, 1.5)], [roadway]).off.map(o => Math.round(o.side * 10) / 10)).toEqual([1.5, 1.5])
+  expect(offSurvey([{ ...deck(5), ways: [8] }], [roadway])).toEqual({ read: 0, off: [] })
 })

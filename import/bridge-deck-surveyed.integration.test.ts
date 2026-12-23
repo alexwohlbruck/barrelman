@@ -15,6 +15,7 @@ import { Dem } from '../src/lib/bridge-decks/dem'
 import { grid, toUnits } from '../src/lib/bridge-decks/grid'
 import type { Surveyed } from '../src/lib/bridge-decks/surveyed'
 import { storeRoadways } from '../src/services/landmark-import.service'
+import { checkSurveyed } from './check-surveyed-decks'
 import { buildArea } from './generate-bridge-decks'
 
 const DATABASE_URL = process.env.BARRELMAN_INTEGRATION_TESTS ? process.env.DATABASE_URL : undefined
@@ -125,6 +126,15 @@ run('decks of a surveyed bridge', () => {
     expect(await off(6, road, 15)).toBeLessThan(0.05)
     expect(await off(9, walk, 15)).toBeLessThan(0.05)
   }, 60_000)
+
+  test('the check over the stored decks finds them on their survey, and one that is not', async () => {
+    expect(await checkSurveyed(sql)).toMatchObject({ missing: [], off: [] })
+    await sql`UPDATE bridge_decks SET heights = ARRAY(SELECT h - 1 FROM unnest(heights) h) WHERE 9 = ANY(ways)`
+    const { off } = await checkSurveyed(sql)
+    expect(off.length).toBeGreaterThan(30)
+    expect(new Set(off.map(o => o.landmark))).toEqual(new Set(['bridge']))
+    await sql`UPDATE bridge_decks SET heights = ARRAY(SELECT h + 1 FROM unnest(heights) h) WHERE 9 = ANY(ways)`
+  })
 
   // The promenade itself leaves the ground at 10 %; easing onto the ground is a little steeper for a moment.
   test('its ends meet the ground without a step', async () => {
