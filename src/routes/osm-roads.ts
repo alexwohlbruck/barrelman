@@ -1,6 +1,6 @@
 import Elysia, { t } from 'elysia'
 import { apiAuthAfter } from '../middleware/api-auth'
-import { OSM_ROADS_ZOOM, RawOsmUnavailable, roadTile } from '../services/osm-roads.service'
+import { OSM_ROADS_ZOOM, RawOsmUnavailable, WITHOUT_DECKS_TTL_S, roadTile, type RoadTile } from '../services/osm-roads.service'
 import { compressBytes, etagMatches, negotiateEncoding, weakEtag } from '../lib/http-encoding'
 import { serverError } from '../lib/errors'
 import { EMPTY_TILE_CACHE_CONTROL, tileAuthHandler } from './tiles'
@@ -9,6 +9,8 @@ const INT_RE = /^\d{1,10}$/
 const Y_RE = /^\d{1,10}(\.[A-Za-z0-9]+)?$/
 
 const TILE_CACHE = 'public, max-age=86400, stale-while-revalidate=604800'
+/** For roads sent without their bridge decks, which should come back by themselves. */
+const WITHOUT_DECKS_CACHE = `public, max-age=${WITHOUT_DECKS_TTL_S}`
 
 /**
  * Raw OpenStreetMap roads per tile, for clients that generate street geometry
@@ -35,9 +37,9 @@ export function createOsmRoadRoutes(deps: { tile?: typeof roadTile } = {}) {
           return { error: `osm_roads tiles exist at zoom ${OSM_ROADS_ZOOM} only` }
         }
 
-        let bytes: Uint8Array
+        let found: RoadTile
         try {
-          bytes = await tile(OSM_ROADS_ZOOM, column, row)
+          found = await tile(OSM_ROADS_ZOOM, column, row)
         } catch (error) {
           if (error instanceof RawOsmUnavailable) {
             set.status = 501
@@ -46,8 +48,9 @@ export function createOsmRoadRoutes(deps: { tile?: typeof roadTile } = {}) {
           return serverError(request, set, error, 'Road tile failed')
         }
 
-        const shared = { 'cache-control': TILE_CACHE, 'access-control-allow-origin': '*', vary: 'Accept-Encoding' }
-        if (!bytes.length) return new Response(null, { status: 204, headers: { ...shared, 'cache-control': EMPTY_TILE_CACHE_CONTROL } })
+        const { bytes, withoutDecks } = found
+        const shared = { 'cache-control': withoutDecks ? WITHOUT_DECKS_CACHE : TILE_CACHE, 'access-control-allow-origin': '*', vary: 'Accept-Encoding' }
+        if (!bytes.length) return new Response(null, { status: 204, headers: withoutDecks ? shared : { ...shared, 'cache-control': EMPTY_TILE_CACHE_CONTROL } })
 
         const encoding = negotiateEncoding(headers['accept-encoding'])
         const sent = encoding ? compressBytes(bytes, encoding, { brQuality: 5, gzipLevel: 6 }) : bytes

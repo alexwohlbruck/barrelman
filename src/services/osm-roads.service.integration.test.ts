@@ -114,4 +114,24 @@ describe.skipIf(!enabled)('readDecks', () => {
     const [{ gone }] = await sql`SELECT to_regclass('bridge_decks') IS NULL AS gone`
     if (gone) expect(await read()).toEqual([])
   })
+
+  test('gives up on a query that takes too long, leaving the connection free', async () => {
+    const locked = postgres(dbUrl, { max: 1, onnotice: () => {} })
+    try {
+      await locked`CREATE SCHEMA IF NOT EXISTS osm_roads_slow_test`
+      await locked`CREATE OR REPLACE VIEW osm_roads_slow_test.bridge_decks AS
+        SELECT 'a'::text AS id, 'road'::text AS kind, 1 AS layer, '{1}'::bigint[] AS ways, '{t,t}'::boolean[] AS grounded, '{1,1}'::real[] AS edges,
+          '{1,1}'::real[] AS heights, NULL::real[] AS left_edges, NULL::real[] AS right_edges,
+          ST_MakeLine(ST_SetSRID(ST_MakePoint(pg_sleep(30)::text::float8, 0), 4326), ST_SetSRID(ST_MakePoint(1, 1), 4326)) AS geom`
+      await locked`CREATE TABLE IF NOT EXISTS osm_roads_slow_test.geo_places (osm_type char(1), osm_id bigint, tags jsonb)`
+      await locked`SET search_path = osm_roads_slow_test, public`
+      const started = performance.now()
+      await expect(readDecks(tileBounds(Z, X, Y, 400), locked, 200)).rejects.toThrow()
+      expect(performance.now() - started).toBeLessThan(3000)
+      expect((await locked`SELECT 1 AS one`)[0].one).toBe(1)
+    } finally {
+      await locked`DROP SCHEMA IF EXISTS osm_roads_slow_test CASCADE`
+      await locked.end()
+    }
+  }, 15_000)
 })

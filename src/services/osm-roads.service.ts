@@ -125,13 +125,16 @@ type DeckRow = {
   line: [number, number][]; heights: number[]; edges: [number, number]; lefts: number[] | null; rights: number[] | null
 }
 
+/** The longest a tile waits for its decks. They take a few milliseconds. */
+const DECKS_LIMIT_MS = 2000
+
 /**
  * The bridge decks near a tile, from the table Build Bridge Decks fills: joined
  * when the tile is made, so roads kept in a file need no rebuilding when heights
  * change. None where that has not run.
  */
-export async function readDecks(near: Bounds, sql: Sql = connection): Promise<TileDeck[]> {
-  const rows = await sql<DeckRow[]>`
+export async function readDecks(near: Bounds, sql: Sql = connection, limitMs = DECKS_LIMIT_MS): Promise<TileDeck[]> {
+  const query = sql<DeckRow[]>`
     SELECT d.kind, d.layer, d.grounded, d.ways::text[] AS ways, w.what, ST_AsGeoJSON(d.geom, 7)::json->'coordinates' AS line,
            d.heights, d.edges, d.left_edges AS lefts, d.right_edges AS rights
     FROM bridge_decks d
@@ -140,10 +143,13 @@ export async function readDecks(near: Bounds, sql: Sql = connection): Promise<Ti
       WHERE g.osm_type = 'W' AND g.osm_id = d.ways[1] LIMIT 1) w ON true
     WHERE d.geom && ST_MakeEnvelope(${near[0]}::float8, ${near[1]}::float8, ${near[2]}::float8, ${near[3]}::float8, 4326)
     ORDER BY d.id
-  `.catch((error) => {
+  `
+  // Cancelled where it runs, or taken out of the queue for a connection.
+  const limit = setTimeout(() => query.cancel(), limitMs)
+  const rows = await query.catch((error) => {
     if ((error as { code?: string }).code === UNDEFINED_TABLE) return []
     throw error
-  })
+  }).finally(() => clearTimeout(limit))
   return rows.flatMap((row) => {
     const sides = row.lefts?.length === row.line.length && row.rights?.length === row.line.length
     if (row.line.length < 2 || row.heights.length !== row.line.length) return []
@@ -234,22 +240,59 @@ const MAX_READS = 4
 const CACHE_BYTES = 64 * 1024 * 1024
 /** Short beside the daily OSM update, long enough to carry a busy place. */
 const CACHE_TTL_MS = 60 * 60 * 1000
+/** How long a tile whose decks could not be read is good for, here and in caches outside. */
+export const WITHOUT_DECKS_TTL_S = 60
+/** After decks could not be read, how long tiles go without instead of each waiting to find out. */
+const DECKS_PAUSE_MS = 10 * 1000
+
+export interface RoadTile {
+  /** Empty when no road or deck comes near. */
+  bytes: Uint8Array
+  /** Set when the decks could not be read: the roads are right, but keep it only briefly. */
+  withoutDecks?: true
+}
+
+/**
+ * Reads decks, or null when that fails: the roads may come from a file that
+ * needs no database, so they are not to go down with it. Says so once, until it
+ * works again.
+ */
+function decksOrNone(read: (near: Bounds) => Promise<TileDeck[]>, pauseMs: number) {
+  let failing = false
+  let skipUntil = -Infinity
+  return async (near: Bounds): Promise<TileDeck[] | null> => {
+    if (performance.now() < skipUntil) return null
+    try {
+      const decks = await read(near)
+      if (failing) console.log('[osm-roads] bridge decks can be read again')
+      failing = false
+      return decks
+    } catch (error) {
+      if (!failing) console.error('[osm-roads] cannot read bridge decks, sending roads without them:', error instanceof Error ? error.message : error)
+      failing = true
+      skipUntil = performance.now() + pauseMs
+      return null
+    }
+  }
+}
 
 export function createRoadTiles(
   read: ReadRoads = readRoadRows,
   maxReads = MAX_READS,
-  decksNear: (near: Bounds) => Promise<TileDeck[]> = async () => [],
+  readDecksNear: (near: Bounds) => Promise<TileDeck[]> = async () => [],
+  pauseMs = DECKS_PAUSE_MS,
 ) {
-  const cache = new LRUCache<string, Uint8Array>({
+  const decksNear = decksOrNone(readDecksNear, pauseMs)
+  const cache = new LRUCache<string, RoadTile>({
     maxSize: CACHE_BYTES,
-    sizeCalculation: (tile) => tile.byteLength + 64,
+    sizeCalculation: (tile) => tile.bytes.byteLength + 64,
     ttl: CACHE_TTL_MS,
   })
-  const building = new Map<string, Promise<Uint8Array>>()
+  const building = new Map<string, Promise<RoadTile>>()
   const waiting: (() => void)[] = []
   let reading = 0
 
-  async function build(z: number, x: number, y: number): Promise<Uint8Array> {
+  async function build(z: number, x: number, y: number): Promise<RoadTile> {
     if (reading >= maxReads) await new Promise<void>((resolve) => waiting.push(resolve))
     else reading++
     try {
@@ -257,7 +300,8 @@ export function createRoadTiles(
         read(tileBounds(z, x, y, OSM_ROADS_MARGIN_M), tileBounds(z, x, y, OSM_ROADS_FAST_MARGIN_M)),
         decksNear(tileBounds(z, x, y, OSM_ROADS_DECK_MARGIN_M)),
       ])
-      return buildRoadTile(z, x, y, rows, decks)
+      const bytes = buildRoadTile(z, x, y, rows, decks ?? [])
+      return decks ? { bytes } : { bytes, withoutDecks: true }
     } finally {
       // Hand the slot straight to the next in line, or give it back.
       const next = waiting.shift()
@@ -266,7 +310,7 @@ export function createRoadTiles(
     }
   }
 
-  return async function roadTile(z: number, x: number, y: number): Promise<Uint8Array> {
+  return async function roadTile(z: number, x: number, y: number): Promise<RoadTile> {
     const key = `${z}/${x}/${y}`
     const hit = cache.get(key)
     if (hit) return hit
@@ -274,7 +318,7 @@ export function createRoadTiles(
     if (running) return running
     const work = build(z, x, y)
       .then((tile) => {
-        cache.set(key, tile)
+        cache.set(key, tile, tile.withoutDecks && { ttl: WITHOUT_DECKS_TTL_S * 1000 })
         return tile
       })
       .finally(() => building.delete(key))
