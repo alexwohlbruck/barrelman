@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import { LRUCache } from 'lru-cache'
 import type { Sql } from 'postgres'
 import { connection } from '../db'
+import { deckWithin, encodeDecks, type DeckKind, type TileDeck } from '../lib/osm-roads/decks'
 import { encodeRoadTile, type RoadNode, type RoadWay } from '../lib/osm-roads/format'
 import { RoadFile } from '../lib/osm-roads/file'
 import { FAST, MOTOR } from '../lib/osm-roads/select'
@@ -23,6 +24,12 @@ export const OSM_ROADS_MARGIN_M = 250
  * edge. There are few of them, so the wider net costs little.
  */
 export const OSM_ROADS_FAST_MARGIN_M = 1000
+
+/**
+ * The same for bridge decks. A road is raised or sunk over some 350 m before the
+ * bridge it leads to, so a tile knows every deck that far off.
+ */
+export const OSM_ROADS_DECK_MARGIN_M = 400
 
 export type Bounds = readonly [west: number, south: number, east: number, north: number]
 
@@ -113,6 +120,41 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
   return out
 }
 
+type DeckRow = {
+  kind: DeckKind; layer: number; grounded: [boolean, boolean]; ways: string[]; what: string | null
+  line: [number, number][]; heights: number[]; edges: [number, number]; lefts: number[] | null; rights: number[] | null
+}
+
+/**
+ * The bridge decks near a tile, from the table Build Bridge Decks fills: joined
+ * when the tile is made, so roads kept in a file need no rebuilding when heights
+ * change. None where that has not run.
+ */
+export async function readDecks(near: Bounds, sql: Sql = connection): Promise<TileDeck[]> {
+  const rows = await sql<DeckRow[]>`
+    SELECT d.kind, d.layer, d.grounded, d.ways::text[] AS ways, w.what, ST_AsGeoJSON(d.geom, 7)::json->'coordinates' AS line,
+           d.heights, d.edges, d.left_edges AS lefts, d.right_edges AS rights
+    FROM bridge_decks d
+    LEFT JOIN LATERAL (
+      SELECT COALESCE(g.tags->>'railway', g.tags->>'highway') AS what FROM geo_places g
+      WHERE g.osm_type = 'W' AND g.osm_id = d.ways[1] LIMIT 1) w ON true
+    WHERE d.geom && ST_MakeEnvelope(${near[0]}::float8, ${near[1]}::float8, ${near[2]}::float8, ${near[3]}::float8, 4326)
+    ORDER BY d.id
+  `.catch((error) => {
+    if ((error as { code?: string }).code === UNDEFINED_TABLE) return []
+    throw error
+  })
+  return rows.flatMap((row) => {
+    const sides = row.lefts?.length === row.line.length && row.rights?.length === row.line.length
+    if (row.line.length < 2 || row.heights.length !== row.line.length) return []
+    const deck = deckWithin({
+      kind: row.kind, layer: row.layer, grounded: row.grounded, whole: [true, true], what: row.what ?? '', ways: row.ways.map(Number),
+      points: row.line, heights: row.heights, edges: sides ? row.lefts!.map((left, i) => [left, row.rights![i]] as const) : [row.edges],
+    }, near)
+    return deck ? [deck] : []
+  })
+}
+
 /** How long to go on without looking again whether the tables, or a newer file, are there. */
 const RECHECK_MS = 60 * 1000
 
@@ -178,12 +220,13 @@ export function readEither(first: ReadRoads, second: ReadRoads, recheckMs = RECH
 
 const EMPTY = new Uint8Array(0)
 
-/** Build one tile from its rows. Empty when no road comes near it. */
-export function buildRoadTile(z: number, x: number, y: number, rows: RoadRows): Uint8Array {
+/** Build one tile from its rows and the decks near it. Empty when no road comes near it. */
+export function buildRoadTile(z: number, x: number, y: number, rows: RoadRows, decks: readonly TileDeck[] = []): Uint8Array {
   const ways: RoadWay[] = rows.ways.map((way) => ({ ...way, tags: roadWayTags(way.tags) }))
   const nodes: RoadNode[] = rows.nodes.map((node) => ({ ...node, tags: roadNodeTags(node.tags) }))
-  if (!ways.length) return EMPTY
-  return encodeRoadTile({ z, x, y, margin: OSM_ROADS_MARGIN_M, fastMargin: OSM_ROADS_FAST_MARGIN_M, nodes, ways })
+  if (!ways.length && !decks.length) return EMPTY
+  const roads = encodeRoadTile({ z, x, y, margin: OSM_ROADS_MARGIN_M, fastMargin: OSM_ROADS_FAST_MARGIN_M, nodes, ways })
+  return decks.length ? Buffer.concat([roads, encodeDecks(decks)]) : roads
 }
 
 /** Tiles read from the database at once. The rest wait, so a map opening cannot take the pool from search. */
@@ -195,6 +238,7 @@ const CACHE_TTL_MS = 60 * 60 * 1000
 export function createRoadTiles(
   read: ReadRoads = readRoadRows,
   maxReads = MAX_READS,
+  decksNear: (near: Bounds) => Promise<TileDeck[]> = async () => [],
 ) {
   const cache = new LRUCache<string, Uint8Array>({
     maxSize: CACHE_BYTES,
@@ -209,8 +253,11 @@ export function createRoadTiles(
     if (reading >= maxReads) await new Promise<void>((resolve) => waiting.push(resolve))
     else reading++
     try {
-      const rows = await read(tileBounds(z, x, y, OSM_ROADS_MARGIN_M), tileBounds(z, x, y, OSM_ROADS_FAST_MARGIN_M))
-      return buildRoadTile(z, x, y, rows)
+      const [rows, decks] = await Promise.all([
+        read(tileBounds(z, x, y, OSM_ROADS_MARGIN_M), tileBounds(z, x, y, OSM_ROADS_FAST_MARGIN_M)),
+        decksNear(tileBounds(z, x, y, OSM_ROADS_DECK_MARGIN_M)),
+      ])
+      return buildRoadTile(z, x, y, rows, decks)
     } finally {
       // Hand the slot straight to the next in line, or give it back.
       const next = waiting.shift()
@@ -239,4 +286,8 @@ export function createRoadTiles(
 /** Where scripts/build-osm-roads.ts leaves the file, on the volume the API and the worker share. */
 export const roadFilePath = () => process.env.OSM_ROADS_FILE || '/data/osm-roads.osmr'
 
-export const roadTile = createRoadTiles(readEither((near, far) => readRoadRows(near, far), createRoadFileReader(roadFilePath())))
+export const roadTile = createRoadTiles(
+  readEither((near, far) => readRoadRows(near, far), createRoadFileReader(roadFilePath())),
+  MAX_READS,
+  (near) => readDecks(near),
+)

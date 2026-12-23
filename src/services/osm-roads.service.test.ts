@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { decodeRoadTile } from '../lib/osm-roads/decode'
-import { createRoadTiles, tileBounds, type RoadRows } from './osm-roads.service'
+import type { TileDeck } from '../lib/osm-roads/decks'
+import { createRoadTiles, tileBounds, type Bounds, type RoadRows } from './osm-roads.service'
 
 const ROWS: RoadRows = {
   ways: [{ id: 7, nodes: [1, 2], tags: { highway: 'service', source: 'survey' } }],
@@ -41,6 +42,19 @@ describe('createRoadTiles', () => {
 
   test('is empty where there are no roads', async () => {
     expect(await createRoadTiles(async () => ({ ways: [], nodes: [] }))(15, 1, 1)).toHaveLength(0)
+  })
+
+  test('puts the decks near a tile after its roads', async () => {
+    const deck = {
+      kind: 'road', layer: 1, what: 'service', grounded: [true, true], whole: [true, true], ways: [7],
+      points: [[-73.99, 40.76], [-73.9899, 40.76]], heights: [5, 6.25], edges: [[3, 3]],
+    } satisfies TileDeck
+    let asked: Bounds | undefined
+    const tile = createRoadTiles(async () => ROWS, 1, async (near) => ((asked = near), [deck]))
+    const read = decodeRoadTile(await tile(15, 9649, 12315))
+    expect(read.ways).toHaveLength(1)
+    expect(read.decks).toEqual([deck])
+    expect(asked).toEqual(tileBounds(15, 9649, 12315, 400))
   })
 
   test('reads a tile once for callers at the same time and after', async () => {

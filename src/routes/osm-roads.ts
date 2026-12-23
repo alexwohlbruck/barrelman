@@ -74,7 +74,7 @@ export function createOsmRoadRoutes(deps: { tile?: typeof roadTile } = {}) {
           tags: ['Tiles'],
           summary: 'Raw OpenStreetMap roads',
           description:
-            'The OpenStreetMap ways and nodes behind the streets in a tile, untouched, for a client that generates its own street geometry. Nothing is derived: no lane, kerb or marking is worked out here. Zoom 15 only.\n\n' +
+            'The OpenStreetMap ways and nodes behind the streets in a tile, untouched, for a client that generates its own street geometry, with the height of every bridge deck near it. No lane, kerb or marking is worked out here. Zoom 15 only.\n\n' +
             'This is **not** a vector tile. It keeps what one loses: node ids, so ways that share a node still do; coordinates at OSM\'s own precision (1e-7°); and whole ways, uncut.\n\n' +
             '**What is in it.** Every road for motor traffic, cycleway, mapped sidewalk, crossing and traffic island (`highway=*`), every `area:highway` outline and every `amenity=parking` outline that comes within 250 m of the tile, and motorways, trunk roads and their links within 1 km. Neighbouring tiles therefore hold the same roads around the edge they share, and overlap: match by id. Ways carry the tags that shape a street (lanes, turns, widths, sidewalks, parking, bridges and so on, and `name` and `ref`); nodes carry signals, crossings, signs, kerbs and barriers. Further tags may be added.\n\n' +
             '**Format.** Version 1. Every number is an unsigned LEB128 varint, and signed ones are zigzag encoded first. In order:\n\n' +
@@ -84,7 +84,14 @@ export function createOsmRoadRoutes(deps: { tile?: typeof roadTile } = {}) {
             '- nodes, by ascending id: a count, then for each its id, latitude and longitude (signed, 1e-7°), each less the previous node\'s\n' +
             '- node tags: a count, then for each tagged node its index less the previous one\'s, a tag count, and key and value string indices\n' +
             '- ways, by ascending id: a count, then for each its id less the previous one\'s, a count of nodes and their indices (signed, each less the one before, starting from 0 in every way), a tag count, and key and value string indices\n\n' +
-            'Skip header bytes past the fields listed, and ignore anything after the ways: both may grow within version 1.\n\n' +
+            '**Bridge decks.** After the ways, where bridge decks have been built and one lies within 400 m: the 4 bytes `DECK`, a length in bytes, a count, and per deck its length in bytes, then\n\n' +
+            '- kind (0 road, 1 path, 2 rail), layer (signed), and flags: 1 the start lands on the ground, 2 the end does, 4 the line starts at the deck\'s start, 8 it runs to its end (else it is cut a little past the 400 m), 16 each point has its own edges\n' +
+            '- its `highway` or `railway` value, as a byte length and UTF-8 bytes\n' +
+            '- the ways it is made of: a count, then ids (signed), each less the previous one\n' +
+            '- a count of points about 6 m apart, then lists of latitudes, longitudes (1e-7°) and deck heights (centimetres above sea level, in the terrain tiles\' datum)\n' +
+            '- lists of the distances in decimetres to its left and right edges, one per point with flag 16, else one value each\n\n' +
+            'A list is signed and holds each value less twice the one before plus the one before that, 0 standing in at its start.\n\n' +
+            'Skip header bytes past the fields listed, bytes at the end of a deck, and anything after the ways or decks you do not know: all may grow within version 1. Later parts start as `DECK` does, with 4 bytes and a length.\n\n' +
             '`204` where there are no roads, which includes places this instance has no OpenStreetMap data for. `501` on an instance that keeps no raw ways and nodes. Needs a key with the `tiles` scope and costs one credit. Each tile carries a weak `ETag`.',
         },
       },
