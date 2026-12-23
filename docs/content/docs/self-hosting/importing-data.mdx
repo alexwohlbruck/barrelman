@@ -941,6 +941,16 @@ a deck height by the bridge's Wikidata item; adding the tag to OSM is better.
 A change to these tags reaches the decks on the next Build Bridge Decks, or
 through replication as below.
 
+Heights surveyed for a landmark come before all of these. Barrelman's own
+landmark dataset sends, with a bridge's model, the line of each roadway, path
+and track on it and its height about every 20 m, read from lidar, which is what
+the model is built round. "Import Landmarks" keeps them in `landmark_roadways`,
+and a deck on one is pinned to it every 20 m instead of to its `ele` nodes. A
+way is found by its OSM id, or, once OSM has renumbered it, by lying along the
+profile. Within 12 m of an end on the ground nothing is pinned, so the deck
+still meets the terrain there. An import that adds, changes or withdraws a
+profile queues the decks near it, and Update Bridge Decks rebuilds them.
+
 Mapterhorn keeps each terrain source's own vertical datum, so an `ele`, on
 EGM96, is converted to the datum of the terrain under it
 (`src/lib/bridge-decks/datum.ts`). In the conterminous US the terrain is USGS

@@ -19,6 +19,7 @@ import { clip, contains, degreeBox, toDegrees, toUnits, UNITS_PER_DEGREE, type U
 import type { Built } from '../src/lib/bridge-decks/queue'
 import { clearance, deckLevel, metres, TOWER, type Seamark, type Support } from '../src/lib/bridge-decks/elevation'
 import { geoidGap, terrainHeight } from '../src/lib/bridge-decks/datum'
+import { surveyedWays, type Surveyed } from '../src/lib/bridge-decks/surveyed'
 import { inside, lngLat, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
 
 type Sql = postgres.Sql
@@ -171,9 +172,19 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
   return rows
 }
 
+/** The surveyed roadways of landmark models in a box: none before landmarks are first imported. */
+async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Surveyed[]> {
+  const [{ known }] = await sql`SELECT to_regclass('landmark_roadways') IS NOT NULL AS known`
+  if (!known) return []
+  const rows: Array<{ kind: Kind; layer: number; ways: string[]; heights: number[]; coords: number[][] }> = await sql`
+    SELECT kind, layer, ways::text[] AS ways, heights, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords
+    FROM landmark_roadways WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326) ORDER BY landmark_id, position`
+  return rows.map(r => ({ kind: r.kind, layer: r.layer, ways: r.ways.map(Number), line: r.coords.map(([lng, lat], i) => [lng, lat, r.heights[i]] as [number, number, number]) }))
+}
+
 export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const pins = await nodeHeights(sql, rows.map(r => r.id))
-  const ways = rows.map(r => toWay(r, pins))
+  const tagged = rows.map(r => toWay(r, pins))
   const xs = rows.flatMap(r => r.coords.map(c => c[0]))
   const ys = rows.flatMap(r => r.coords.map(c => c[1]))
   const [w, s, e, n] = [Math.min(...xs) - 0.001, Math.min(...ys) - 0.001, Math.max(...xs) + 0.001, Math.max(...ys) + 0.001]
@@ -194,6 +205,7 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   }
   const onGround = new Set(landed.map(at))
   const raised = new Set(landed.filter(l => l.raised).map(at))
+  const ways = surveyedWays(tagged, await surveyedNear(sql, [w, s, e, n]), new Set([...onGround].filter(k => !raised.has(k))))
 
   // Outlines are rare: found by their tag's index, then the box.
   const outlineRows: Array<{ id: string; tags: Record<string, string>; coords: number[][][][] }> = await sql`

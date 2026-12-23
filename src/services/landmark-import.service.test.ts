@@ -109,6 +109,15 @@ describe('landmarkRow', () => {
     expect(row(source('openlandmarks'), asset()).wikidata).toBeNull()
   })
 
+  it('takes a bridge’s surveyed roadways, and leaves out a file it could not check', () => {
+    const file = { url: '/roadways/golden-gate/x.json', bytes: 9, sha256: sha('c') }
+    const ours = source('barrelman')
+    expect(row(ours, asset({ roadways: file })).roadways).toEqual(file)
+    expect(row(ours, asset()).roadways).toBeNull()
+    expect(row(ours, asset({ roadways: { ...file, sha256: 'nope' } })).roadways).toBeNull()
+    expect(row(ours, asset({ roadways: { ...file, url: 'https://example.org/x.json' } })).roadways).toBeNull()
+  })
+
   it('drops the detail zoom when there is no detail model', () => {
     const r = row(source('openlandmarks'), asset({ lods: { low: asset().lods.low } }))
     expect(r.detail).toBeNull()

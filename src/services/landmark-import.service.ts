@@ -41,6 +41,7 @@ import { mkdir, readdir, rename, unlink } from 'fs/promises'
 import { connection as sql } from '../db'
 import { envNumber, envRaw, envString } from '../config/env'
 import { landmarkCacheAvailable } from '../lib/landmark-cache'
+import { readSurveyed, type Surveyed } from '../lib/bridge-decks/surveyed'
 import {
   ensureLandmarksSchema,
   glbBounds,
@@ -163,6 +164,12 @@ export type LandmarkAsset = {
   authors?: string[]
   artisticLicense?: string
   metadata?: string
+  /**
+   * Not in Open Landmarks' schema; the Barrelman dataset sends it for a bridge
+   * whose roadways were surveyed. The file is described in
+   * src/lib/bridge-decks/surveyed.ts.
+   */
+  roadways?: { url: string; bytes: number; sha256: string }
 }
 
 /** One landmark ready to write: the placement and its one or two models. */
@@ -183,6 +190,7 @@ export type LandmarkRow = {
   author: string
   attribution: string | null
   metadata: string | null
+  roadways: LandmarkAsset['roadways'] | null
   low: { modelId: string; lod: Lod }
   detail: { modelId: string; lod: Lod } | null
 }
@@ -231,6 +239,7 @@ export function landmarkRow(source: LandmarkSource, asset: LandmarkAsset): Landm
     author: (asset.authors ?? []).join(', ') || source.author,
     attribution: asset.attribution || source.attribution,
     metadata: asset.metadata ?? null,
+    roadways: asset.roadways && SHA_RE.test(asset.roadways.sha256) && asset.roadways.url?.startsWith('/') ? asset.roadways : null,
     low: { modelId: `${ours}-low`, lod: asset.lods.low },
     detail: detail ? { modelId: `${ours}-detail`, lod: detail } : null,
   }
@@ -292,6 +301,46 @@ async function fetchGlb(base: string, cacheDir: string, lod: Lod, refetch: boole
   await Bun.write(tmp, bytes)
   await rename(tmp, path)
   return { path, bytes, fetched: true }
+}
+
+/** A bridge's surveyed roadways, checked against their published hash. */
+async function fetchRoadways(base: string, file: NonNullable<LandmarkAsset['roadways']>): Promise<Surveyed[] | { skip: string }> {
+  const bytes = await readSource(base, file.url, 30_000)
+  if (new Bun.CryptoHasher('sha256').update(bytes).digest('hex') !== file.sha256) throw new Error(`${file.url}: hash mismatch`)
+  return readSurveyed(JSON.parse(new TextDecoder().decode(bytes)))
+}
+
+/**
+ * Replace a source's surveyed roadways, and queue the bridge decks near each
+ * one added, changed or withdrawn, so Update Bridge Decks builds them anew.
+ * Nothing is queued where no decks are built or no queue is kept.
+ */
+export async function storeRoadways(tx: typeof sql, origin: string, surveyed: Map<string, Surveyed[]>): Promise<number> {
+  const rows = [...surveyed].flatMap(([id, roadways]) => roadways.map((r, position) => ({
+    id, position, kind: r.kind, layer: r.layer, ways: `{${r.ways.join(',')}}`, heights: `{${r.line.map(p => p[2]).join(',')}}`,
+    line: `SRID=4326;LINESTRING(${r.line.map(p => `${p[0]} ${p[1]}`).join(',')})`,
+  })))
+  await tx`CREATE TEMP TABLE new_roadways (LIKE landmark_roadways) ON COMMIT DROP`
+  for (const r of rows)
+    await tx`INSERT INTO new_roadways (landmark_id, position, kind, layer, ways, heights, geom)
+      VALUES (${r.id}, ${r.position}, ${r.kind}, ${r.layer}, ${r.ways}::text::bigint[], ${r.heights}::text::real[], ${r.line}::text::geometry)`
+  const moved = await tx<{ box: string }[]>`
+    WITH old AS (SELECT r.* FROM landmark_roadways r JOIN landmarks l ON l.id = r.landmark_id WHERE l.origin = ${origin})
+    SELECT DISTINCT ST_Envelope(ST_Expand(COALESCE(n.geom, o.geom), 0.0005))::text AS box
+    FROM old o FULL JOIN new_roadways n USING (landmark_id, position)
+    WHERE o.landmark_id IS NULL OR n.landmark_id IS NULL OR (o.kind, o.layer, o.ways, o.heights) IS DISTINCT FROM (n.kind, n.layer, n.ways, n.heights)
+      OR NOT ST_OrderingEquals(o.geom, n.geom)`
+  await tx`DELETE FROM landmark_roadways r USING landmarks l WHERE l.id = r.landmark_id AND l.origin = ${origin}`
+  await tx`INSERT INTO landmark_roadways SELECT * FROM new_roadways`
+  if (!moved.length) return 0
+  const [{ queue }] = await tx`SELECT to_regclass('detail_dirty') IS NOT NULL AND to_regclass('bridge_deck_cells') IS NOT NULL AS queue`
+  if (!queue) return 0
+  const queued = await tx`
+    INSERT INTO detail_dirty (layer, box)
+    SELECT 'bridge_decks', b.box FROM unnest(${moved.map(m => m.box)}::text[]) AS t(box), LATERAL (SELECT t.box::geometry AS box) b
+    WHERE EXISTS (SELECT 1 FROM bridge_deck_cells c WHERE c.box && b.box)
+      AND NOT EXISTS (SELECT 1 FROM detail_dirty q WHERE q.layer = 'bridge_decks' AND q.box ~= b.box AND q.attempts = 0)`
+  return queued.count
 }
 
 /** Run `fn` over `items`, at most `limit` at a time. */
@@ -407,6 +456,12 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
     if (fetched) result.downloaded++
     models.set(modelId, { modelId, sha256: lod.sha256, path, bytes: bytes.length, ...glbBounds(bytes) })
   })
+  const surveyed = new Map<string, Surveyed[]>()
+  await mapLimit(rows.filter((r) => r.roadways), concurrency, async (r) => {
+    const read = await fetchRoadways(base, r.roadways!)
+    if ('skip' in read) result.skipped.push(`${r.id}: roadways: ${read.skip}`)
+    else if (read.length) surveyed.set(r.id, read)
+  })
   log(`  ${result.downloaded} model files downloaded, ${models.size - result.downloaded} from cache`)
 
   await sql.begin(async (rawTx) => {
@@ -447,6 +502,8 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
           wikidata = EXCLUDED.wikidata, entrances = EXCLUDED.entrances, source_id = EXCLUDED.source_id,
           origin = EXCLUDED.origin, updated_at = now()`
     }
+    const queued = await storeRoadways(tx, source.id, surveyed)
+    if (surveyed.size || queued) log(`  roadways of ${surveyed.size} bridges, ${queued} areas of bridge decks queued for rebuilding`)
     const keep = rows.map((r) => r.id)
     await tx`DELETE FROM landmarks WHERE origin = ${source.id} AND NOT (id = ANY(${keep}))`
     await tx`
