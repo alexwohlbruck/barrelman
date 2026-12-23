@@ -81,8 +81,11 @@ export function layerOf(tags: RoadWay['tags']): number {
   const layer = parseInt(tags.layer ?? '') || 0
   return isBridge(tags) ? Math.max(1, layer) : isTunnel(tags) ? Math.min(-1, layer) : layer
 }
+/** Whether it is for people only. */
+export const isPath = (tags: RoadWay['tags']) => WALK.test(tags.highway ?? '') || tags.highway === 'cycleway'
 const drives = (tags: RoadWay['tags']) => DRIVE.test(tags.highway ?? '')
-const takesPart = ({ tags, points }: RoadWay) =>
+/** Whether its height is worked out: every road and cycleway, and paths on a layer of their own. */
+export const takesPart = ({ tags, points }: RoadWay) =>
   points.length > 1 && tags.area !== 'yes' && (drives(tags) || tags.highway === 'cycleway' || (layerOf(tags) !== 0 && WALK.test(tags.highway ?? '')))
 const isSidewalk = (tags: RoadWay['tags']) => tags.footway === 'sidewalk' || tags.cycleway === 'sidepath' || tags.is_sidepath === 'yes'
 /** Steepest a road of its class climbs. */

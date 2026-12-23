@@ -1439,6 +1439,57 @@ CREATE INDEX IF NOT EXISTS road_beds_way_idx ON road_beds (way);
 -- A bed whose terrain is not the road's is levelled both ways, lowered as well as filled.
 ALTER TABLE road_beds ADD COLUMN IF NOT EXISTS level boolean NOT NULL DEFAULT false;
 
+-- Interchanges: places where roads run over and under each other, whose heights
+-- are worked out together from a lidar survey of their roads (see
+-- src/lib/interchange-heights). Built by Build Interchanges
+-- (import/build-interchanges.ts), which keeps the survey to build from again.
+CREATE TABLE IF NOT EXISTS interchanges (
+  id text PRIMARY KEY,
+  -- The survey's roads: [{ kind, layer, ways, line: [[lng, lat, metres in the terrain's datum], ...] }, ...].
+  survey jsonb NOT NULL,
+  box geometry(Polygon, 4326) NOT NULL,
+  built_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS interchange_roads (
+  interchange text NOT NULL REFERENCES interchanges ON DELETE CASCADE,
+  way bigint NOT NULL,
+  kind text NOT NULL,
+  highway text NOT NULL,
+  layer int NOT NULL,
+  bridge boolean NOT NULL,
+  -- Whether it is on the terrain as the elevation tiles have it, all along.
+  lies boolean NOT NULL,
+  -- Metres from its middle to its edge.
+  half real NOT NULL,
+  -- Metres in the terrain's datum, one per point of geom.
+  heights real[] NOT NULL,
+  geom geometry(LineString, 4326) NOT NULL,
+  PRIMARY KEY (interchange, way)
+);
+CREATE INDEX IF NOT EXISTS interchange_roads_geom_idx ON interchange_roads USING gist (geom);
+-- How far the ground is moved to meet those roads: per elevation tile, the nodes
+-- of the grid a map draws from it (every fourth pixel's corner) and metres up.
+CREATE TABLE IF NOT EXISTS terrain_moves (
+  interchange text NOT NULL REFERENCES interchanges ON DELETE CASCADE,
+  z int NOT NULL,
+  x int NOT NULL,
+  y int NOT NULL,
+  columns int[] NOT NULL,
+  rows int[] NOT NULL,
+  metres real[] NOT NULL,
+  PRIMARY KEY (z, x, y, interchange)
+);
+-- The elevation tiles those moves change, ready to serve (terrarium, lossless WebP):
+-- two interchanges near each other may share one.
+CREATE TABLE IF NOT EXISTS terrain_tiles (
+  z int NOT NULL,
+  x int NOT NULL,
+  y int NOT NULL,
+  webp bytea NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (z, x, y)
+);
+
 -- Served in the `detail` bundle: the line as steps in 1e-7°, as bridge_deck_tiles
 -- gives it, and heights and piers in decimetres. Road beds ride along as kind `bed`,
 -- `under` marking those levelled both ways.

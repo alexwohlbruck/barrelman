@@ -1048,6 +1048,33 @@ of its area that hold neither such a road nor a bed, works out
 `GENERATOR_WORKERS` cells at once (4 unless set) and stores them one at a time
 in the cells' order, so the beds are the same whatever the number.
 
+`interchanges` holds places where roads run over and under each other, built
+by the "Build Interchanges" console task (`import/build-interchanges.ts`). Solved
+one at a time, such roads take their heights from terrain that is part deck,
+part cut and part smoothing, and meet with steps or run through each other. Here
+all of them are solved at once: roads that meet are at one height there, a road
+over another keeps clear of it, slopes stay within their class's, and each is
+drawn to its lidar survey, or where that is missing to the ground away from
+bridges and to its deck in `bridge_decks`. The survey is a file you give the
+task (`--survey file.json`), in the format of the landmark datasets' roadways
+with the roads on the ground too:
+
+```json
+{ "id": "my-interchange", "datum": "NAVD88", "roadways": [
+  { "kind": "road", "layer": 1, "ways": [120412345], "line": [[-84.3877, 33.7469, 301.2], [-84.3879, 33.7469, 301.3]] }
+] }
+```
+
+The result goes to three places. Bridges in `interchange_roads` pin the decks
+built on them, after the surveys of landmark models. Roads on the ground there
+whose height is not the terrain's ride at the end of `/tiles/osm_roads`. And the
+terrain is moved, as little as it takes, to lie just under every road on the
+ground and clear of every bridge: `terrain_tiles` holds those elevation tiles at
+zoom 12 to 15, served at `/tiles/terrain/{z}/{x}/{y}` and listed at
+`/tiles/terrain/fitted.json`. `--drop <id>` takes an interchange out again. OSM
+Update does not keep them current yet; run the task again, without a survey,
+after large road changes.
+
 `tunnel_cuts` is a table built by the "Build Tunnel Cuts" console task
 (`import/generate-tunnel-cuts.ts`), by rule from OSM and the terrain, so a
 client draws each portal's walls and carves its floor into the terrain straight

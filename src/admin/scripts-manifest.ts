@@ -1526,6 +1526,26 @@ export const SCRIPTS: ScriptDef[] = [
       'Reads the area\'s tunnels once by their tag, then rebuilds in place only the cells a tunnel ends in, so tiles keep serving meanwhile and a run can be stopped and started again. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. Fetches Mapterhorn terrain tiles around each portal unless BRIDGE_DECKS_DEM_TILES points elsewhere. OSM Update keeps the cuts current afterwards (see Update Tunnel Cuts). Restart Martin afterwards on an instance that caches tiles.',
   },
   {
+    id: 'osm-interchanges',
+    name: 'Build Interchanges',
+    description:
+      'Work out the heights of all roads of an interchange together, from a lidar survey of them, and fit the terrain around to those roads: no ground over a road in a cut, none left hanging from bank to bank under a bridge. Fills interchange_roads, which "Update Bridge Decks" and the raw road tiles read, and terrain_tiles, served at /tiles/terrain.',
+    category: 'osm',
+    danger: 'safe',
+    longRunning: true,
+    confirm: false,
+    exclusive: true,
+    exec: { kind: 'process', command: 'nice', args: ['-n', '10', 'bun', 'run', 'import/build-interchanges.ts'] },
+    params: [
+      { name: 'survey', label: 'Survey file', type: 'string', apply: 'flag', flag: '--survey', placeholder: 'blank = build the stored ones again' },
+      { name: 'only', label: 'Only this one', type: 'string', apply: 'flag', flag: '--only', placeholder: 'an id, e.g. atlanta-capitol-memorial' },
+      { name: 'drop', label: 'Take one out', type: 'string', apply: 'flag', flag: '--drop', placeholder: 'an id' },
+    ],
+    source: 'import/build-interchanges.ts',
+    notes:
+      'Each interchange is swapped in by one transaction, about 5 to 15 s for a square kilometre, most of it fetching Mapterhorn terrain. The decks on its bridges are queued: run "Update Bridge Decks" afterwards, or let the next OSM Update do it. Surveys stay in the interchanges table, so a blank run builds them all again after OSM changed. Not yet kept current by OSM Update. "Take one out" puts the terrain and the decks back.',
+  },
+  {
     id: 'osm-road-beds',
     name: 'Build Road Beds',
     description:

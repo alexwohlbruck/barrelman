@@ -143,6 +143,30 @@ export function gradedTiles({ zoom, moved }: Grading): string[] {
   return [...out].sort()
 }
 
+/** RGBA pixels of an elevation tile, to 1/256 m. */
+export function encodeTerrarium(heights: Float32Array): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(heights.length * 4)
+  heights.forEach((h, i) => {
+    const v = Math.round((h + 32768) * 256)
+    out.set([(v >> 16) & 255, (v >> 8) & 255, v & 255, 255], i * 4)
+  })
+  return out
+}
+
+/** The nodes that move the pixels of one tile, as lists to keep. */
+export function nodesOf({ moved }: Grading, x: number, y: number): { columns: number[]; rows: number[]; metres: number[] } {
+  const per = TILE / CELL
+  const out = { columns: [] as number[], rows: [] as number[], metres: [] as number[] }
+  for (const [key, by] of moved) {
+    const [c, r] = key.split('/').map(Number)
+    if (c < x * per || c > (x + 1) * per || r < y * per || r > (y + 1) * per) continue
+    out.columns.push(c)
+    out.rows.push(r)
+    out.metres.push(by)
+  }
+  return out
+}
+
 /** The heights of one tile, moved. `heights` is row by row, `TILE` to a side. */
 export function graded({ moved }: Grading, x: number, y: number, heights: Float32Array): Float32Array {
   const out = heights.slice()
