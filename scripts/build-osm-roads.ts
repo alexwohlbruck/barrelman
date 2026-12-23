@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { cellAt, cellKey, ROAD_FILE_ZOOM, RoadFile, RoadFileWriter } from '../src/lib/osm-roads/file'
 import { encodeRoadTile, Writer, type RoadNode, type RoadWay, type TagList } from '../src/lib/osm-roads/format'
-import { isArea, MOTOR, roadReach, touches, type Box } from '../src/lib/osm-roads/select'
+import { isArea, MOTOR, PATHWAYS, RAILWAYS, roadReach, touches, type Box } from '../src/lib/osm-roads/select'
 import { roadNodeTags, roadWayTags } from '../src/lib/osm-roads/tags'
 
 const { values: args } = parseArgs({
@@ -275,8 +275,9 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
   const filter = Bun.spawn(
     [
       'osmium', 'tags-filter', '--no-progress', '-f', 'pbf,pbf_compression=none', '-o', '-', pbf,
-      `w/highway=${MOTOR.join(',')},cycleway`, 'w/footway=sidewalk,crossing,traffic_island',
-      'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking',
+      `w/highway=${[...MOTOR, ...PATHWAYS].join(',')}`, 'w/footway=sidewalk,crossing,traffic_island',
+      `w/railway=${RAILWAYS.join(',')}`, 'w/public_transport=platform', 'w/man_made=pier', 'w/barrier=kerb',
+      'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking,parking_space',
     ],
     { stdout: 'pipe', stderr: 'inherit' },
   )

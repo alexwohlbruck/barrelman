@@ -1,24 +1,27 @@
 /**
  * Which raw OSM tags an `osm_roads` tile carries.
  *
- * The tile is for drawing the street itself (carriageway, lanes, kerbs, paint),
+ * The tile is for drawing the street itself (carriageway, lanes, kerbs, paint)
+ * and the paths, rails, platforms and piers beside it,
  * so tags that say nothing about its shape are left out: names in other
  * languages, TIGER and import bookkeeping, addresses. Values are never changed.
  * Adding a key is not a format change; a reader looks keys up by name.
  */
 
 const WAY_KEYS = new Set([
-  'access', 'amenity', 'area', 'area:highway', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay', 'busway',
-  'change', 'covered', 'crossing', 'cutting', 'cycleway', 'direction', 'divider', 'embankment', 'est_width', 'foot',
-  'footway', 'highway', 'incline', 'indoor', 'junction', 'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location',
-  'maxspeed', 'motor_vehicle', 'motorroad', 'name', 'narrow', 'oneway', 'overtaking', 'parking', 'path', 'placement',
-  'psv', 'ref', 'segregated', 'service', 'shoulder', 'sidewalk', 'smoothness', 'surface', 'surface:colour', 'tracktype',
-  'traffic_calming', 'tunnel', 'turn', 'verge', 'width',
+  'access', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
+  'busway', 'capacity', 'change', 'covered', 'crossing', 'cutting', 'cycleway', 'direction', 'divider', 'electrified',
+  'embankment', 'est_width', 'foot', 'footway', 'gauge', 'handrail', 'highway', 'incline', 'indoor', 'junction',
+  'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location', 'man_made', 'maxspeed', 'motor_vehicle',
+  'motorroad', 'name', 'narrow', 'oneway', 'orientation', 'overtaking', 'parking', 'path', 'placement', 'psv',
+  'public_transport', 'railway', 'ramp', 'ref', 'sac_scale', 'segregated', 'service', 'shoulder', 'sidewalk',
+  'smoothness', 'step_count', 'surface', 'surface:colour', 'tracktype', 'traffic_calming', 'tunnel', 'turn', 'usage',
+  'verge', 'width',
 ])
 
 const WAY_PREFIXES = [
   'access:lanes', 'bicycle:lanes', 'bus:lanes', 'busway:', 'change:', 'crossing:', 'cycleway:', 'hgv:lanes', 'kerb:',
-  'lanes:', 'maxspeed:', 'motor_vehicle:lanes', 'oneway:', 'parking:', 'placement:', 'psv:lanes', 'shoulder:',
+  'lanes:', 'maxspeed:', 'motor_vehicle:lanes', 'oneway:', 'parking:', 'placement:', 'psv:lanes', 'ramp:', 'shoulder:',
   'sidewalk:', 'surface:lanes', 'traffic_signals:', 'turn:', 'vehicle:lanes', 'verge:', 'width:',
 ]
 

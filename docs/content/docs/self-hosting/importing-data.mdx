@@ -476,7 +476,8 @@ and "Update Sidewalk Street Names" renames the sidewalks there, at most
 ### Raw roads (optional)
 
 `/tiles/osm_roads` serves raw OpenStreetMap ways and nodes to clients that build
-their own street geometry. An import with middle tables (`planet_osm_ways` and
+their own street geometry: roads, paths, railways, platforms, piers, kerbs and
+parking. An import with middle tables (`planet_osm_ways` and
 `planet_osm_nodes`) needs nothing more. Without them the endpoint answers `501`
 until you build a file of roads:
 
