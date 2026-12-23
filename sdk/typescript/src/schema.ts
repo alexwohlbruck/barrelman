@@ -1281,7 +1281,7 @@ export interface paths {
          *     way out, and its edge segments carry `plaza: true`.
          *
          *     On a `bike` route, `bike_suitability: { weight }` (0 fastest – 1 safest) routes by
-         *     how comfortable each street is to ride (the `cycling_tiles` 0–100 `score`):
+         *     how comfortable each street is to ride (the `cycling_tiles` 0–100 `way_score`):
          *     the router is re-run a few times with the most stressful ways it took deranked, and
          *     the pass with the least stress-weighted riding time is returned. Each path then
          *     carries `bike_suitability.score` (distance-weighted mean) and `segments`

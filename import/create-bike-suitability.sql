@@ -4,9 +4,9 @@
 -- The model follows Level of Traffic Stress (Mekuria, Furth & Nixon 2012):
 -- motor traffic sets the stress, a bike facility takes some share of it away,
 -- and the riding surface, pedestrians, light and gradient cost points on top.
--- Every input is a tag on the way itself, so the layer regenerates with OSM and
--- needs no derived table: it is a plain view, read per tile through
--- `geo_places_highway_lines_geom_idx`.
+-- A way's score reads only its own tags. Where it crosses a busier street, the
+-- tiles dip to what that crossing costs. Nothing is derived ahead of time: it is
+-- all read per tile through `geo_places_highway_lines_geom_idx`.
 
 -- A tagged speed limit in km/h, or what the class implies where none is tagged.
 -- Defaults are typical US urban limits, where nearly all of our coverage is.
@@ -126,27 +126,15 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     END, 0)
 $$;
 
--- The score itself, 0 (avoid) to 100 (anyone would ride it).
-CREATE OR REPLACE FUNCTION bike_suitability_score(tags jsonb, facility text) RETURNS smallint
+-- Motor traffic, 0-100: speed carries most of it, then lanes to cross and
+-- share, then the class, which stands in for the volume OSM does not record.
+CREATE OR REPLACE FUNCTION bike_traffic_stress(tags jsonb, lanes int) RETURNS real
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
 DECLARE
   hw text := tags->>'highway';
   kmh real := bike_speed_kmh(tags);
-  lanes int := bike_lanes_per_direction(tags);
-  car_free boolean := COALESCE(facility IN ('path', 'shared_path') AND hw <> 'track'
-    OR tags->>'motor_vehicle' IN ('no', 'agricultural', 'forestry') OR tags->>'motorcar' = 'no', false);
-  traffic real := 0;
-  relief real;
-  score real;
-  incline real;
-  parked boolean;
 BEGIN
-  IF hw = 'steps' THEN RETURN 10; END IF;
-
-  -- Motor traffic: speed carries most of it, then lanes to cross and share,
-  -- then the class, which stands in for the volume OSM does not record.
-  IF NOT car_free THEN
-    traffic := CASE
+  RETURN least(100, greatest(0, CASE
       WHEN kmh <= 20 THEN 0
       WHEN kmh <= 30 THEN (kmh - 20) * 0.8
       WHEN kmh <= 50 THEN 8 + (kmh - 30) * 1.5
@@ -163,9 +151,40 @@ BEGIN
         ELSE 0
       END
     + CASE WHEN tags->>'hgv' = 'designated' THEN 8 ELSE 0 END
-    - CASE WHEN tags ? 'traffic_calming' THEN 6 ELSE 0 END;
-    traffic := least(100, greatest(0, traffic));
-  END IF;
+    - CASE WHEN tags ? 'traffic_calming' THEN 6 ELSE 0 END));
+END
+$$;
+
+-- What riding across a street costs. A lane along it is no help to someone
+-- crossing it, and every lane counts, whichever way it runs.
+CREATE OR REPLACE FUNCTION bike_crossing_stress(tags jsonb) RETURNS real
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN tags->>'highway' !~ '^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|road)(_link)?$'
+      OR tags->>'motor_vehicle' = 'no' OR tags->>'motorcar' = 'no' THEN 0
+    ELSE bike_traffic_stress(tags, COALESCE(
+      substring(tags->>'lanes' from '^\s*([0-9]+)')::int,
+      bike_lanes_per_direction(tags) * CASE WHEN tags->>'oneway' IN ('yes', '1', '-1', 'true') THEN 1 ELSE 2 END) / 2)
+  END
+$$;
+
+-- The score itself, 0 (avoid) to 100 (anyone would ride it).
+CREATE OR REPLACE FUNCTION bike_suitability_score(tags jsonb, facility text) RETURNS smallint
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE
+  hw text := tags->>'highway';
+  kmh real := bike_speed_kmh(tags);
+  car_free boolean := COALESCE(facility IN ('path', 'shared_path') AND hw <> 'track'
+    OR tags->>'motor_vehicle' IN ('no', 'agricultural', 'forestry') OR tags->>'motorcar' = 'no', false);
+  traffic real := 0;
+  relief real;
+  score real;
+  incline real;
+  parked boolean;
+BEGIN
+  IF hw = 'steps' THEN RETURN 10; END IF;
+
+  IF NOT car_free THEN traffic := bike_traffic_stress(tags, bike_lanes_per_direction(tags)); END IF;
 
   -- The share of that stress a facility takes away. A painted line does less
   -- the faster the traffic beside it.
@@ -220,6 +239,53 @@ BEGIN
 END
 $$;
 
+-- The share of a crossing's stress that traffic control within 30 m takes away.
+CREATE OR REPLACE FUNCTION bike_crossing_relief(pt geometry) RETURNS real
+LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT COALESCE(max(CASE WHEN tags->>'stop' = 'all' THEN 0.4 ELSE 0.6 END), 0)::real
+  FROM geo_places
+  WHERE geom_type = 'point'
+    AND geom && ST_Expand(pt, 30 / (111320 * cos(radians(ST_Y(pt)))), 30 / 111320.0)
+    AND (tags->>'highway' LIKE 'traffic_signals%' OR tags->>'crossing' = 'traffic_signals'
+      OR tags->>'crossing:signals' = 'yes' OR tags->>'stop' = 'all')
+    AND ST_DWithin(geom::geography, pt::geography, 30)
+$$;
+
+-- Where each rideable way in `box` crosses a busier street, and the score of
+-- that crossing. The busier street has to carry on through the shared node and
+-- so does the rider, on something other than that street, which leaves out a side
+-- street that only ends there.
+CREATE OR REPLACE FUNCTION bike_crossings(box geometry) RETURNS TABLE (osm_id bigint, pt geometry, score real)
+LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  WITH streets AS MATERIALIZED (
+    SELECT g.osm_id, g.name, g.geom, bike_crossing_stress(g.tags) AS stress, bike_rideable(g.tags) AS rideable
+    FROM geo_places g WHERE g.geom_type = 'line' AND g.tags ? 'highway' AND g.geom && box
+  ),
+  legs AS MATERIALIZED (
+    SELECT s.osm_id, s.name, d.geom AS pt, s.stress, s.rideable,
+           sum(CASE WHEN d.path[1] IN (1, ST_NPoints(s.geom)) THEN 1 ELSE 2 END) AS n
+    FROM streets s, LATERAL ST_DumpPoints(s.geom) d
+    WHERE (s.rideable OR s.stress > 0) AND d.geom && box
+    GROUP BY 1, 2, 3, 4, 5
+  ),
+  -- Grouped rather than self-joined: the planner cannot size a tile's box and
+  -- picks a nested loop for the join.
+  nodes AS MATERIALIZED (
+    SELECT l.pt, array_agg(l.osm_id) AS ids, array_agg(l.stress) AS stresses,
+           array_agg(l.rideable) AS rideables, array_agg(l.n) AS ns, array_agg(l.name) AS names,
+           max(l.stress) AS top,
+           (array_agg(l.name ORDER BY l.stress DESC))[1] AS top_name
+    FROM legs l GROUP BY l.pt HAVING sum(l.n) >= 4 AND max(l.stress) > min(l.stress)
+  )
+  SELECT w.id, j.pt, (100 - busier.stress * (1 - bike_crossing_relief(j.pt)))::real
+  FROM nodes j, unnest(j.ids, j.stresses, j.rideables) w(id, stress, rideable),
+    LATERAL (SELECT max(x.stress) AS stress, sum(x.n) AS n
+      FROM unnest(j.stresses, j.ns) x(stress, n) WHERE x.stress > w.stress) busier
+  WHERE w.rideable AND busier.n >= 2
+    AND (SELECT sum(x.n) FROM unnest(j.stresses, j.names, j.ns) x(stress, name, n)
+      WHERE x.stress < j.top AND COALESCE(x.name <> j.top_name, true)) >= 2
+$$;
+
 -- No window functions or joins, so Martin's tile envelope reaches the
 -- partial index on highway lines; see the header of create-detail-views.sql.
 DROP VIEW IF EXISTS bike_suitability CASCADE;
@@ -253,15 +319,17 @@ $$;
 
 -- Every cycling way in one tile layer, `bicycle_ways`, for both of the map's
 -- looks: the infrastructure table's ways from z9, and from z12 every rideable
--- street with its score. From z14 each scored way's ends are cut into short
--- steps that meet the next way's colour halfway, since MapLibre draws
--- `line-gradient` only on GeoJSON.
+-- street with its score. From z14 each scored way is cut into short steps where
+-- its colour changes, since MapLibre draws `line-gradient` only on GeoJSON: its
+-- ends meet the next way's colour halfway, and it dips to the score of each
+-- busier street it crosses.
 DROP FUNCTION IF EXISTS bike_suitability_tiles(integer, integer, integer);
 CREATE OR REPLACE FUNCTION cycling_tiles(z integer, x integer, y integer) RETURNS bytea
 LANGUAGE sql STABLE PARALLEL SAFE AS $$
   WITH env AS (
     SELECT ST_TileEnvelope(z, x, y) AS e3857,
-           ST_Transform(ST_TileEnvelope(z, x, y, margin => 64.0 / 4096), 4326) AS e
+           ST_Transform(ST_TileEnvelope(z, x, y, margin => 64.0 / 4096), 4326) AS e,
+           ST_Transform(ST_TileEnvelope(z, x, y, margin => 0.06), 4326) AS around
   ),
   scored AS (
     SELECT b.* FROM bike_suitability b, env WHERE z >= 12 AND b.geom && env.e
@@ -293,15 +361,39 @@ LANGUAGE sql STABLE PARALLEL SAFE AS $$
            (n0 + score) / 2.0 AS mid0, (n1 + score) / 2.0 AS mid1
     FROM ways w
   ),
+  crossings AS MATERIALIZED (
+    SELECT osm_id, array_agg(pt) AS pts, array_agg(c.score) AS lows
+    FROM bike_crossings((SELECT around FROM env WHERE z >= 14)) c GROUP BY osm_id
+  ),
+  dipped AS (
+    SELECT e.*, d.ats, d.lows, least(10, len / 4) AS flat, least(fade_m, len / 2) AS ramp
+    FROM ends e LEFT JOIN crossings c ON c.osm_id = e.osm_id
+    LEFT JOIN LATERAL (
+      SELECT array_agg(ST_LineLocatePoint(e.geom, u.pt) * e.len) AS ats, array_agg(u.low) AS lows
+      FROM unnest(c.pts, c.lows) u(pt, low) WHERE e.len > 0 AND e.score - u.low >= 4
+    ) d ON true
+  ),
   pieces AS (
-    SELECT e.*, CASE WHEN COALESCE(f0, 0) + COALESCE(f1, 0) = 0 THEN geom
-      ELSE ST_LineSubstring(geom, COALESCE(f0, 0), 1 - COALESCE(f1, 0)) END AS piece, score::real AS s FROM ends e
+    SELECT w.*, w.geom AS piece, w.score::real AS s FROM dipped w
+    WHERE COALESCE(f0, 0) + COALESCE(f1, 0) = 0 AND ats IS NULL
     UNION ALL
-    SELECT e.*, ST_LineSubstring(geom, f0 * i / 6.0, f0 * (i + 1) / 6.0), mid0 + (score - mid0) * (i + 0.5) / 6
-    FROM ends e, generate_series(0, 5) i WHERE f0 > 0
-    UNION ALL
-    SELECT e.*, ST_LineSubstring(geom, 1 - f1 * (i + 1) / 6.0, 1 - f1 * i / 6.0), mid1 + (score - mid1) * (i + 0.5) / 6
-    FROM ends e, generate_series(0, 5) i WHERE f1 > 0
+    SELECT w.*, ST_LineSubstring(w.geom, t0, t1), COALESCE(least(own, dip), own)
+    FROM dipped w,
+      LATERAL (
+        SELECT t AS t0, lead(t) OVER (ORDER BY t) AS t1 FROM (
+          SELECT unnest(ARRAY[0.0, 1.0]) AS t
+          UNION SELECT f0 * i / 6.0 FROM generate_series(1, 6) i WHERE f0 > 0
+          UNION SELECT 1 - f1 * i / 6.0 FROM generate_series(1, 6) i WHERE f1 > 0
+          UNION SELECT least(1, greatest(0, (at + side * (flat + ramp * i / 6.0)) / len))
+            FROM unnest(ats) at, generate_series(0, 6) i, unnest(ARRAY[-1, 1]) side
+        ) cuts
+      ) span,
+      LATERAL (SELECT (t0 + t1) / 2 AS mid) m,
+      LATERAL (SELECT CASE WHEN mid < f0 THEN mid0 + (score - mid0) * mid / f0
+        WHEN mid > 1 - f1 THEN mid1 + (score - mid1) * (1 - mid) / f1 ELSE score END AS own) o,
+      LATERAL (SELECT min(low + (score - low) * least(1, greatest(0, (abs(mid * len - at) - flat) / ramp))) AS dip
+        FROM unnest(ats, lows) u(at, low)) d
+    WHERE (f0 > 0 OR f1 > 0 OR ats IS NOT NULL) AND t1 - t0 > 1e-9
   )
   SELECT ST_AsMVT(t, 'bicycle_ways', 4096, 'g', 'osm_id')
   FROM (
