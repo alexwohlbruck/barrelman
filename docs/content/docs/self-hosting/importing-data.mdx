@@ -743,7 +743,7 @@ or zoom range for, so a client drawing them has nowhere else to get them:
 | `street_trees` | point | 16–17 | Individual trees, with `leaf_type`, genus/species, height and trunk girth where a surveyor recorded them |
 | `tree_rows` | line | 16–17 | Tree-lined streets, which OSM maps as one line rather than a tree per node |
 | `street_furniture` | point | 17 | Benches, bins, recycling, picnic tables, bike racks, drinking water, fountains, street lamps, bollards and billboards. `kind` names the object and `direction` is the bearing it faces. A fountain standing in any body of water (`natural=water`, `water=*`, `waterway=riverbank` or `landuse=reservoir`), or tagged `fountain=nozzle`, is `fountain_jet` |
-| `buildings_3d` | polygon | 14–16 | Building outlines and `building:part`s, with `hide_3d` marking the outlines a 3D client must not draw, plus wall and roof colour |
+| `buildings_3d` | polygon | 14–16 | Building outlines and `building:part`s, with `hide_3d` marking the outlines a 3D client must not draw, wall and roof colour, and the mapped roof |
 | `coaster_tracks` | line | 14–16 | Roller coaster tracks (`roller_coaster=track`, and the older `railway=roller_coaster`), with `name`, `colour` and a numeric `layer`. A closed track comes as its ring, not a polygon. `id` is the OSM way (`way/123`), so a client can hide the tracks a 3D landmark replaces |
 | `sport_pitches` | mixed | 14–16 | Every `leisure=pitch`: its surface (`kind=surface`, with `sport` and `surface`), regulation markings for tennis, pickleball, basketball, volleyball, beach volleyball, soccer and American football fitted to the pitch (`kind=lines`), and the nets, hoops and goals on them as points (`kind` names the prop, with `direction` in degrees and `width` in metres) |
 | `object_lines` | line or polygon | 16 | Lines a client stands up as objects: `barrier` fences, walls, retaining walls, hedges, guard rails and city walls (a closed one comes as its polygon), `power_line` and `power_minor_line`, and `catenary` over electrified track. `kind` names it, `height` is any tagged height in metres, and `line` is a power line's own `line` tag (`busbar` and `bay` are wiring inside a substation) |
@@ -1074,6 +1074,25 @@ Cuts has stored a cut.
 `buildings_3d` leaves out a bridge's `bridge:support=abutment` or `pier`
 buildings under 20 m: the deck stands in for them. Taller ones, an anchorage or
 a tower, stay.
+
+`buildings_3d` also says how roofs are built. Buildings and parts tagged after OpenStreetMap's
+[Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings)
+scheme carry what a client needs to draw their roofs. Each field is absent where
+it says nothing, so a plain building carries none:
+
+| Field | Meaning |
+| --- | --- |
+| `roof_shape` | One of the scheme's shapes, with misspellings and other names in use mapped to them. Absent on flat roofs |
+| `roof_height` | Metres from the eaves to the top, from `roof:height`, else three metres for each of `roof:levels` |
+| `roof_angle` | Slope in degrees, where there is no `roof_height` |
+| `roof_direction` | Degrees clockwise from north, down the slope, from a number or a point of the compass |
+| `roof_across` | `true` where the ridge runs along the shorter side |
+| `eaves_height` | Where the walls end, when only storeys are mapped. A mapped `height` includes the roof, so there the walls end `roof_height` below it |
+| `top_height`, `base_height` | The mapped top and foot where they are not `render_height` and `render_min_height`: heights in feet, decimal commas, storeys under a roof, and parts that take their outline's height |
+| `material`, `roof_material` | Building materials, from a fixed list |
+| `part` | `roof`, `canopy`, `carport`, `column`, `pillar`, `steps`, `stairs`, `porch`, `deck`, `balcony` or `chimney` |
+| `underground` | `true` on a part mapped on a layer below zero |
+| `roof_ring` | The whole outline of a pitched building that the edge of a zoom 16 tile cuts, as an encoded polyline with seven decimals, holes after a space each. The ridge follows from the outline, and a tile holds only its own piece |
 
 `buildings_3d`, `street_furniture` and `sport_pitches` are not plain views. OpenStreetMap maps a detailed
 building twice — an outline tagged `building=*` and `building:part=*` polygons

@@ -32,17 +32,28 @@
 -- definition, serves until its replacement is ready.
 
 -- Records the definition's version and, on a database with no such layer yet,
--- gives Martin an empty table to read until the first build.
+-- gives Martin an empty table to read until the first build. Columns a new
+-- definition adds are added to the table already served, empty: Martin leaves
+-- out a source whose table lacks a property its configuration names.
 CREATE OR REPLACE FUNCTION ensure_stored_layer(layer text, version text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
   live regclass := to_regclass(layer || '_live');
   nsp text := (SELECT quote_ident(n.nspname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = live);
+  served regclass;
+  added text;
 BEGIN
   EXECUTE format('COMMENT ON VIEW %s IS %L', live, version);
   IF to_regclass(nsp || '.' || quote_ident(layer)) IS NULL THEN
     EXECUTE format('CREATE TABLE %s.%I AS SELECT * FROM %s WITH NO DATA', nsp, layer, live);
   END IF;
+  served := to_regclass(nsp || '.' || quote_ident(layer));
+  SELECT string_agg(format('ADD COLUMN %I %s', a.attname, format_type(a.atttypid, a.atttypmod)), ', ' ORDER BY a.attnum)
+  INTO added FROM pg_attribute a
+  WHERE a.attrelid = live AND a.attnum > 0
+    AND EXISTS (SELECT 1 FROM pg_class WHERE oid = served AND relkind = 'r')
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute t WHERE t.attrelid = served AND t.attname = a.attname AND NOT t.attisdropped);
+  IF added IS NOT NULL THEN EXECUTE format('ALTER TABLE %s %s', served, added); END IF;
 END
 $$;
 
@@ -785,6 +796,102 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                   0)::real
 $$;
 
+-- What the two functions above cannot say without moving buildings under the
+-- clients that already read them: `30'` is feet and `3,5` has a decimal comma.
+-- `top_height` and `base_height` below carry the difference where there is one.
+CREATE OR REPLACE FUNCTION osm_metres(value text) RETURNS real
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN value IS NULL THEN NULL
+    WHEN value ~ '^\s*~?\s*[0-9]{1,5}([.,][0-9]{1,6})?\s*(''|′|’|ft|feet|foot)' THEN
+      0.3048 * (replace(substring(value from '([0-9]+(?:[.,][0-9]+)?)'), ',', '.')::numeric
+        + COALESCE(substring(value from '(?:''|′|’)\s*([0-9]{1,2}(?:\.[0-9]{1,4})?)')::numeric, 0) / 12)
+    ELSE replace(substring(value from '^\s*~?\s*([0-9]{1,5}(?:[.,][0-9]{1,6})?)'), ',', '.')::numeric
+  END::real
+$$;
+
+-- The first of `a;b`, in small letters with underscores.
+CREATE OR REPLACE FUNCTION osm_word(value text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT NULLIF(regexp_replace(lower(trim(split_part(value, ';', 1))), '[ _-]+', '_', 'g'), '')
+$$;
+
+-- `roof:shape` as one of the values the Simple 3D Buildings scheme documents,
+-- misspellings and other names in use included. NULL for flat roofs and for
+-- what names no shape (`many`).
+CREATE OR REPLACE FUNCTION building_roof_shape(value text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE osm_word(value)
+    WHEN 'gabled' THEN 'gabled' WHEN 'gable' THEN 'gabled' WHEN 'gabbled' THEN 'gabled'
+    WHEN 'pitched' THEN 'gabled' WHEN 'gabled_row' THEN 'gabled'
+    WHEN 'gabled_height_moved' THEN 'gabled_height_moved'
+    WHEN 'hipped' THEN 'hipped' WHEN 'hip' THEN 'hipped' WHEN 'equal_hipped' THEN 'hipped'
+    WHEN 'half_hipped' THEN 'half-hipped'
+    WHEN 'side_hipped' THEN 'side_hipped'
+    WHEN 'side_half_hipped' THEN 'side_half-hipped'
+    WHEN 'hipped_and_gabled' THEN 'hipped-and-gabled' WHEN 'gablet' THEN 'hipped-and-gabled'
+    WHEN 'dutch_gable' THEN 'hipped-and-gabled'
+    WHEN 'skillion' THEN 'skillion' WHEN 'lean_to' THEN 'skillion' WHEN 'shed' THEN 'skillion'
+    WHEN 'slanted' THEN 'skillion' WHEN 'sloped' THEN 'skillion' WHEN 'mono_pitched' THEN 'skillion'
+    WHEN 'pyramidal' THEN 'pyramidal' WHEN 'pyramid' THEN 'pyramidal'
+    WHEN 'cone' THEN 'cone' WHEN 'conical' THEN 'cone'
+    WHEN 'dome' THEN 'dome' WHEN 'domed' THEN 'dome'
+    WHEN 'onion' THEN 'onion'
+    WHEN 'round' THEN 'round' WHEN 'rounded' THEN 'round' WHEN 'barrel' THEN 'round' WHEN 'arched' THEN 'round'
+    WHEN 'gambrel' THEN 'gambrel'
+    WHEN 'mansard' THEN 'mansard'
+    WHEN 'saltbox' THEN 'saltbox' WHEN 'double_saltbox' THEN 'double_saltbox'
+    WHEN 'quadruple_saltbox' THEN 'quadruple_saltbox'
+    WHEN 'crosspitched' THEN 'crosspitched' WHEN 'cross_pitched' THEN 'crosspitched'
+    WHEN 'cross_gabled' THEN 'crosspitched'
+    WHEN 'sawtooth' THEN 'sawtooth'
+    WHEN 'butterfly' THEN 'butterfly'
+  END
+$$;
+
+-- `roof:direction` in whole degrees clockwise from north, from a number or a
+-- point of the compass.
+CREATE OR REPLACE FUNCTION osm_bearing(value text) RETURNS smallint
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN value ~ '^\s*-?[0-9]{1,4}(\.[0-9]{1,6})?\s*°?\s*$' THEN
+      (((round(substring(value from '-?[0-9]+(?:\.[0-9]+)?')::numeric) % 360) + 360) % 360)::smallint
+    ELSE round((array_position(ARRAY['n','nne','ne','ene','e','ese','se','sse','s','ssw','sw','wsw','w','wnw','nw','nnw'],
+                               lower(trim(value))) - 1) * 22.5)::smallint
+  END
+$$;
+
+-- Materials worth a colour of their own. A fixed list, so free text does not
+-- fill a tile's dictionary.
+CREATE OR REPLACE FUNCTION building_material(value text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT m FROM (SELECT osm_word(value) AS m) w WHERE m IN (
+    'adobe','aluminium','asphalt','asphalt_shingle','brick','bricks','brownstone','cement_block','clay','concrete',
+    'copper','eternit','glass','gold','granite','grass','gravel','limestone','marble','metal','metal_sheet','mirror',
+    'plaster','plastic','roof_tiles','sandstone','shingle','slate','solar_panels','steel','stone','stucco','tar_paper',
+    'terracotta','thatch','tile','tiles','timber_framing','tin','vinyl','wood','zinc')
+$$;
+
+-- The whole outline of a building that the edge of a zoom 16 tile cuts, as an
+-- encoded polyline with seven decimals, holes after a space each. Tiles hold
+-- only their own piece of it and 64 units more, from which no client can tell
+-- where its ridge runs. Edges of zoom 14 and 15 tiles are edges at 16 too.
+CREATE OR REPLACE FUNCTION building_cut_outline(geom geometry) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  WITH box AS (
+    SELECT (ST_XMin(geom) / 360 + 0.5) * 65536 AS x0, (ST_XMax(geom) / 360 + 0.5) * 65536 AS x1,
+           (0.5 - ln(tan(pi() / 4 + radians(ST_YMax(geom)) / 2)) / (2 * pi())) * 65536 AS y0,
+           (0.5 - ln(tan(pi() / 4 + radians(ST_YMin(geom)) / 2)) / (2 * pi())) * 65536 AS y1
+  )
+  SELECT CASE
+    WHEN ST_NumGeometries(geom) = 1 AND ST_NPoints(geom) <= 200
+      AND ((floor(x0) <> floor(x1) AND (x1 > floor(x0) + 1 + 1/64.0 OR x0 < floor(x1) - 1/64.0))
+        OR (floor(y0) <> floor(y1) AND (y1 > floor(y0) + 1 + 1/64.0 OR y0 < floor(y1) - 1/64.0)))
+    THEN (SELECT string_agg(ST_AsEncodedPolyline(ST_ExteriorRing(d.geom), 7), ' ' ORDER BY d.path[1])
+          FROM ST_DumpRings(ST_GeometryN(geom, 1)) d)
+  END FROM box
+$$;
+
 DROP VIEW IF EXISTS buildings_3d_live;
 CREATE VIEW buildings_3d_live AS
 WITH shapes AS (
@@ -863,7 +970,8 @@ covered AS (
 owner AS (
   SELECT DISTINCT ON (p.id) p.id as part_id,
          (o.osm_id * 4 + CASE o.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as outline_fid,
-         COALESCE(NULLIF(o.tags->>'building:use', ''), NULLIF(NULLIF(o.tags->>'building', ''), 'yes')) as outline_kind
+         COALESCE(NULLIF(o.tags->>'building:use', ''), NULLIF(NULLIF(o.tags->>'building', ''), 'yes')) as outline_kind,
+         o.tags as outline_tags
   FROM parts p
   JOIN geo_places o
     ON o.geom && p.geom
@@ -940,18 +1048,69 @@ SELECT s.fid, s.id, COALESCE(k.geom, s.geom) as geom,
          NULLIF(s.tags->>'building:use', ''),
          NULLIF(NULLIF(s.tags->>'building', ''), 'yes'),
          w.outline_kind,
-         CASE WHEN s.tags->>'amenity' = 'parking' THEN 'parking' END)) as kind
+         CASE WHEN s.tags->>'amenity' = 'parking' THEN 'parking' END)) as kind,
+       -- Everything from here on is what a client needs to draw Simple 3D
+       -- Buildings roofs. All of it is NULL, so absent, on a plain building.
+       --
+       -- The true top and foot, where they are not `render_height` and
+       -- `render_min_height`: feet, decimal commas, storeys under the roof,
+       -- and parts whose height only their outline says.
+       CASE WHEN abs(h.top - building_render_height(s.tags)) > 0.05 THEN h.top END::real as top_height,
+       CASE WHEN abs(h.base - building_render_min_height(s.tags)) > 0.05 THEN h.base END::real as base_height,
+       r.shape as roof_shape,
+       -- A height includes the roof; storeys (`building:levels`) do not, so
+       -- where only those are mapped the walls end here and the roof is on top.
+       CASE WHEN r.shape IS NOT NULL AND h.stated IS NULL THEN h.storeys END::real as eaves_height,
+       CASE WHEN r.shape IS NOT NULL THEN r.height END::real as roof_height,
+       CASE WHEN r.shape IS NOT NULL AND r.height IS NULL
+            THEN substring(s.tags->>'roof:angle' from '^\s*([0-9]{1,2}(?:\.[0-9]{1,3})?)')::real END as roof_angle,
+       -- Down the slope; across the ridge where there is one.
+       CASE WHEN r.shape IS NOT NULL THEN osm_bearing(s.tags->>'roof:direction') END as roof_direction,
+       CASE WHEN r.shape IS NOT NULL
+             AND 'across' IN (osm_word(s.tags->>'roof:orientation'), osm_word(s.tags->>'roof:direction'))
+            THEN true END as roof_across,
+       CASE WHEN r.shape IS NOT NULL THEN building_cut_outline(COALESCE(k.geom, s.geom)) END as roof_ring,
+       building_material(COALESCE(s.tags->>'building:material', s.tags->>'building:facade:material',
+                                  w.outline_tags->>'building:material')) as material,
+       building_material(s.tags->>'roof:material') as roof_material,
+       -- Parts that are not a piece of building with walls and windows.
+       (SELECT p FROM (SELECT osm_word(s.tags->>'building:part') AS p) x
+        WHERE p IN ('roof','canopy','carport','column','pillar','steps','stairs','porch','deck','balcony','chimney')) as part,
+       -- By the scheme a part on a layer below zero is underground.
+       CASE WHEN COALESCE(s.tags->>'building:part', 'no') <> 'no' AND s.tags->>'layer' ~ '^\s*-[1-9]'
+            THEN true END as underground
 FROM shapes s
 LEFT JOIN covered c ON c.id = s.id
 LEFT JOIN owner w ON w.part_id = s.id
 LEFT JOIN cut k ON k.id = s.id
+CROSS JOIN LATERAL (
+  SELECT building_roof_shape(s.tags->>'roof:shape') as shape,
+         COALESCE(osm_metres(s.tags->>'roof:height'), osm_metres(s.tags->>'roof:levels') * 3) as height
+  OFFSET 0 -- worked out once a row, not once for each use
+) r
+CROSS JOIN LATERAL (
+  SELECT osm_metres(s.tags->>'height') as stated,
+         osm_metres(s.tags->>'building:levels') * 3.66 as storeys,
+         COALESCE(
+           osm_metres(s.tags->>'height'),
+           osm_metres(s.tags->>'building:levels') * 3.66
+             + CASE WHEN osm_word(s.tags->>'roof:shape') = 'flat' THEN 0 ELSE COALESCE(r.height, 0) END,
+           CASE osm_word(s.tags->>'building:part')
+             WHEN 'steps' THEN 1 WHEN 'stairs' THEN 1 WHEN 'deck' THEN 1 WHEN 'porch' THEN 3.2 WHEN 'balcony' THEN 1.1
+           END + COALESCE(osm_metres(s.tags->>'min_height'), osm_metres(s.tags->>'building:min_level') * 3.66, 0),
+           osm_metres(w.outline_tags->>'height'),
+           osm_metres(w.outline_tags->>'building:levels') * 3.66,
+           5) as top,
+         COALESCE(osm_metres(s.tags->>'min_height'), osm_metres(s.tags->>'building:min_level') * 3.66, 0) as base
+  OFFSET 0
+) h
 -- A bridge's abutments and piers under its deck are the deck's to draw (bridge_decks):
 -- extruded from the ground their flat tops stand through it where the ground slopes.
 -- Anchorages and towers, standing well above any deck, stay.
 WHERE NOT (COALESCE(s.tags->>'bridge:support', '') IN ('abutment', 'pier') AND building_render_height(s.tags) < 20)
   -- A part its taller neighbours cover entirely has nothing left to draw.
   AND (k.id IS NULL OR ST_Area(k.geom) >= 0.01 * k.area);
-SELECT ensure_stored_layer('buildings_3d', 'v4');
+SELECT ensure_stored_layer('buildings_3d', 'v5');
 
 -- Parts are 334k rows out of 27M, but the planner cannot estimate a jsonb
 -- expression and guesses 12M — which is why, left alone, it refuses to drive
