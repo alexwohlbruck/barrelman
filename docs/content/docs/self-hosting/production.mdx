@@ -17,6 +17,12 @@ docker network create caddy_network
 
 mkdir -p /opt/caddy
 cat > /opt/caddy/Caddyfile <<'EOF'
+{
+  servers {
+    protocols h1 h2
+  }
+}
+
 api.example.com {
   reverse_proxy barrelman:5001 {
     lb_try_duration 30s
@@ -121,6 +127,10 @@ on is never sent twice. The `Caddyfile` in the repository, which fronts
 `encode` compresses JSON and the transit tiles, which the API sends plain.
 Caddy leaves a response that already has a `Content-Encoding` alone, so the
 basemap and overlay tiles the API gzips itself are not compressed twice.
+
+The `servers` block turns HTTP/3 off. A map asks for dozens of tiles at once, and
+over HTTP/3 those downloads sometimes stalled together for one to three seconds;
+over HTTP/2 they did not.
 
 The `header` block is the baseline every public host should send. HSTS makes
 browsers refuse plain HTTP, `nosniff` stops a JSON error body being read as

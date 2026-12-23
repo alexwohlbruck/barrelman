@@ -34,6 +34,12 @@
 	# "wrong argument count or unexpected line ending after 'email'" — so the
 	# proxy would fail to start at all on a host that had not set it.
 	email {$ACME_EMAIL:admin@barrelman.dev}
+
+	# HTTP/3 is off. A map asks for dozens of tiles at once, and over HTTP/3 the
+	# downloads then stalled together for one to three seconds. HTTP/2 did not.
+	servers {
+		protocols h1 h2
+	}
 }
 
 # ── Shared snippets ───────────────────────────────────────────────────────────
