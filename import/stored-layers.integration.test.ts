@@ -80,6 +80,15 @@ const features: Feature[] = [
   line(6.14, 46.2, { railway: 'tram', electrified: 'contact_line', line: 'main' }),
   line(6.15, 46.21, { railway: 'subway', electrified: 'contact_line', tunnel: 'yes' }),
   line(6.16, 46.22, { railway: 'rail', electrified: 'rail' }),
+  line(-73.9, 40.71, { barrier: 'fence', fence_type: 'chain_link', height: "6'6\"", color: 'black', railway: 'rail', electrified: 'contact_line' }),
+  line(-73.91, 40.71, { barrier: 'fence', fence_type: 'railing', height: '4 ft', layer: '1', colour: 'black' }),
+  area(-73.92, 40.71, 0.0002, { barrier: 'wall', wall: 'dry_stone', material: 'stone', area: 'yes', width: '0.6 m', min_height: '3' }),
+  line(-73.93, 40.71, { barrier: 'kerb', kerb: 'raised', height: '0.15' }),
+  line(-73.94, 40.71, { barrier: 'jersey_barrier', railway: 'rail' }),
+  point(-73.91, 40.71, { barrier: 'gate', railway: 'crossing' }),
+  point(-73.91, 40.71, { barrier: 'bollard' }),
+  line(-73.95, 40.71, { highway: 'steps', 'handrail:left': 'yes' }),
+  line(-73.96, 40.71, { highway: 'steps', handrail: 'no' }),
 
   area(-115.1, 36.1, 0.002, { power: 'generator', 'generator:source': 'solar' }),
   area(-115.2, 36.2, 0.002, { power: 'generator', 'generator:source': 'solar', location: 'roof' }),
@@ -193,6 +202,21 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('barriers keep what is mapped, and what was served before is as it was', async () => {
+    const rows = await sql`SELECT kind, height, metres, fence_type, wall, colour, kerb, width, area, sides, layer, min_height
+      FROM object_lines_live WHERE ST_X(ST_PointOnSurface(geom)) BETWEEN -73.97 AND -73.89 ORDER BY fid`
+    const kept = rows.map(r => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null)))
+    expect(kept).toEqual([
+      { kind: 'catenary', height: 6, metres: expect.closeTo(1.9812, 3), fence_type: 'chain_link', colour: 'black' },
+      { kind: 'fence', height: 4, metres: expect.closeTo(1.2192, 3), fence_type: 'railing', colour: 'black', layer: 1 },
+      { kind: 'wall', wall: 'dry_stone', width: expect.closeTo(0.6, 3), area: 'yes', min_height: 3 },
+      { kind: 'kerb', kerb: 'raised', height: expect.closeTo(0.15, 3), metres: expect.closeTo(0.15, 3) },
+      { kind: 'jersey_barrier' },
+      { kind: 'gate' },
+      { kind: 'handrail', sides: 'left' },
+    ])
+  })
 
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {
     const colour = async () => (await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`)[0].colour

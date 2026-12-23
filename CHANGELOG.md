@@ -43,8 +43,13 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * Rate-limit penalties load from the database again. Reading them back failed on every refresh, so a caller boxed on one replica was not refused by the others and a restart cleared every box.
 
+### Changed
+
+* The object models served at `/tiles/objects/models` have rounder trees, a slatted park bench and picnic table, and a bench without a back (`bench-backless`). Each is one unit tall as before, but a bench is now 0.84 m, a backless one 0.46 m and a picnic table 0.75 m in reality.
+
 ### Added
 
+* `object_lines` tiles carry more of what is mapped, for clients that build barriers along their lines: `fence_type`, `wall`, `material`, `colour`, `kerb`, `width`, `metres`, `area`, `sides`, `layer` and `min_height`, and the kinds jersey, noise and cable barrier, handrail, chain, rope, ditch, kerb and gate. `street_furniture` gains `backrest`, `material`, `colour` and `length`. Existing kinds and fields are unchanged. Both layers rebuild in the background after the update; `street_furniture` is empty until its rebuild ends.
 * `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
 
 ## [0.10.82] - 2026-12-22
