@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { decodeRoadTile } from '../lib/osm-roads/decode.fixture'
+import { decodeRoadTile } from '../lib/osm-roads/decode'
 import { createRoadTiles, tileBounds, type RoadRows } from './osm-roads.service'
 
 const ROWS: RoadRows = {

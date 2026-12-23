@@ -12,6 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
 * `GET /tiles/objects/models` names a pack of 3D models for the trees, street furniture, fences and other small objects in the detail tiles, and `/tiles/objects/models/{file}` serves it. The models are Parchment's own, in one file of about 0.5 MB compressed.
 
 * An optional `land_cover` tile source: worldwide forest, scrub, grass, crops, bare ground, ice and wetland as crisp polygons from z0 to z8, for zoomed-out maps where the basemap has almost no land cover. It is one static archive simplified from ESA WorldCover 2021 (CC-BY 4.0), built off the server and served by Martin. It ships commented out in `martin-config.yaml`; copy the archive into place before enabling it. `tools/land-cover` builds it, and the self-hosting guide covers installing it. No existing source changes.

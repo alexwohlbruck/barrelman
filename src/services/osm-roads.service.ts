@@ -1,7 +1,10 @@
+import { stat } from 'node:fs/promises'
 import { LRUCache } from 'lru-cache'
 import type { Sql } from 'postgres'
 import { connection } from '../db'
 import { encodeRoadTile, type RoadNode, type RoadWay } from '../lib/osm-roads/format'
+import { RoadFile } from '../lib/osm-roads/file'
+import { FAST, MOTOR } from '../lib/osm-roads/select'
 import { roadNodeTags, roadWayTags, type RawTags } from '../lib/osm-roads/tags'
 
 /** The one zoom these tiles are cut at: about a kilometre across at mid latitudes. */
@@ -46,14 +49,8 @@ export interface RoadRows {
   nodes: { id: number; lat: number; lng: number; tags: RawTags }[]
 }
 
-/** This instance's import kept no raw ways and nodes to serve. */
+/** This instance has no raw ways and nodes to serve, in its database or in a file. */
 export class RawOsmUnavailable extends Error {}
-
-const MOTOR = [
-  'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
-  'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service', 'road', 'busway',
-]
-const FAST = MOTOR.slice(0, 4)
 
 /** Postgres's code for a table that does not exist. */
 const UNDEFINED_TABLE = '42P01'
@@ -116,6 +113,69 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
   return out
 }
 
+/** How long to go on without looking again whether the tables, or a newer file, are there. */
+const RECHECK_MS = 60 * 1000
+
+type ReadRoads = (near: Bounds, far: Bounds) => Promise<RoadRows>
+
+/**
+ * Reads roads from a file made by scripts/build-osm-roads.ts. A file that is
+ * missing or damaged makes the read unavailable and nothing else. One moved into
+ * place is picked up within a minute, without a restart.
+ */
+export function createRoadFileReader(path: string, recheckMs = RECHECK_MS): ReadRoads {
+  let file: RoadFile | null = null
+  let seen = ''
+  let checkedAt = -Infinity
+  let checking: Promise<void> | null = null
+
+  async function check() {
+    const found = await stat(path).catch(() => null)
+    const now = found ? `${found.ino} ${found.size} ${found.mtimeMs}` : 'missing'
+    if (now !== seen) {
+      const old = file
+      file = null
+      try {
+        if (found) {
+          file = await RoadFile.open(path)
+          console.log(`[osm-roads] ${file.cells} cells from ${path}, OSM data of ${file.info.osmDate ?? 'unknown date'}`)
+        }
+      } catch (error) {
+        console.error(`[osm-roads] cannot use ${path}:`, error instanceof Error ? error.message : error)
+      }
+      seen = now
+      // Reads under way still hold the old one.
+      if (old) setTimeout(() => void old.close().catch(() => {}), 30_000).unref()
+    }
+    checkedAt = performance.now()
+  }
+
+  return async (near, far) => {
+    if (performance.now() - checkedAt > recheckMs) await (checking ??= check().finally(() => (checking = null)))
+    if (!file) throw new RawOsmUnavailable()
+    return file.read(near, far).catch((error) => {
+      console.error(`[osm-roads] cannot read ${path}:`, error instanceof Error ? error.message : error)
+      throw new RawOsmUnavailable()
+    })
+  }
+}
+
+/** Reads from `first`, and from `second` for as long as `first` has nothing to offer. */
+export function readEither(first: ReadRoads, second: ReadRoads, recheckMs = RECHECK_MS): ReadRoads {
+  let skipUntil = -Infinity
+  return async (near, far) => {
+    if (performance.now() >= skipUntil) {
+      try {
+        return await first(near, far)
+      } catch (error) {
+        if (!(error instanceof RawOsmUnavailable)) throw error
+        skipUntil = performance.now() + recheckMs
+      }
+    }
+    return second(near, far)
+  }
+}
+
 const EMPTY = new Uint8Array(0)
 
 /** Build one tile from its rows. Empty when no road comes near it. */
@@ -133,7 +193,7 @@ const CACHE_BYTES = 64 * 1024 * 1024
 const CACHE_TTL_MS = 60 * 60 * 1000
 
 export function createRoadTiles(
-  read: (near: Bounds, far: Bounds) => Promise<RoadRows> = readRoadRows,
+  read: ReadRoads = readRoadRows,
   maxReads = MAX_READS,
 ) {
   const cache = new LRUCache<string, Uint8Array>({
@@ -176,4 +236,7 @@ export function createRoadTiles(
   }
 }
 
-export const roadTile = createRoadTiles()
+/** Where scripts/build-osm-roads.ts leaves the file, on the volume the API and the worker share. */
+export const roadFilePath = () => process.env.OSM_ROADS_FILE || '/data/osm-roads.osmr'
+
+export const roadTile = createRoadTiles(readEither((near, far) => readRoadRows(near, far), createRoadFileReader(roadFilePath())))

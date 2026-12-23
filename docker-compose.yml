@@ -398,6 +398,8 @@ services:
       BRIDGE_MESH_DIR: ${BRIDGE_MESH_DIR:-/data/bridge-meshes}
       LANDMARKS_CACHE_DIR: ${LANDMARKS_CACHE_DIR:-/data/landmarks}
       LANDMARK_SOURCE_PRIORITY: ${LANDMARK_SOURCE_PRIORITY:-}
+      # Roads for /tiles/osm_roads when the database keeps no raw OSM. No file is fine.
+      OSM_ROADS_FILE: ${OSM_ROADS_FILE:-/data/osm-roads.osmr}
       # Parallel GraphHopper calls per isochrone. Documented in
       # https://docs.barrelman.dev/self-hosting/configuration; without this line it had no effect in a container.
       ISOCHRONE_CONCURRENCY: ${ISOCHRONE_CONCURRENCY:-}
@@ -604,6 +606,7 @@ services:
       # BARRELMAN_DATA_DIR baked into its image.
       OSM_DATA_DIR: /data
       BARRELMAN_DATA_DIR: /data
+      OSM_ROADS_FILE: ${OSM_ROADS_FILE:-/data/osm-roads.osmr}
       # Refresh knobs for scripts/update-osm.sh and scripts/init-replication.sh.
       # Those scripts `source ../.env`, which works when they are run from a host
       # checkout but never here — .env is in .dockerignore, so /app/.env does not
