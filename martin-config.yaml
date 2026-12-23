@@ -39,6 +39,10 @@
 # pmtiles:
 #   sources:
 #     basemap: /data/basemap.pmtiles
+#     # Optional worldwide land cover for zoomed-out maps, z0–8. It is built once,
+#     # off the server (tools/land-cover), and copied here. The same warning
+#     # applies: list it only after land_cover.pmtiles is on disk.
+#     land_cover: /data/land_cover.pmtiles
 
 # Optional contour lines, built by scripts/build-contours.sh ("Build Contours"
 # in the console). Commented out for the same reason as the basemap: a missing

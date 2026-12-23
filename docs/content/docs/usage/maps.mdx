@@ -80,6 +80,15 @@ Where an instance has built them, `/tiles/contours.json` serves contour lines
 in metres (`contour`) and feet (`contour_ft`) from z10, each with its height
 `ele` and `idx` set on index lines. It owes the Mapterhorn credit alone.
 
+Where an instance has them, `/tiles/land_cover.json` serves worldwide land cover
+for zoomed-out maps, from z0 to z8. Its one layer, `land_cover`, holds polygons
+with a `class`: `forest`, `scrub`, `grass`, `crop`, `built`, `bare`, `ice`,
+`wetland` or `moss`. Neighbouring areas share their edges exactly, and each zoom
+is simplified for its own scale. Areas run a little way under lakes and the sea,
+so draw water over them. The z8 tiles also have a `water` class, for places the
+basemap does not cover. From z7 the basemap's own `landcover` takes over in
+finer detail. It owes the ESA WorldCover credit alone.
+
 ## Raw roads
 
 `/tiles/osm_roads/15/{x}/{y}` serves the OpenStreetMap ways and nodes behind the

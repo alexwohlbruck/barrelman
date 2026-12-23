@@ -558,6 +558,44 @@ unset. For a large area, serve a copy of Mapterhorn's bulk archive
 example as a martin `pmtiles` source, and point this at it to spare their
 servers.
 
+### Land cover (optional)
+
+The basemap has almost no land cover when zoomed out. `land_cover.pmtiles` fills
+that in: forest, scrub, grass, crops, bare ground, ice and wetland for the whole
+world, z0 to z8, simplified from
+[ESA WorldCover 2021](https://esa-worldcover.org). Build it with
+[`tools/land-cover`](https://github.com/alexwohlbruck/barrelman/tree/main/tools/land-cover)
+on any machine with 20 GB free. It never changes after an import, so build it
+once.
+
+Copy the finished file beside martin's other archives **first**, under a
+temporary name, check it, and move it into place:
+
+```bash
+sha256sum land_cover.pmtiles.part   # matches what the build printed
+mv land_cover.pmtiles.part land_cover.pmtiles
+```
+
+Then add the one line to the `pmtiles` block of your own `martin-config.yaml`
+and restart martin:
+
+```yaml
+pmtiles:
+  sources:
+    basemap: /data/basemap.pmtiles
+    land_cover: /data/land_cover.pmtiles
+```
+
+<Callout type="warn" title="The file before the line">
+The bundled compose file runs martin with `--on-invalid warn`, so a listed archive
+that is missing only drops its own source. Without that flag martin exits, which
+takes down every tile source. To remove land cover, delete the line and restart
+martin, and only then delete the file.
+</Callout>
+
+TileJSON is at `/tiles/land_cover.json`, with the
+[ESA WorldCover credit](/usage/attribution) a map must show.
+
 ## Verify
 
 Run all of these. Each one exercises a different layer, and a stack can pass the first and fail the rest.
