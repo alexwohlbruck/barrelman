@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
+
 ## [0.10.86] - 2026-12-23
 
 ### Changed
