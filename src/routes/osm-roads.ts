@@ -3,7 +3,7 @@ import { apiAuthAfter } from '../middleware/api-auth'
 import { OSM_ROADS_ZOOM, RawOsmUnavailable, roadTile } from '../services/osm-roads.service'
 import { compressBytes, etagMatches, negotiateEncoding, weakEtag } from '../lib/http-encoding'
 import { serverError } from '../lib/errors'
-import { tileAuthHandler } from './tiles'
+import { EMPTY_TILE_CACHE_CONTROL, tileAuthHandler } from './tiles'
 
 const INT_RE = /^\d{1,10}$/
 const Y_RE = /^\d{1,10}(\.[A-Za-z0-9]+)?$/
@@ -47,7 +47,7 @@ export function createOsmRoadRoutes(deps: { tile?: typeof roadTile } = {}) {
         }
 
         const shared = { 'cache-control': TILE_CACHE, 'access-control-allow-origin': '*', vary: 'Accept-Encoding' }
-        if (!bytes.length) return new Response(null, { status: 204, headers: shared })
+        if (!bytes.length) return new Response(null, { status: 204, headers: { ...shared, 'cache-control': EMPTY_TILE_CACHE_CONTROL } })
 
         const encoding = negotiateEncoding(headers['accept-encoding'])
         const sent = encoding ? compressBytes(bytes, encoding, { brQuality: 5, gzipLevel: 6 }) : bytes

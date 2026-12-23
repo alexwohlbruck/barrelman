@@ -15,6 +15,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import Elysia from 'elysia'
+import { CORS_OPTIONS } from '../lib/cors'
 import { cors } from '@elysiajs/cors'
 import { brotliCompressSync, brotliDecompressSync } from 'node:zlib'
 import { createTileRoutes, tileUnits, type TileFetcher } from './tiles'
@@ -166,6 +167,8 @@ describe('GET /tiles/:source/:z/:x/:y', () => {
     expect(res.status).toBe(204)
     expect(res.headers.get('content-encoding')).toBeNull()
     expect(res.headers.get('vary')).toBe('Accept-Encoding')
+    // Shorter than a tile with features: an import may fill it.
+    expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
     expect((await res.arrayBuffer()).byteLength).toBe(0)
   })
 
@@ -729,10 +732,28 @@ describe('portolan tile routes', () => {
     function corsApp() {
       const fetchTileJson = mock(async (_url: string) => Response.json({ tilejson: '3.0.0', tiles: [], vector_layers: [] }))
       return new Elysia()
-        .use(cors({ credentials: false }))
+        .use(cors(CORS_OPTIONS))
         .get('/plain', () => 'ok')
         .use(createTileRoutes({ fetchTile: mock<TileFetcher>(), fetchTileJson, portolanTilesDir: dir }))
     }
+
+    test('a browser may remember for a day that it may send a key', async () => {
+      const res = await corsApp().handle(
+        new Request('http://localhost/tiles/detail/14/1/1', {
+          method: 'OPTIONS',
+          headers: {
+            origin: 'https://maps.example',
+            'access-control-request-method': 'GET',
+            'access-control-request-headers': 'authorization',
+          },
+        }),
+      )
+      expect(res.status).toBe(204)
+      expect(res.headers.get('access-control-max-age')).toBe('86400')
+      expect(res.headers.get('access-control-allow-headers')).toBe('authorization')
+      expect(res.headers.get('access-control-allow-origin')).toBe('https://maps.example')
+      expect(res.headers.get('access-control-allow-credentials')).toBeNull()
+    })
 
     test('the CORS plugin still answers Vary: * where a route sets nothing', async () => {
       expect((await corsApp().handle(get('/plain'))).headers.get('vary')).toBe('*')
