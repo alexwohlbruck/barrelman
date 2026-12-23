@@ -67,12 +67,17 @@ const ROOM = { over: 5.8, underPath: 5.3, overPath: 3.5, paths: 3 }
 const ONE = 3.5
 /** How far to each side of a crossing readings of the lower road are doubted, in metres. */
 const HIDDEN = 25
+/** Metres off the terrain at which a surveyed freeway is at a structure. */
+const OFF = 1
+/** Metres from the last structure on it at which a road may still be under one. */
+const COVERED = 60
 /** Metres from a sidewalk to the middle of its road at most. */
 const BESIDE = 20
 /** Metres a road is off the terrain before it is worth sending. */
 const LYING = 0.1
 
 const DRIVE = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|busway|road)(_link)?$/
+const FAST = /^(motorway|trunk)/
 const WALK = /^(footway|path|pedestrian|bridleway|track)$/
 export const isBridge = (tags: RoadWay['tags']) => !!tags.bridge && tags.bridge !== 'no'
 export const isTunnel = (tags: RoadWay['tags']) => !!tags.tunnel && tags.tunnel !== 'no'
@@ -92,11 +97,11 @@ const isSidewalk = (tags: RoadWay['tags']) => tags.footway === 'sidewalk' || tag
 const steepest = ({ highway = '' }: RoadWay['tags']) =>
   /^(motorway|trunk)$/.test(highway) ? 0.06 : /^(motorway|trunk)_link$/.test(highway) ? 0.08 : /^(primary|secondary|tertiary)/.test(highway) ? 0.09 : 0.12
 /** How little its slope changes: weight of the change per metre. */
-const stiffness = ({ highway = '' }: RoadWay['tags']) => (/^(motorway|trunk)/.test(highway) ? 3000 : 800)
+const stiffness = ({ highway = '' }: RoadWay['tags']) => (FAST.test(highway) ? 3000 : 800)
 
 /** Half its width from its lanes, or what is usual for its class, with a freeway's shoulders. */
 function halfWidth({ highway = '', lanes }: RoadWay['tags']): number {
-  const fast = /^(motorway|trunk)/.test(highway)
+  const fast = FAST.test(highway)
   const usual = /_link$/.test(highway) ? 1.3 : fast ? 3 : /^(service|cycleway)$/.test(highway) || WALK.test(highway) ? 1 : 2
   const count = parseFloat(lanes ?? '')
   return Math.max(1.5, (count > 0 && count < 20 ? count : usual) * 1.8 + (fast || /_link$/.test(highway) ? 1.5 : 0.5))
@@ -145,16 +150,18 @@ export function interchangeHeights(all: readonly RoadWay[], known: Known): Solve
     })
   })
 
-  // Metres along the roads to the nearest place off the ground, or under or over another road.
   const crossings = cross(runs, xy)
   const crossed = new Set(crossings.flatMap(({ spots: [up, low] }) => [up[0], up[1], low[0], low[1]]))
-  const away = new Float64Array(count).fill(Infinity)
-  let queue = [...on.keys()].filter((s) => crossed.has(s) || on[s].some((r) => runs[r].layer !== 0))
-  for (const s of queue) away[s] = 0
-  while (queue.length) {
-    const next: number[] = []
-    for (const s of queue) for (const [to, d] of beside[s]) if (away[s] + d < away[to]) { away[to] = away[s] + d; next.push(to) }
-    queue = next
+  /** Metres along the roads to the nearest of some places. */
+  const along = (from: number[]) => {
+    const far = new Float64Array(count).fill(Infinity)
+    for (const s of from) far[s] = 0
+    for (let queue = from; queue.length; ) {
+      const next: number[] = []
+      for (const s of queue) for (const [to, d] of beside[s]) if (far[s] + d < far[to]) { far[to] = far[s] + d; next.push(to) }
+      queue = next
+    }
+    return far
   }
 
   const ground = places.map(known.ground)
@@ -167,6 +174,10 @@ export function interchangeHeights(all: readonly RoadWay[], known: Known): Solve
   }
   const surveyed = places.map((_, s) => read(known.surveyed, s))
   const deck = places.map((_, s) => read(known.deck, s, true))
+  // A freeway or ramp surveyed well off the terrain is at a structure too, one that may lie outside what is
+  // worked out. Of a smaller road it may be the roof over it that was read.
+  const off = (s: number) => surveyed[s] !== null && Math.abs(surveyed[s]! - ground[s]) > OFF && on[s].some((r) => FAST.test(runs[r].way.tags.highway ?? ''))
+  const away = along([...on.keys()].filter((s) => crossed.has(s) || off(s) || on[s].some((r) => runs[r].layer !== 0)))
   const [bridge, tunnel] = [on.map((rs) => rs.every((r) => runs[r].layer > 0)), on.map((rs) => rs.some((r) => runs[r].layer < 0))]
 
   const height = (of: ArrayLike<number | null>, [a, b, t]: Spot) => {
@@ -190,6 +201,11 @@ export function interchangeHeights(all: readonly RoadWay[], known: Known): Solve
     }
   }
 
+  // Where the survey sees the road before and after but not here, something is
+  // over it, and what the terrain has for the ground is that.
+  const toRead = along([...on.keys()].filter((s) => real[s] !== null))
+  const hidden = (s: number) => real[s] === null && toRead[s] < REACH && away[s] < COVERED
+
   const terms: Term[] = []
   const limits: Limit[] = []
   // A sidewalk of a bridge is on the deck of its road, whatever was read past the deck's edge.
@@ -210,7 +226,7 @@ export function interchangeHeights(all: readonly RoadWay[], known: Known): Solve
     if (real[s] !== null && away[s] < REACH - FADE) pull(real[s]!, 1)
     else if (bridge[s] && deck[s] !== null) pull(deck[s]!, 0.01)
     // Ground near a structure is an embankment or a cut smoothed over: the less to be trusted the nearer.
-    else if (!bridge[s] && !tunnel[s]) pull(ground[s], away[s] < 1 ? 0.02 : Math.min(1, 0.05 + (0.95 * away[s]) / 60))
+    else if (!bridge[s] && !tunnel[s] && !hidden(s)) pull(ground[s], away[s] < 1 ? 0.02 : Math.min(1, 0.05 + (0.95 * away[s]) / 60))
     else pull(ground[s], 1e-6)
   }
   const bend = (a: number, b: number, c: number, weight: number) => {

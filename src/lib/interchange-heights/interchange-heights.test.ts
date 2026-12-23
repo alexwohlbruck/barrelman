@@ -67,6 +67,20 @@ describe('interchangeHeights', () => {
     expect(low.crossings[0].room).toBeCloseTo(4.4, 1)
   })
 
+  test('a road hidden under a wide deck goes straight on, though the terrain there is the deck', () => {
+    const covered = (p: LngLat) => Math.abs(northOf(p)) < 50
+    const ground = (p: LngLat) => (covered(p) || Math.abs(eastOf(p)) > 40 ? 100 : 93.5)
+    const surveyed = (id: number, p: LngLat) => (id !== 4 ? 100.4 : covered(p) ? null : 93.5)
+    const solved = interchangeHeights(cutting, { ground, surveyed })
+    for (let north = -60; north <= 60; north += 10) expect(Math.abs(heightOf(solved, 4, at(0, north)) - 93.5)).toBeLessThan(0.05)
+  })
+
+  test('a ramp surveyed on an embankment that the terrain lacks is on it, but a street under a roof is not on that', () => {
+    const lone = (highway: string) => heightOf(interchangeHeights([way(1, { highway }, [1, -300, 0], [2, 300, 0])], { ground: () => 100, surveyed: () => 108 }), 1, at(0, 0))
+    expect(lone('motorway_link')).toBeCloseTo(108, 1)
+    expect(lone('service')).toBeCloseTo(100, 1)
+  })
+
   test('a sidewalk of a bridge read far below its road is on the deck, and a path of its own is where it was read', () => {
     const beside = (tags: Record<string, string>) => [...cutting, way(6, { highway: 'footway', bridge: 'yes', ...tags }, [9, -40, -9], [10, 40, -9])]
     const surveyed = (id: number) => (id === 4 ? 93.5 : id === 6 ? 94 : 100.4)
