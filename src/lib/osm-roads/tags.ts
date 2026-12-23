@@ -11,12 +11,12 @@
 const WAY_KEYS = new Set([
   'access', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
   'busway', 'capacity', 'change', 'covered', 'crossing', 'cutting', 'cycleway', 'direction', 'divider', 'electrified',
-  'embankment', 'est_width', 'foot', 'footway', 'gauge', 'handrail', 'highway', 'incline', 'indoor', 'junction',
-  'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location', 'man_made', 'maxspeed', 'motor_vehicle',
-  'motorroad', 'name', 'narrow', 'oneway', 'orientation', 'overtaking', 'parking', 'path', 'placement', 'psv',
-  'public_transport', 'railway', 'ramp', 'ref', 'sac_scale', 'segregated', 'service', 'shoulder', 'sidewalk',
-  'smoothness', 'step_count', 'surface', 'surface:colour', 'tracktype', 'traffic_calming', 'tunnel', 'turn', 'usage',
-  'verge', 'width',
+  'embankment', 'embedded_rails', 'est_width', 'foot', 'footway', 'gauge', 'handrail', 'height', 'highway', 'incline',
+  'indoor', 'junction', 'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location', 'man_made', 'maxspeed',
+  'motor_vehicle', 'motorroad', 'name', 'narrow', 'oneway', 'orientation', 'overtaking', 'parking', 'path',
+  'placement', 'psv', 'public_transport', 'railway', 'ramp', 'ref', 'sac_scale', 'segregated', 'service', 'shoulder',
+  'sidewalk', 'smoothness', 'step_count', 'surface', 'surface:colour', 'tracktype', 'traffic_calming', 'tunnel',
+  'turn', 'usage', 'verge', 'width',
 ])
 
 const WAY_PREFIXES = [
