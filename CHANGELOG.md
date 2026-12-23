@@ -139,6 +139,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [0.10.70] - 2026-12-09
 
+
 ### Changed
 
 * Transit routing runs its post-search enrichment (interchangeable routes, direction labels and feed attribution) in parallel, batches and caches interchangeable-route lookups per feed, and uses a lightweight MOTIS-only warm-up query instead of the full itinerary pipeline. MOTIS config generation now defaults to 60 timetable days and 7-minute transfer footpaths to keep the transfer graph compact and cache-resident.
@@ -329,6 +330,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * Elevated tracks stand at their real height over the streets, 2 m higher than before for their girders, and a track ending at a junction meets the line it joins instead of floating above it: NYC's els now land within a metre or two of lidar. Rebuild the bridge decks after upgrading.
+
 
 ## [0.10.52] - 2026-11-19
 
