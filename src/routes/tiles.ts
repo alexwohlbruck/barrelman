@@ -107,6 +107,13 @@ const VARY = 'Accept-Encoding'
 
 const TILE_CACHE_CONTROL = 'public, max-age=86400, stale-while-revalidate=604800'
 
+/**
+ * An empty tile is the one an import is most likely to fill, and a copy kept
+ * for a day and then served stale for a week would hide the new data. An hour
+ * still spares the repeats of one visit.
+ */
+export const EMPTY_TILE_CACHE_CONTROL = 'public, max-age=3600'
+
 function cacheableJson(set: { headers: Record<string, string | number> }) {
   set.headers['content-type'] = 'application/json'
   set.headers['cache-control'] = 'public, max-age=60'
@@ -460,7 +467,7 @@ export function createTileRoutes(
           return new Response(null, {
             status: 204,
             headers: {
-              'cache-control': TILE_CACHE_CONTROL,
+              'cache-control': EMPTY_TILE_CACHE_CONTROL,
               [CORS]: '*',
               vary: VARY,
             },
@@ -472,7 +479,7 @@ export function createTileRoutes(
           return new Response(null, {
             status: 204,
             headers: {
-              'cache-control': TILE_CACHE_CONTROL,
+              'cache-control': EMPTY_TILE_CACHE_CONTROL,
               [CORS]: '*',
               vary: VARY,
             },
@@ -556,7 +563,7 @@ export function createTileRoutes(
           tags: ['Tiles'],
           summary: 'Vector tile (Martin proxy)',
           description:
-            'Proxies Mapbox Vector Tiles from the Martin tile server. Authenticates with an ordinary API key, via Bearer header or `?api_key=` for map libraries that cannot set headers.\n\nWith `?decks=1`, a tile at zoom 14–16 that includes `bridge_decks` also carries the 3D bridge deck meshes drawn over it, cut to the tile, in protobuf field 20 (skipped by MVT readers).\n\nA `bicycle_ways` feature on a bridge deck or in a tunnel carries an `elevation` property, computed at import: its heights along that stretch, for drawing it in 3D. Runs are separated by `;`; each is comma-separated integer triples: the first `lng×1e7,lat×1e7,decimetres`, each later one the change in `lng×1e7,lat×1e7` from the point before and its own height in decimetres. Heights are metres in the terrain datum, or over the terrain for a run prefixed `~`. Points lie on the feature line; heights are interpolated between the points of a run, and the line is on the ground outside every run.\n\n`cycling_tiles` serves the same `bicycle_ways` layer with every rideable street added from zoom 12, each feature carrying `score`, 0 (avoid) to 100 (anyone would ride it), and `facility`; from zoom 14 the ends of each way are cut into short pieces whose scores step towards the score of the next way.\n\nSeveral sources can be served as one tile, either by naming a bundle (`detail`) or by joining source names with commas (`buildings_3d,parking_areas`). One request carrying five overlays beats five requests carrying one each: a map view is thirty to sixty tiles per source. A member below its own minzoom contributes nothing; the tile 404s only when every member is above its maxzoom.\n\nTiles are compressed with Brotli or gzip for a caller that accepts it and cacheable for a day, with a week of `stale-while-revalidate`. Empty tiles answer `204`. Each carries a weak `ETag`; send it back as `If-None-Match` to get a bodyless `304` while the tile is unchanged.',
+            'Proxies Mapbox Vector Tiles from the Martin tile server. Authenticates with an ordinary API key, via Bearer header or `?api_key=` for map libraries that cannot set headers.\n\nWith `?decks=1`, a tile at zoom 14–16 that includes `bridge_decks` also carries the 3D bridge deck meshes drawn over it, cut to the tile, in protobuf field 20 (skipped by MVT readers).\n\nA `bicycle_ways` feature on a bridge deck or in a tunnel carries an `elevation` property, computed at import: its heights along that stretch, for drawing it in 3D. Runs are separated by `;`; each is comma-separated integer triples: the first `lng×1e7,lat×1e7,decimetres`, each later one the change in `lng×1e7,lat×1e7` from the point before and its own height in decimetres. Heights are metres in the terrain datum, or over the terrain for a run prefixed `~`. Points lie on the feature line; heights are interpolated between the points of a run, and the line is on the ground outside every run.\n\n`cycling_tiles` serves the same `bicycle_ways` layer with every rideable street added from zoom 12, each feature carrying `score`, 0 (avoid) to 100 (anyone would ride it), and `facility`; from zoom 14 the ends of each way are cut into short pieces whose scores step towards the score of the next way.\n\nSeveral sources can be served as one tile, either by naming a bundle (`detail`) or by joining source names with commas (`buildings_3d,parking_areas`). One request carrying five overlays beats five requests carrying one each: a map view is thirty to sixty tiles per source. A member below its own minzoom contributes nothing; the tile 404s only when every member is above its maxzoom.\n\nTiles are compressed with Brotli or gzip for a caller that accepts it and cacheable for a day, with a week of `stale-while-revalidate`. Empty tiles answer `204`, cacheable for an hour. Each carries a weak `ETag`; send it back as `If-None-Match` to get a bodyless `304` while the tile is unchanged.',
         },
       },
     )

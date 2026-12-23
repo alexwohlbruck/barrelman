@@ -68,6 +68,7 @@ import { assertSecretsConfigured } from './config/secrets'
 import { setPeerAddressResolver } from './lib/rate-limit'
 import { initErrorTracking, captureError, flushErrorTracking } from './lib/error-tracking'
 import { errorTracking } from './middleware/error-tracking'
+import { CORS_OPTIONS } from './lib/cors'
 import { startDependencyAlerts } from './services/health-alerts.service'
 
 const port = Number(process.env.PORT) || 5001
@@ -182,7 +183,7 @@ const app = new Elysia()
   .use(errorTracking)
   // Request id and the generic 5xx body, for every route. See the module.
   .use(requestContext)
-  .use(cors({ credentials: false }))
+  .use(cors(CORS_OPTIONS))
   .use(swagger(swaggerConfig))
   .use(healthRoutes)
   .use(searchRoutes)

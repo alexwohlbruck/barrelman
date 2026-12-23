@@ -24,7 +24,7 @@
  *
  * Keys and values are string indices. "Previous" starts at 0. A reader skips
  * header bytes past the fields it knows, and ignores bytes after the ways, so
- * both can grow without a new version.
+ * both can grow without a new version. Bridge decks (decks.ts) follow the ways.
  */
 
 export const OSM_ROADS_VERSION = 1
