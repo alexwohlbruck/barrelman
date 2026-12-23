@@ -14,6 +14,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * `buildings_3d` tiles say how a roof is built, after OpenStreetMap's Simple 3D Buildings scheme: `roof_shape`, `roof_height`, `roof_angle`, `roof_direction`, `roof_across` and `eaves_height`, `top_height` and `base_height` where the mapped value differs from `render_height` (feet, decimal commas, storeys under the roof), `material` and `roof_material`, `part` for columns, steps, balconies and free-standing roofs, `underground`, and `roof_ring`, the whole outline of a pitched building that a tile edge cuts. A building that maps none of these carries none of them, and every field served before is unchanged. The table is rebuilt in the background on the first start after upgrading and the old one serves until then. Where `buildings_3d` is still a materialized view it keeps serving too, without the new fields, until `scripts/refresh-view.sh buildings_3d` or an OSM Update replaces it. Add the new properties to `martin-config.yaml` only after the upgraded API has started once, then restart Martin: it leaves out a layer that lacks a property its configuration names.
 
+### Changed
+
+* `cycling_tiles` colours a street down where it crosses a busier one. From z14 a way's `score` dips to what the crossing costs, from the busier street's speed, lanes and class. Traffic signals take 60 % of that off and an all-way stop 40 %. `way_score` and route scoring are unchanged.
+
 ## [0.10.85] - 2026-12-23
 
 ### Added
@@ -134,7 +138,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 * Detail tile layers drop redundant per-feature string `id` properties where native MVT `fid` is already served, omit absent tags as `NULL` instead of empty strings, filter non-surface parking lots in SQL, raise `object_lines` to `minzoom: 16`, store `woods` as bounding envelopes, and bound `buildings_3d.group_id` while omitting `render_min_height = 0`.
 
 ## [0.10.70] - 2026-12-09
-
 
 ### Changed
 
@@ -326,7 +329,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * Elevated tracks stand at their real height over the streets, 2 m higher than before for their girders, and a track ending at a junction meets the line it joins instead of floating above it: NYC's els now land within a metre or two of lidar. Rebuild the bridge decks after upgrading.
-
 
 ## [0.10.52] - 2026-11-19
 
