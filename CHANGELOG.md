@@ -10,10 +10,14 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.84] - 2026-12-23
+
 ### Changed
 
 * Browsers may remember for a day, instead of five seconds, that a page may send its key (`Access-Control-Max-Age`), which saves a round trip on most tile requests from another origin.
 * Empty tiles (`204`) from Martin sources and `/tiles/osm_roads` are cacheable for an hour, instead of a day plus a week of stale answers, so data added by an import shows up sooner.
+
+## [0.10.83] - 2026-12-22
 
 ### Fixed
 
@@ -22,9 +26,20 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Added
 
 * `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
-* `GET /tiles/objects/models` names a pack of 3D models for the trees, street furniture, fences and other small objects in the detail tiles, and `/tiles/objects/models/{file}` serves it. The models are Parchment's own, in one file of about 0.5 MB compressed.
+
+## [0.10.82] - 2026-12-22
+
+### Added
 
 * An optional `land_cover` tile source: worldwide forest, scrub, grass, crops, bare ground, ice and wetland as crisp polygons from z0 to z8, for zoomed-out maps where the basemap has almost no land cover. It is one static archive simplified from ESA WorldCover 2021 (CC-BY 4.0), built off the server and served by Martin. It ships commented out in `martin-config.yaml`; copy the archive into place before enabling it. `tools/land-cover` builds it, and the self-hosting guide covers installing it. No existing source changes.
+
+* Traffic signals on bridges get masts in the `road_glyphs` tiles, named `bridge-signal-1` to `bridge-signal-4` so that only a client drawing bridge decks stands them. They appear where road markings are next built.
+
+## [0.10.81] - 2026-12-22
+
+### Added
+
+* `GET /tiles/objects/models` names a pack of 3D models for the trees, street furniture, fences and other small objects in the detail tiles, and `/tiles/objects/models/{file}` serves it. The models are Parchment's own, in one file of about 0.5 MB compressed.
 
 ## [0.10.80] - 2026-12-22
 
