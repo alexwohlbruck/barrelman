@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.81] - 2026-12-22
+
 ### Added
 
 * `GET /tiles/objects/models` names a pack of 3D models for the trees, street furniture, fences and other small objects in the detail tiles, and `/tiles/objects/models/{file}` serves it. The models are Parchment's own, in one file of about 0.5 MB compressed.
