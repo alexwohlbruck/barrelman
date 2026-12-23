@@ -10,6 +10,13 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.84] - 2026-12-23
+
+### Changed
+
+* Browsers may remember for a day, instead of five seconds, that a page may send its key (`Access-Control-Max-Age`), which saves a round trip on most tile requests from another origin.
+* Empty tiles (`204`) from Martin sources and `/tiles/osm_roads` are cacheable for an hour, instead of a day plus a week of stale answers, so data added by an import shows up sooner.
+
 ## [0.10.83] - 2026-12-22
 
 ### Fixed

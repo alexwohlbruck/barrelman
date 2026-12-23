@@ -39,7 +39,9 @@ describe('GET /tiles/osm_roads/:z/:x/:y', () => {
   })
 
   test('is 204 with no roads', async () => {
-    expect((await app(async () => new Uint8Array()).handle(get('/tiles/osm_roads/15/1/1'))).status).toBe(204)
+    const res = await app(async () => new Uint8Array()).handle(get('/tiles/osm_roads/15/1/1'))
+    expect(res.status).toBe(204)
+    expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
   })
 
   test.each([
