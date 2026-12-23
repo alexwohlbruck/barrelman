@@ -67,6 +67,8 @@ const ROOM = { over: 5.8, underPath: 5.3, overPath: 3.5, paths: 3 }
 const ONE = 3.5
 /** How far to each side of a crossing readings of the lower road are doubted, in metres. */
 const HIDDEN = 25
+/** Metres from a sidewalk to the middle of its road at most. */
+const BESIDE = 20
 /** Metres a road is off the terrain before it is worth sending. */
 const LYING = 0.1
 
@@ -82,6 +84,7 @@ export function layerOf(tags: RoadWay['tags']): number {
 const drives = (tags: RoadWay['tags']) => DRIVE.test(tags.highway ?? '')
 const takesPart = ({ tags, points }: RoadWay) =>
   points.length > 1 && tags.area !== 'yes' && (drives(tags) || tags.highway === 'cycleway' || (layerOf(tags) !== 0 && WALK.test(tags.highway ?? '')))
+const isSidewalk = (tags: RoadWay['tags']) => tags.footway === 'sidewalk' || tags.cycleway === 'sidepath' || tags.is_sidepath === 'yes'
 /** Steepest a road of its class climbs. */
 const steepest = ({ highway = '' }: RoadWay['tags']) =>
   /^(motorway|trunk)$/.test(highway) ? 0.06 : /^(motorway|trunk)_link$/.test(highway) ? 0.08 : /^(primary|secondary|tertiary)/.test(highway) ? 0.09 : 0.12
@@ -186,6 +189,19 @@ export function interchangeHeights(all: readonly RoadWay[], known: Known): Solve
 
   const terms: Term[] = []
   const limits: Limit[] = []
+  // A sidewalk of a bridge is on the deck of its road, whatever was read past the deck's edge.
+  const decks = runs.filter(({ way }) => isBridge(way.tags) && drives(way.tags))
+  for (const { way, stations, layer } of runs) {
+    if (!isBridge(way.tags) || !isSidewalk(way.tags)) continue
+    for (const s of stations) {
+      const spot = nearest(xy[s], decks.filter((d) => d.layer === layer), xy)
+      if (!spot) continue
+      const h = height(real, spot)
+      if (real[s] !== null && (h === null || h - real[s]! < ONE)) continue
+      real[s] = null
+      terms.push({ of: [[s, 1], [spot[0], spot[2] - 1], [spot[1], -spot[2]]], to: 0, weight: 1 })
+    }
+  }
   for (let s = 0; s < count; s++) {
     const pull = (to: number, weight: number) => terms.push({ of: [[s, 1]], to, weight })
     if (real[s] !== null && away[s] < REACH - FADE) pull(real[s]!, 1)
@@ -259,6 +275,19 @@ export function interchangeHeights(all: readonly RoadWay[], known: Known): Solve
 
 /** A place between two stations, and how far on it is. */
 type Spot = readonly [number, number, number]
+/** The nearest place within `BESIDE` on one of `runs`. */
+function nearest(p: XY, runs: readonly { stations: number[] }[], xy: readonly XY[]): Spot | null {
+  let [best, by]: [Spot | null, number] = [null, BESIDE]
+  for (const { stations } of runs)
+    for (let i = 1; i < stations.length; i++) {
+      const [a, b] = [xy[stations[i - 1]], xy[stations[i]]]
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+      const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)))
+      const d = Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1])
+      if (d < by) [best, by] = [[stations[i - 1], stations[i], t], d]
+    }
+  return best
+}
 interface Meeting { over: number; under: number; spots: [up: Spot, low: Spot] }
 
 /** Where a road runs over another: their lines cross, on different layers, and not at a node. */

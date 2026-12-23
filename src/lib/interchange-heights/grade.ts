@@ -43,6 +43,21 @@ export interface Grading {
   moved: Map<string, number>
 }
 
+/**
+ * The ground between the pixels of `zoom`'s elevation tiles, for `gradeTerrain`:
+ * `pixel` reads one by its column and row of the whole world, each standing for
+ * its middle.
+ */
+export function between(pixel: (column: number, row: number) => number, zoom: number): (at: World) => number {
+  const width = 2 ** zoom * TILE
+  return ([wx, wy]) => {
+    const [x, y] = [wx * width - 0.5, wy * width - 0.5]
+    const [c, r] = [Math.floor(x), Math.floor(y)]
+    const [u, v] = [x - c, y - r]
+    return (1 - v) * ((1 - u) * pixel(c, r) + u * pixel(c + 1, r)) + v * ((1 - u) * pixel(c, r + 1) + u * pixel(c + 1, r + 1))
+  }
+}
+
 interface Held { nodes: number[]; shares: number[]; most: number; least: number }
 
 export function gradeTerrain(roads: readonly RoadHeights[], ground: (at: World) => number, zoom: number): Grading {

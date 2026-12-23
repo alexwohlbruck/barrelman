@@ -67,6 +67,13 @@ describe('interchangeHeights', () => {
     expect(low.crossings[0].room).toBeCloseTo(4.4, 1)
   })
 
+  test('a sidewalk of a bridge read far below its road is on the deck, and a path of its own is where it was read', () => {
+    const beside = (tags: Record<string, string>) => [...cutting, way(6, { highway: 'footway', bridge: 'yes', ...tags }, [9, -40, -9], [10, 40, -9])]
+    const surveyed = (id: number) => (id === 4 ? 93.5 : id === 6 ? 94 : 100.4)
+    expect(heightOf(interchangeHeights(beside({ footway: 'sidewalk' }), { ground: smooth, surveyed }), 6, at(0, -9))).toBeCloseTo(100.4, 1)
+    expect(heightOf(interchangeHeights(beside({ layer: '2' }), { ground: smooth, surveyed: (id) => (id === 6 ? 104 : surveyed(id)) }), 6, at(0, -9))).toBeCloseTo(104, 1)
+  })
+
   test('does not depend on the order of the ways, and leaves out tunnels', () => {
     const more = [...cutting, way(5, { highway: 'service', tunnel: 'yes', layer: '-1' }, [7, -200, 50], [8, 200, 50])]
     expect(interchangeHeights([...more].reverse(), { ground: smooth })).toEqual(interchangeHeights(more, { ground: smooth }))
