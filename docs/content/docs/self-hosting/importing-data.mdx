@@ -1116,7 +1116,12 @@ indexes it, and renames it over the one being served, so the layer is readable
 throughout. A new database gets an empty table, which serves empty tiles until
 the first build. A database upgraded from a release that served one of these as
 a view or a materialized view keeps serving that until the first refresh
-replaces it. Changing a definition means bumping the version passed to
+replaces it. If the new definition has more columns, the old relation is
+renamed `<layer>_before` and a view called `<layer>` serves its rows with those
+columns empty, because Martin leaves out a source that lacks a property its
+configuration names. The API does not start this first refresh itself; run
+`scripts/refresh-view.sh <layer>` or let the next OSM Update do it. The refresh
+drops `<layer>_before`. Changing a definition means bumping the version passed to
 `ensure_stored_layer` beside it: the table built from the old one serves until
 the API has rebuilt it in the background.
 
