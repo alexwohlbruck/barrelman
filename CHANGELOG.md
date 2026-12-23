@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* `cycling_tiles` colours a street down where it crosses a busier one. From z14 a way's `score` dips to what the crossing costs, from the busier street's speed, lanes and class. Traffic signals take 60 % of that off and an all-way stop 40 %. `way_score` and route scoring are unchanged.
+
 ## [0.10.85] - 2026-12-23
 
 ### Added
