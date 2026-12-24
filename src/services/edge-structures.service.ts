@@ -26,14 +26,11 @@ function boxOf(coords: [number, number][]): Box {
 /** The structures of each edge, in the edges' order, distances from the start of its line. */
 export async function edgeStructures(edges: StructureEdge[], source: RouteStructureSource = dbRouteStructureSource): Promise<Array<PathStructure & { edge: number }>> {
   const decks = new Map<string, Carrier>()
-  const surveyed = new Set<number>()
   for (let i = 0; i < edges.length; i += BATCH) {
     const batch = edges.slice(i, i + BATCH)
     const ways = [...new Set(batch.map(e => e.way))]
     const boxes = batch.map(e => boxOf(e.coords))
-    const [found, known] = await Promise.all([source.decks(ways, boxes), source.surveyed(ways, boxes)])
-    for (const deck of found) decks.set(deck.id ?? '', deck)
-    for (const way of known) surveyed.add(way)
+    for (const deck of await source.decks(ways, boxes)) decks.set(deck.id ?? '', deck)
   }
   const byWay = new Map<number, Carrier[]>()
   for (const deck of decks.values()) for (const way of deck.ways) byWay.set(way, [...(byWay.get(way) ?? []), deck])
@@ -48,7 +45,6 @@ export async function edgeStructures(edges: StructureEdge[], source: RouteStruct
       out[i] = await getRouteStructures({ coordinates: coords, distances, details: { osm_way_id: [[0, coords.length - 1, way]] } }, {
         tags: async () => new Map([[way, tags]]),
         decks: async () => byWay.get(way) ?? [],
-        surveyed: async () => surveyed,
         tunnels: source.tunnels,
       }) ?? []
     }
