@@ -45,7 +45,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
-* The object models served at `/tiles/objects/models` have rounder trees, a slatted park bench and picnic table, and a bench without a back (`bench-backless`). Each is one unit tall as before, but a bench is now 0.84 m, a backless one 0.46 m and a picnic table 0.75 m in reality.
+* The object models served at `/tiles/objects/models` have rounder trees, a slatted park bench and picnic table, and a bench without a back (`bench-backless`). Each is one unit tall as before, but a bench is now 0.84 m, a backless one 0.46 m and a picnic table 0.75 m in reality. The pack before it is still served under its own name, for clients that read that name just before an upgrade.
 
 ### Added
 
