@@ -408,7 +408,7 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'osm-detail-layer',
     name: 'Refresh Detail Layer',
     description:
-      'Rebuild one of the detail tile layers stored as its own table: trees, parking, fences and power lines, planting, woods, golf, ski, running tracks or coaster tracks.',
+      'Rebuild one of the detail tile layers stored as its own table: trees, parking, fences and power lines, steps, planting, woods, golf, ski, running tracks or coaster tracks.',
     category: 'osm',
     danger: 'safe',
     longRunning: true,
@@ -427,6 +427,7 @@ export const SCRIPTS: ScriptDef[] = [
           { label: 'Street trees', value: 'street_trees' },
           { label: 'Parking areas', value: 'parking_areas' },
           { label: 'Fences, walls and power lines', value: 'object_lines' },
+          { label: 'Steps', value: 'stairs' },
           { label: 'Solar arrays, scrub and planting', value: 'object_areas' },
           { label: 'Tree rows', value: 'tree_rows' },
           { label: 'Woods', value: 'woods' },
