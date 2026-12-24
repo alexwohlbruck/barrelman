@@ -327,6 +327,18 @@ export function ensureLandmarksSchema(): Promise<void> {
     // What each imported source last brought in, so an unchanged release is
     // recognised from its pointer alone.
     await sql`
+      CREATE TABLE IF NOT EXISTS landmark_roadways (
+        landmark_id text NOT NULL REFERENCES landmarks(id) ON DELETE CASCADE,
+        position    integer NOT NULL,
+        kind        text NOT NULL,
+        layer       integer NOT NULL,
+        ways        bigint[] NOT NULL,
+        heights     real[] NOT NULL,
+        geom        geometry(LineString, 4326) NOT NULL,
+        PRIMARY KEY (landmark_id, position)
+      )`
+    await sql`CREATE INDEX IF NOT EXISTS landmark_roadways_geom_idx ON landmark_roadways USING gist (geom)`
+    await sql`
       CREATE TABLE IF NOT EXISTS landmark_sources (
         source      text PRIMARY KEY,
         release     text,

@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* Bridge decks stand at surveyed heights where the landmark dataset has them. A bridge's model may come with the height of each roadway, path and track on it, read from lidar; "Import 3D landmarks" stores them, the decks on them are held to them ahead of OSM's `ele` tags and of any guess, and the decks near a new or changed survey are queued for "Update Bridge Decks". `import/check-surveyed-decks.ts` compares the stored decks with their surveys. Bridges without one, and landmark datasets that send none, are built as before.
+
 ### Fixed
 
 * A stored map layer (`buildings_3d` and the rest of its kind) stays served when an upgrade gives it new columns. Martin leaves out a layer that lacks a property its configuration names, and the new columns were missing until the layer had been rebuilt. They are now added, empty, when the API starts. Where the layer is still a view or a materialized view from an earlier release, that serves as `<layer>_before` behind a view with the new columns until the layer's first refresh.
