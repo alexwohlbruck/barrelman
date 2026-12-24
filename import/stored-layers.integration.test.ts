@@ -226,7 +226,7 @@ run('stored tile layers', () => {
       const have = new Set((await columns('buildings_3d')).map(c => c.attname))
       return named.filter(n => !have.has(n))
     }
-    const old = 'fid, id, geom, render_height, render_min_height, colour, roof_colour, hide_3d, group_id, kind'
+    const old = 'fid, id, geom, render_height, render_min_height, colour, roof_colour, hide_3d, group_id'
     await sql.unsafe(`DROP TABLE buildings_3d;
       CREATE MATERIALIZED VIEW buildings_3d AS SELECT ${old} FROM (${await definition('buildings_3d_live')}) l;
       CREATE UNIQUE INDEX buildings_3d_fid_idx ON buildings_3d (fid);
@@ -235,7 +235,7 @@ run('stored tile layers', () => {
       CREATE TEMP TABLE was AS TABLE buildings_3d`)
     const rows = await count('was')
     expect(rows).toBeGreaterThan(0)
-    expect(await missing()).toContain('roof_shape')
+    expect(await missing()).toContain('kind')
     const changed = async () => {
       await sql.unsafe(`CREATE TEMP TABLE now AS SELECT ${old} FROM buildings_3d`)
       const n = await difference('now', 'was')
@@ -275,6 +275,21 @@ run('stored tile layers', () => {
     expect(await missing()).toEqual([])
     expect(await difference('buildings_3d', 'buildings_3d_live')).toBe(0)
     await sql`DROP TABLE was`
+  })
+
+  test('a table being served takes new columns at once and keeps its rows', async () => {
+    const rows = await count('coaster_tracks')
+    expect(rows).toBeGreaterThan(0)
+    const def = await definition('coaster_tracks_live')
+    await sql.unsafe(`CREATE OR REPLACE VIEW coaster_tracks_live AS SELECT l.*, 'x'::text AS extra FROM (${def}) l`)
+    await sql`SELECT ensure_stored_layer('coaster_tracks', 'wider')`
+    expect(await relkind('coaster_tracks')).toBe('r')
+    expect(Number((await sql`SELECT count(*) AS n FROM coaster_tracks WHERE extra IS NULL`)[0].n)).toBe(rows)
+    await sql`SELECT refresh_stored_layer('coaster_tracks')`
+    expect(Number((await sql`SELECT count(*) AS n FROM coaster_tracks WHERE extra = 'x'`)[0].n)).toBe(rows)
+    await sql`DROP VIEW coaster_tracks_live CASCADE`
+    await sql.unsafe(ddl)
+    await sql`SELECT refresh_stored_layer('coaster_tracks')`
   })
 
   test('columns added twice before the first rebuild are all there', async () => {
