@@ -37,6 +37,7 @@ UNTIL="${UNTIL:-}"
 WATCH_URL="${WATCH_URL:-}"
 PAUSE="${PAUSE:-60}"
 WATCH_EVERY="${WATCH_EVERY:-0.2}"
+LOCK_PAUSE="${LOCK_PAUSE:-5}"
 
 DB_PASS="${BARRELMAN_DB_PASSWORD:-barrelman}"
 DB_URL="postgresql://barrelman@localhost:5432/barrelman"
@@ -72,6 +73,15 @@ if [ -n "$WATCH_URL" ]; then
   : > "$TIMES"
 fi
 
+# The first call puts the small table into the view that is served, and tiles
+# wait while it waits for that. So it goes ahead of the work, with a short limit.
+fill() { psql_db -qtAc "SET lock_timeout = '1s'; SET statement_timeout = '15min'; SELECT fill_buildings_3d_added($1, $2);"; }
+for TRY in {1..10}; do
+  fill "$START" 0 > /dev/null && break
+  if [ "$TRY" = 10 ]; then log "The layer stays locked, nothing done. Try again later."; exit 1; fi
+  sleep "$LOCK_PAUSE"
+done
+
 ROWS=0
 BEGAN=$(date -u +%H%M)
 for ((AT = START; AT < PAGES; AT += PIECE)); do
@@ -83,7 +93,7 @@ for ((AT = START; AT < PAGES; AT += PIECE)); do
     log "It is $UNTIL UTC, stopped. Go on with: $0 $AT"; exit 0
   fi
   T=$SECONDS
-  exec 3< <(psql_db -qtAc "SET lock_timeout = '10s'; SET statement_timeout = '15min'; SELECT fill_buildings_3d_added($AT, $PIECE);")
+  exec 3< <(fill "$AT" "$PIECE")
   FILL=$!
   while [ -n "$WATCH_URL" ] && kill -0 "$FILL" 2>/dev/null; do time_api; sleep "$WATCH_EVERY"; done
   N=$(cat <&3)

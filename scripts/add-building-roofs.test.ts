@@ -18,6 +18,8 @@ case "$*" in
   *"SELECT buildings_3d_added_next()"*) cat next 2>/dev/null || echo 0 ;;
   *"SELECT fill_buildings_3d_added("*)
     [[ $sql =~ added\\(([0-9]+),\\ ([0-9]+)\\) ]]; at=\${BASH_REMATCH[1]}; end=$((at + BASH_REMATCH[2]))
+    if [[ $sql != *"lock_timeout = '1s'"* ]]; then exit 9; fi
+    if [ "$at" = "$end" ]; then echo x >> joined; [ "$(wc -l < joined)" -gt "$(cat locked 2>/dev/null || echo 0)" ]; exit; fi
     if [ -e ms ]; then touch running; sleep 0.5; rm running; fi
     if [ "$at" = "$(cat fail 2>/dev/null)" ]; then exit 3; fi
     if [ "$at" = "$(cat hang 2>/dev/null)" ]; then touch hanging; sleep 2; exit 3; fi
@@ -37,7 +39,7 @@ if [ -e running ]; then echo "0.$busy"; else echo "0.$idle"; fi
 let dir: string
 const put = (file: string, text: string) => writeFileSync(join(dir, file), text)
 const kept = () => (existsSync(join(dir, 'kept')) ? readFileSync(join(dir, 'kept'), 'utf8').trim().split('\n').map(Number) : [])
-const env = () => ({ ...process.env, PATH: `${dir}:${process.env.PATH}`, PIECE: '30', MIN_FREE_GB: '20', UNTIL: '', ...extra })
+const env = () => ({ ...process.env, PATH: `${dir}:${process.env.PATH}`, PIECE: '30', MIN_FREE_GB: '20', UNTIL: '', LOCK_PAUSE: '0', ...extra })
 let extra: Record<string, string> = {}
 const run = (...args: string[]) => {
   const p = Bun.spawnSync(['bash', SCRIPT, ...args], { env: env() })
@@ -125,6 +127,19 @@ describe('add-building-roofs.sh', () => {
       expect(run().code).toBe(1)
       expect(kept()).toEqual([])
     }, 30_000)
+  })
+
+  it('joins the small table before any work, and tries again while the layer is locked', () => {
+    put('locked', '3')
+    expect(run().code).toBe(0)
+    expect(readFileSync(join(dir, 'joined'), 'utf8').trim().split('\n')).toHaveLength(4)
+    expect(kept()).toEqual([0, 30, 60, 90])
+  })
+
+  it('gives up on a layer that stays locked', () => {
+    put('locked', '99')
+    expect(run().code).toBe(1)
+    expect(kept()).toEqual([])
   })
 
   it('does nothing once complete, unless told where to start', () => {

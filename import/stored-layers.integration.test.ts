@@ -433,6 +433,43 @@ run('stored tile layers', () => {
     await sql`DELETE FROM geo_places WHERE osm_id > 9000`
   }, 60_000)
 
+  // PREVIOUS_DDL: create-detail-views.sql of the release to go back to, if at hand.
+  test('the way back leaves the layer as it was', async () => {
+    await addRoofs()
+    await serveOld('MATERIALIZED VIEW', TODAY)
+    const today = await bytes(TODAY)
+    const oid = async () => (await sql`SELECT to_regclass('buildings_3d')::oid::int AS oid`)[0].oid
+    const was = await oid()
+    const previous = process.env.PREVIOUS_DDL ? readFileSync(process.env.PREVIOUS_DDL, 'utf8') : undefined
+    await sql.unsafe(ddl)
+    await sql`SELECT fill_buildings_3d_added(0, 10000)`
+    // The old release over the new layer, before anything is undone.
+    if (previous) {
+      await sql.unsafe(previous)
+      expect(await bytes(TODAY)).toEqual(today)
+      await sql.unsafe(ddl)
+    }
+    await sql.unsafe(`BEGIN; DROP VIEW buildings_3d; ALTER MATERIALIZED VIEW buildings_3d_before RENAME TO buildings_3d;
+      DROP TABLE IF EXISTS buildings_3d_added; COMMIT`)
+    expect(await relkind('buildings_3d')).toBe('m')
+    expect(await oid()).toBe(was)
+    expect(await bytes(TODAY)).toEqual(today)
+    if (previous) {
+      await sql.unsafe(previous)
+      expect(await relkind('buildings_3d')).toBe('m')
+      expect(await bytes(TODAY)).toEqual(today)
+      await sql`SELECT refresh_stored_layer('buildings_3d')`
+      expect(await bytes(TODAY)).toEqual(today)
+      await serveOld('MATERIALIZED VIEW', TODAY)
+    }
+    // And on again with the new release.
+    await sql.unsafe(ddl)
+    expect(await relkind('buildings_3d')).toBe('v')
+    expect(await bytes(TODAY)).toEqual(today)
+    await sql`SELECT refresh_stored_layer('buildings_3d')`
+    await sql`DELETE FROM geo_places WHERE osm_id > 9000`
+  }, 60_000)
+
   test('tiles stay as they are where the layer is a table already', async () => {
     await addRoofs()
     await serveOld('TABLE', TODAY)
