@@ -16,7 +16,6 @@ const deck = deckCarrier({
 const source = (over: Partial<RouteStructureSource> = {}): RouteStructureSource => ({
   tags: async () => new Map([[1, {}], [2, { bridge: 'yes', layer: '1' }], [3, {}]]),
   decks: async () => [deck],
-  surveyed: async () => new Set(),
   tunnels: async () => [],
   ...over,
 })
@@ -26,14 +25,15 @@ describe('getRouteStructures', () => {
   test('a bridge has the heights of its deck', async () => {
     const all = (await getRouteStructures(input, source()))!
     expect(all).toHaveLength(1)
-    expect(all[0]).toMatchObject({ startDistance: 100, endDistance: 300, kind: 'bridge', layer: 1, ways: [2], deck: 'b/2', source: 'estimated' })
+    expect(all[0]).toMatchObject({ startDistance: 100, endDistance: 300, kind: 'bridge', layer: 1, ways: [2], deck: 'b/2' })
+    expect(all[0]).not.toHaveProperty('source')
     expect(all[0].profile![0]).toEqual([100, 200, 0])
     // The vertex half way holds the sample there.
     expect(all[0].profile!.find(p => Math.abs(p[0] - 200) < 0.2)!.slice(1)).toEqual([206, 7])
   })
 
-  test('a surveyed bridge says so', async () => {
-    expect((await getRouteStructures(input, source({ surveyed: async () => new Set([2]) })))![0].source).toBe('surveyed')
+  test('a bridge says what its heights rest on', async () => {
+    expect((await getRouteStructures(input, source({ decks: async () => [{ ...deck, source: 'mapped' }] })))![0].source).toBe('mapped')
   })
 
   test('looks for decks only around the bridge and the ways next to it', async () => {

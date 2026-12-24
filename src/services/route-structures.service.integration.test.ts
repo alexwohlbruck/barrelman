@@ -54,11 +54,11 @@ run('route structure queries', () => {
     expect(decks[0].heights!.map(h => Math.round(h))).toEqual([210, 215, 210])
   })
 
-  test('a database without landmarks has no surveyed bridge, one with them has', async () => {
-    expect(await source.surveyed([2], [box])).toEqual(new Set())
-    await client.unsafe(`CREATE TABLE landmark_roadways (ways bigint[], geom geometry(LineString, 4326));
-      INSERT INTO landmark_roadways VALUES ('{2,7}', ST_GeomFromText('LINESTRING(-80.849 35.2, -80.847 35.2)', 4326))`)
-    expect(await source.surveyed([1, 2], [box])).toEqual(new Set([2]))
+  test('what a deck rests on is read where it is kept, and missing where it is not', async () => {
+    expect((await source.decks([2], [box]))[0]).not.toHaveProperty('source')
+    await client.unsafe(`ALTER TABLE bridge_decks ADD COLUMN height_source text; UPDATE bridge_decks SET height_source = 'surveyed' WHERE id = 'here'`)
+    expect((await source.decks([2], [box]))[0].source).toBe('surveyed')
+    expect((await source.decks([9], [box]))[0]).not.toHaveProperty('source')
   })
 
   test('a path over the bridge gets its heights', async () => {
