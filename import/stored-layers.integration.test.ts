@@ -27,6 +27,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  street_furniture: 'MATERIALIZED VIEW',
 }
 
 type Tags = Record<string, string>
@@ -87,6 +88,18 @@ const features: Feature[] = [
   line(6.14, 46.2, { railway: 'tram', electrified: 'contact_line', line: 'main' }),
   line(6.15, 46.21, { railway: 'subway', electrified: 'contact_line', tunnel: 'yes' }),
   line(6.16, 46.22, { railway: 'rail', electrified: 'rail' }),
+  line(-73.9, 40.71, { barrier: 'fence', fence_type: 'chain_link', height: "6'6\"", color: 'black', railway: 'rail', electrified: 'contact_line' }),
+  line(-73.91, 40.71, { barrier: 'fence', fence_type: 'railing', height: '4 ft', layer: '1', colour: 'black' }),
+  area(-73.92, 40.71, 0.0002, { barrier: 'wall', wall: 'dry_stone', material: 'stone', area: 'yes', width: '0.6 m', min_height: '3' }),
+  line(-73.93, 40.71, { barrier: 'kerb', kerb: 'raised', height: '0.15' }),
+  line(-73.94, 40.71, { barrier: 'jersey_barrier', railway: 'rail' }),
+  point(-73.91, 40.71, { barrier: 'gate', railway: 'crossing' }),
+  point(-73.91, 40.71, { barrier: 'bollard' }),
+  line(-73.95, 40.71, { highway: 'steps', 'handrail:left': 'yes' }),
+  line(-73.96, 40.71, { highway: 'steps', handrail: 'no' }),
+  point(-73.8, 40.9, { amenity: 'bench', backrest: 'no', material: 'wood', color: 'green', length: '1.8 m', direction: 'N' }),
+  point(-73.81, 40.9, { leisure: 'picnic_table', length: 'long' }),
+  point(-73.82, 40.9, { amenity: 'bench', indoor: 'yes' }),
 
   area(-115.1, 36.1, 0.002, { power: 'generator', 'generator:source': 'solar' }),
   area(-115.2, 36.2, 0.002, { power: 'generator', 'generator:source': 'solar', location: 'roof' }),
@@ -250,6 +263,49 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('barriers keep what is mapped, and what was served before is as it was', async () => {
+    const rows = await sql`SELECT kind, height, metres, fence_type, wall, colour, kerb, width, area, sides, layer, min_height
+      FROM object_lines_live WHERE ST_X(ST_PointOnSurface(geom)) BETWEEN -73.97 AND -73.89 ORDER BY fid`
+    const kept = rows.map(r => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null)))
+    expect(kept).toEqual([
+      { kind: 'catenary', height: 6, metres: expect.closeTo(1.9812, 3), fence_type: 'chain_link', colour: 'black' },
+      { kind: 'fence', height: 4, metres: expect.closeTo(1.2192, 3), fence_type: 'railing', colour: 'black', layer: 1 },
+      { kind: 'wall', wall: 'dry_stone', width: expect.closeTo(0.6, 3), area: 'yes', min_height: 3 },
+      { kind: 'kerb', kerb: 'raised', height: expect.closeTo(0.15, 3), metres: expect.closeTo(0.15, 3) },
+      { kind: 'jersey_barrier' },
+      { kind: 'gate' },
+      { kind: 'handrail', sides: 'left' },
+    ])
+  })
+
+  test('furniture stays served through the upgrade, its new fields empty until the rebuild', async () => {
+    const config = readFileSync(join(import.meta.dir, '../martin-config.yaml'), 'utf8')
+    const source = (Bun.YAML.parse(config) as any).postgres.tables.street_furniture
+    const named = [source.geometry_column, source.id_column, ...Object.keys(source.properties)]
+    const old = 'fid, id, centroid, kind, direction'
+    await sql.unsafe(`DROP TABLE street_furniture;
+      CREATE MATERIALIZED VIEW street_furniture AS SELECT ${old} FROM (${await definition('street_furniture_live')}) l;
+      CREATE UNIQUE INDEX street_furniture_fid_idx ON street_furniture (fid);
+      CREATE INDEX street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
+      COMMENT ON MATERIALIZED VIEW street_furniture IS 'v4'`)
+    await sql.unsafe(ddl)
+    const served = async () => {
+      expect((await columns('street_furniture')).map(c => c.attname)).toEqual(expect.arrayContaining(named))
+      return [...await sql`SELECT kind, direction, backrest, material, colour, length FROM street_furniture WHERE kind <> 'bollard' ORDER BY fid`]
+    }
+    const none = { backrest: null, material: null, colour: null, length: null }
+    expect(await served()).toEqual([
+      { kind: 'bench', direction: 'N', ...none },
+      { kind: 'picnic_table', direction: '', ...none },
+    ])
+    await sql`SELECT refresh_stored_layer('street_furniture')`
+    expect(await served()).toEqual([
+      { kind: 'bench', direction: 'N', backrest: 'no', material: 'wood', colour: 'green', length: expect.closeTo(1.8, 3) },
+      { kind: 'picnic_table', direction: '', ...none },
+    ])
+    expect(await relkind('street_furniture_before')).toBeUndefined()
+  })
 
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {
     const colour = async () => (await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`)[0].colour

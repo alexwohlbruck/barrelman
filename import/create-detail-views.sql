@@ -361,28 +361,15 @@ SELECT ensure_stored_layer('woods', 'v2');
 -- standing on its way turns side-on to it. Bins and bollards have no front and
 -- no bearing.
 --
--- MATERIALIZED for the same reason as buildings_3d below: the nearest-way
--- lookup is a join, which Martin cannot push its tile envelope into. Created
--- empty, filled by scripts/refresh-view.sh after an import or update and by the
--- API on startup if still empty. The view carries a version in its comment;
--- bump it with any change to the SELECT and startup rebuilds it empty, to be
--- filled again in the background.
+-- Stored for the same reason as buildings_3d below: the nearest-way lookup is a
+-- join, which Martin cannot push its tile envelope into.
 --
 -- A fountain standing in any body of water, or tagged fountain=nozzle, is a
 -- `fountain_jet`, a plume rather than a basin; few carry the tag. A fountain's
 -- own basin mapped as an area doesn't count. A drinking fountain mapped as
 -- amenity=fountain is `drinking_water`.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'v') THEN
-    DROP VIEW street_furniture;
-  ELSIF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('street_furniture'), 'pg_class'), '') <> 'v4' THEN
-    DROP MATERIALIZED VIEW street_furniture;
-  END IF;
-END $$;
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS street_furniture AS
+DROP VIEW IF EXISTS street_furniture_live;
+CREATE VIEW street_furniture_live AS
 WITH furniture AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          osm_id, id, centroid,
@@ -395,6 +382,9 @@ WITH furniture AS MATERIALIZED (
            ELSE tags->>'amenity'
          END as kind,
          NULLIF(tags->>'direction', '') as direction,
+         tags->>'backrest' as backrest, tags->>'material' as material,
+         COALESCE(tags->>'colour', tags->>'color') as colour,
+         substring(tags->>'length' from '^[0-9]{1,3}(?:\.[0-9]+)?(?=\s*(?:m|$))')::real as length,
          COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle
   FROM geo_places
   WHERE geom_type = 'point'
@@ -433,7 +423,8 @@ SELECT f.fid, f.id, f.centroid,
                 AND w.tags->>'water' IS DISTINCT FROM 'fountain'
                 AND ST_Contains(w.geom, f.centroid)))
             THEN 'fountain_jet' ELSE f.kind END as kind,
-       COALESCE(f.direction, nearest.bearing::text, '') as direction
+       COALESCE(f.direction, nearest.bearing::text, '') as direction,
+       f.backrest, f.material, f.colour, f.length
 FROM facing f
 LEFT JOIN LATERAL (
   SELECT (round(CASE
@@ -469,12 +460,8 @@ LEFT JOIN LATERAL (
   WHERE m.dist <= CASE WHEN f.faces = 'road' AND r.carriageway THEN f.reach ELSE 14 END
   ORDER BY (f.faces = 'road' AND NOT r.carriageway), m.dist
   LIMIT 1
-) nearest ON true
-WITH NO DATA;
-
-COMMENT ON MATERIALIZED VIEW street_furniture IS 'v4';
-CREATE UNIQUE INDEX IF NOT EXISTS street_furniture_fid_idx ON street_furniture (fid);
-CREATE INDEX IF NOT EXISTS street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
+) nearest ON true;
+SELECT ensure_stored_layer('street_furniture', 'v5');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
@@ -587,6 +574,13 @@ CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (g
 -- tagged height in metres where there is one. `line` is a power line's own
 -- `line` tag, where `busbar` and `bay` mark wiring inside a substation, which
 -- stands on low gantries rather than towers.
+--
+-- Barriers also carry their tags as mapped, for a client that builds them along
+-- the line: `fence_type`, `wall`, `material`, `colour`, `kerb`, and numeric
+-- `width`, `layer` and `min_height`. `metres` is the height with feet
+-- converted, which `height` reads as metres. `area` marks a polygon that is
+-- solid rather than a ring. Gates come as points on the barrier they open, and
+-- `handrail` also as the line of a flight of steps, with the `sides` it is on.
 DROP VIEW IF EXISTS object_lines_live;
 CREATE VIEW object_lines_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
@@ -594,19 +588,62 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
        CASE
          WHEN tags->>'power' = 'line' THEN 'power_line'
          WHEN tags->>'power' = 'minor_line' THEN 'power_minor_line'
-         WHEN tags ? 'railway' THEN 'catenary'
+         WHEN tags->>'highway' = 'steps' AND NOT tags ? 'barrier' THEN 'handrail'
+         WHEN tags ? 'railway' AND geom_type <> 'point'
+           AND (tags->>'electrified' = 'contact_line'
+                OR tags->>'barrier' IN ('fence', 'wall', 'retaining_wall', 'hedge', 'guard_rail', 'city_wall'))
+           THEN 'catenary'
          ELSE tags->>'barrier'
        END as kind,
        substring(tags->>'height' from '^[0-9]+(?:\.[0-9]+)?')::real as height,
-       CASE WHEN tags ? 'power' THEN tags->>'line' END as line
+       CASE WHEN tags ? 'power' THEN tags->>'line' END as line,
+       b.fence_type, b.wall, b.material, b.colour, b.kerb, b.width, b.metres,
+       b.area, b.sides, b.layer, b.min_height
 FROM geo_places
-WHERE geom_type IN ('line', 'area')
-  AND (tags->>'barrier' IN ('fence', 'wall', 'retaining_wall', 'hedge', 'guard_rail', 'city_wall')
+LEFT JOIN LATERAL (
+  SELECT tags->>'fence_type' as fence_type,
+         tags->>'wall' as wall,
+         tags->>'material' as material,
+         COALESCE(tags->>'colour', tags->>'color') as colour,
+         tags->>'kerb' as kerb,
+         substring(tags->>'width' from '^[0-9]{1,3}(?:\.[0-9]+)?(?=\s*(?:m|$))')::real as width,
+         (CASE
+            WHEN tags->>'height' ~ '^[0-9]{1,3}\s*(''|ft|feet)' THEN
+              0.3048 * (substring(tags->>'height' from '^[0-9]+')::real
+                + COALESCE(substring(tags->>'height' from '''\s*([0-9]{1,2})')::real / 12, 0))
+            ELSE substring(tags->>'height' from '^[0-9]{1,3}(?:\.[0-9]+)?(?=\s*(?:m|$))')::real
+          END)::real as metres,
+         NULLIF(tags->>'area', 'no') as area,
+         CASE
+           WHEN NOT tags ? 'highway' THEN NULL
+           WHEN tags->>'handrail' IN ('left', 'right', 'both', 'center') THEN tags->>'handrail'
+           WHEN tags->>'handrail:left' = 'yes' AND tags->>'handrail:right' = 'yes' THEN 'both'
+           WHEN tags->>'handrail:left' = 'yes' THEN 'left'
+           WHEN tags->>'handrail:right' = 'yes' THEN 'right'
+           WHEN tags->>'handrail:center' = 'yes' THEN 'center'
+           ELSE 'both'
+         END as sides,
+         substring(tags->>'layer' from '^-?[0-9]{1,2}$')::int as layer,
+         substring(tags->>'min_height' from '^[0-9]{1,3}(?:\.[0-9]+)?')::real as min_height
+  WHERE tags ? 'barrier' OR tags->>'highway' = 'steps'
+) b ON true
+WHERE (geom_type = 'point'
+       AND tags->>'barrier' IN ('gate', 'lift_gate', 'swing_gate', 'sliding_gate', 'kissing_gate',
+                                'wicket_gate', 'entrance', 'stile'))
+   OR geom_type IN ('line', 'area')
+  AND (tags->>'barrier' IN ('fence', 'wall', 'retaining_wall', 'hedge', 'guard_rail', 'city_wall',
+                            'jersey_barrier', 'noise_barrier', 'sound_barrier', 'cable_barrier',
+                            'handrail', 'chain', 'rope', 'ditch', 'kerb', 'gate', 'lift_gate',
+                            'swing_gate', 'sliding_gate')
+       OR (geom_type = 'line' AND tags->>'highway' = 'steps'
+           AND (tags->>'handrail' IN ('yes', 'left', 'right', 'both', 'center')
+                OR tags->>'handrail:left' = 'yes' OR tags->>'handrail:right' = 'yes'
+                OR tags->>'handrail:center' = 'yes'))
        OR (geom_type = 'line' AND tags->>'power' IN ('line', 'minor_line'))
        OR (geom_type = 'line' AND tags->>'electrified' = 'contact_line'
            AND tags->>'railway' IN ('rail', 'light_rail', 'tram', 'narrow_gauge', 'subway')
            AND COALESCE(tags->>'tunnel', 'no') = 'no'));
-SELECT ensure_stored_layer('object_lines', 'v1');
+SELECT ensure_stored_layer('object_lines', 'v2');
 
 -- Outdoor flights of steps with what a client needs to build them: the way or
 -- the area they are mapped as, and the tags that size them. The basemap draws

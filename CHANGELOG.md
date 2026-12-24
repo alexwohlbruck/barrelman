@@ -13,6 +13,11 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Added
 
 * **Driving corridors.** `POST /route/corridor` takes a route as `[lng, lat]` points and returns the drivable streets around it and its destination as a street graph package with `profile: "driving"`: car access, one-way direction, road class and `maxspeed` on each edge, and turn restrictions. Turn restrictions come from a new `turn_restrictions` table that fills at the next full OSM import; until then the list is empty.
+* `object_lines` tiles carry more of what is mapped, for clients that build barriers along their lines: `fence_type`, `wall`, `material`, `colour`, `kerb`, `width`, `metres`, `area`, `sides`, `layer` and `min_height`, and the kinds jersey, noise and cable barrier, handrail, chain, rope, ditch, kerb and gate. `street_furniture` gains `backrest`, `material`, `colour` and `length`. Existing kinds and fields are unchanged. Both layers keep serving what they have, with the new fields empty, until they are rebuilt: `object_lines` by the API after it starts, `street_furniture` by the next OSM Update or "Refresh Street Furniture".
+
+### Changed
+
+* The object models served at `/tiles/objects/models` have rounder trees, a slatted park bench and picnic table, and a bench without a back (`bench-backless`). Each is one unit tall as before, but a bench is now 0.84 m, a backless one 0.46 m and a picnic table 0.75 m in reality. The pack before it is still served under its own name, for clients that read that name just before an upgrade.
 
 ## [0.10.89] - 2026-12-24
 

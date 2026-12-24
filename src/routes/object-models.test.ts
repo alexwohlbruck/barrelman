@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import Elysia from 'elysia'
-import { createObjectModelRoutes } from './object-models'
+import { createObjectModelRoutes, objectPacks } from './object-models'
 import { createTileRoutes } from './tiles'
 
 const savedApiKey = process.env.BARRELMAN_API_KEY
@@ -49,8 +49,23 @@ test('names a pack that holds what its name and index say', async () => {
   expect(Bun.gunzipSync(new Uint8Array(await small.arrayBuffer()))).toEqual(bytes)
 })
 
+test('still serves the pack before the current one', async () => {
+  const { current, names } = objectPacks()
+  expect(names).toContain(current!)
+  for (const name of names) {
+    // Twice each way, so that no pack is answered with another's bytes.
+    for (const encoding of ['gzip', 'identity', 'gzip']) {
+      const res = await get(`/tiles/objects/models/${name}`, encoding)
+      expect(res.status).toBe(200)
+      const sent = new Uint8Array(await res.arrayBuffer())
+      const bytes = encoding === 'gzip' ? Bun.gunzipSync(sent) : sent
+      expect(name).toContain(createHash('sha256').update(bytes).digest('hex').slice(0, 12))
+    }
+  }
+})
+
 test('serves no other file', async () => {
-  for (const name of ['objects.000000000000.pack', '..%2FLICENSE.md', '%2E%2E%2FLICENSE.md']) {
+  for (const name of ['objects.000000000000.pack', 'current.json', '..%2FLICENSE.md', '%2E%2E%2FLICENSE.md']) {
     const res = await get(`/tiles/objects/models/${name}`)
     expect(res.status).toBe(404)
     expect(res.headers.get('cache-control')).toBe('no-store')
