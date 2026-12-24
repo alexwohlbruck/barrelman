@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { buildStreetGraph, type StreetWay } from '../lib/offline/street-graph'
-import { edgeStructures, type StructureEdge } from './edge-structures.service'
+import { edgeStructures, structureEdges } from './edge-structures.service'
 import { deckCarrier } from './route-structures.service'
 
 const metre = 1 / 111_195
@@ -12,8 +12,8 @@ test('each edge of a bridge has its part of the deck', async () => {
     { id: 'way/2', tags: { highway: 'primary', bridge: 'yes', layer: '1' }, coords: [at(100), at(200), at(300)] },
     { id: 'way/3', tags: { highway: 'residential', bridge: 'yes' }, coords: [at(200), at(200, 80)] },
   ]
-  const edges: StructureEdge[] = []
-  buildStreetGraph(ways, { bounds: [-81, 35, -80, 36], profile: 'driving', onEdge: (edge, way, coords) => { if (way.tags.bridge) edges.push({ edge, way: Number(way.id.slice(4)), tags: way.tags, coords }) } })
+  const { found: edges, onEdge } = structureEdges()
+  buildStreetGraph(ways, { bounds: [-81, 35, -80, 36], profile: 'driving', onEdge })
   expect(edges.map(e => [e.edge, e.way])).toEqual([[1, 2], [2, 2], [3, 3]])
 
   const deck = deckCarrier({
@@ -29,4 +29,22 @@ test('each edge of a bridge has its part of the deck', async () => {
 test('a graph without bridges asks nothing', async () => {
   const never = async () => { throw new Error('asked') }
   expect(await edgeStructures([], { tags: never, decks: never, tunnels: never })).toEqual([])
+})
+
+test('a walking graph lists its footbridge, and a tunnel past the time for tunnels without a height', async () => {
+  const { found, onEdge } = structureEdges()
+  buildStreetGraph([
+    { id: 'way/1', tags: { highway: 'motorway', bridge: 'yes' }, coords: [at(0, 50), at(300, 50)] },
+    { id: 'way/2', tags: { highway: 'footway', bridge: 'yes', layer: '1' }, coords: [at(100), at(200)] },
+    { id: 'way/3', tags: { highway: 'footway', tunnel: 'yes', layer: '-1' }, coords: [at(200), at(300)] },
+  ], { bounds: [-81, 35, -80, 36], onEdge })
+  let asked = 0
+  const source = { tags: async () => new Map(), decks: async () => [], tunnels: async () => { asked++; return [] } }
+  expect(await edgeStructures(found, source, 0)).toEqual([
+    { edge: 0, startDistance: 0, endDistance: 100, kind: 'bridge', layer: 1, ways: [2] },
+    { edge: 1, startDistance: 0, endDistance: 100, kind: 'tunnel', layer: -1, ways: [3] },
+  ])
+  expect(asked).toBe(0)
+  await edgeStructures(found, source)
+  expect(asked).toBeGreaterThan(0)
 })
