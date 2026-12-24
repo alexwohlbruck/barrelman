@@ -10,13 +10,37 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* `object_lines` tiles carry more of what is mapped, for clients that build barriers along their lines: `fence_type`, `wall`, `material`, `colour`, `kerb`, `width`, `metres`, `area`, `sides`, `layer` and `min_height`, and the kinds jersey, noise and cable barrier, handrail, chain, rope, ditch, kerb and gate. `street_furniture` gains `backrest`, `material`, `colour` and `length`. Existing kinds and fields are unchanged. Both layers keep serving what they have, with the new fields empty, until they are rebuilt: `object_lines` by the API after it starts, `street_furniture` by the next OSM Update or "Refresh Street Furniture".
+
 ### Changed
 
-* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
+* The object models served at `/tiles/objects/models` have rounder trees, a slatted park bench and picnic table, and a bench without a back (`bench-backless`). Each is one unit tall as before, but a bench is now 0.84 m, a backless one 0.46 m and a picnic table 0.75 m in reality. The pack before it is still served under its own name, for clients that read that name just before an upgrade.
+
+## [0.10.88] - 2026-12-24
+
+### Added
+
+* Bridge decks stand at surveyed heights where the landmark dataset has them. A bridge's model may come with the height of each roadway, path and track on it, read from lidar; "Import 3D landmarks" stores them, the decks on them are held to them ahead of OSM's `ele` tags and of any guess, and the decks near a new or changed survey are queued for "Update Bridge Decks". `import/check-surveyed-decks.ts` compares the stored decks with their surveys. Bridges without one, and landmark datasets that send none, are built as before.
+
+### Changed
+
+* Raw road tiles (`/tiles/osm_roads`) also carry paths, tracks, steps, railways, tram lines, platforms, piers, kerbs and single parking spaces, with the tags that shape them (`gauge`, `kerb:*`, `handrail`, `step_count` and others). The format is unchanged. A server that answers from a file of roads serves what that file was built with until it is built again with `scripts/build-osm-roads.ts`.
 
 ### Fixed
 
 * A stored map layer (`buildings_3d` and the rest of its kind) stays served when an upgrade gives it new columns. Martin leaves out a layer that lacks a property its configuration names, and the new columns were missing until the layer had been rebuilt. They are now added, empty, when the API starts. Where the layer is still a view or a materialized view from an earlier release, that serves as `<layer>_before` behind a view with the new columns until the layer's first refresh.
+
+## [0.10.87] - 2026-12-24
+
+### Added
+
+* **Steps.** A new `stairs` tile source gives outdoor flights of steps, z14–16, as lines or areas with their `step_count`, `width`, handrails, ramp and the rest, for clients that build them in 3D. It is asked for by name and is not in the `detail` bundle, so existing tiles are unchanged. An existing database fills the table in the background at the first start, or with "Refresh Detail Layer".
+
+### Changed
+
+* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
 
 ## [0.10.86] - 2026-12-23
 
@@ -43,13 +67,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * Rate-limit penalties load from the database again. Reading them back failed on every refresh, so a caller boxed on one replica was not refused by the others and a restart cleared every box.
 
-### Changed
-
-* The object models served at `/tiles/objects/models` have rounder trees, a slatted park bench and picnic table, and a bench without a back (`bench-backless`). Each is one unit tall as before, but a bench is now 0.84 m, a backless one 0.46 m and a picnic table 0.75 m in reality. The pack before it is still served under its own name, for clients that read that name just before an upgrade.
-
 ### Added
 
-* `object_lines` tiles carry more of what is mapped, for clients that build barriers along their lines: `fence_type`, `wall`, `material`, `colour`, `kerb`, `width`, `metres`, `area`, `sides`, `layer` and `min_height`, and the kinds jersey, noise and cable barrier, handrail, chain, rope, ditch, kerb and gate. `street_furniture` gains `backrest`, `material`, `colour` and `length`. Existing kinds and fields are unchanged. Both layers keep serving what they have, with the new fields empty, until they are rebuilt: `object_lines` by the API after it starts, `street_furniture` by the next OSM Update or "Refresh Street Furniture".
 * `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
 
 ## [0.10.82] - 2026-12-22
