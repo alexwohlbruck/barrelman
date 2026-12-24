@@ -25,12 +25,12 @@ const MAX_BRIDGES = 500
 /** Degrees around a bridge's stretch its deck is looked for in. */
 const DECK_PAD = 0.0002
 /** Tunnels are read by tiles of this zoom, kept between requests, so the same tunnel is the same height on every route. */
-const TUNNEL_ZOOM = 14
+export const TUNNEL_ZOOM = 14
 /** Metres between the places a tunnel's tiles are looked up at. */
 const TUNNEL_PROBE = 300
 const MAX_TUNNEL_TILES = 16
 
-type Box = [west: number, south: number, east: number, north: number]
+export type Box = [west: number, south: number, east: number, north: number]
 
 export interface RouteStructureSource {
   tags(ids: number[]): Promise<Map<number, StructureTags>>
@@ -53,13 +53,16 @@ const bigints = (ids: number[]) => `{${ids.join(',')}}`
 /** A bridge_decks row as a carrier. */
 export function deckCarrier(row: Row): Carrier | null {
   const source = deckSource(row, mercator)
-  return source && { ...source, id: row.id, kind: 'bridge', layer: row.layer, source: 'estimated' }
+  if (!source) return null
+  const { points, heights, lifts, half, ways } = source
+  return { id: row.id, kind: 'bridge', layer: row.layer, ways, points, heights, lifts, half, source: 'estimated' }
 }
 
 const tunnelCarrier = ({ points, heights, lifts, relative, half, ways }: HeightSource): Carrier => (
   { kind: 'tunnel', ways, points, heights: relative ? null : heights, lifts, half, source: 'estimated' })
 
-const lineSources = cachedLineSources(readLineSources)
+/** The decks and tunnels in a tile, kept between requests. */
+export const lineSources = cachedLineSources(readLineSources)
 
 export const routeStructureSource = (execute: Execute): RouteStructureSource => ({
   async tags(ids) {
@@ -96,7 +99,7 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
   },
 
   async tunnels([x, y]) {
-    return (await lineSources(TUNNEL_ZOOM, x, y)).filter(s => s.kind !== 'rail' && s.ways.length === 1 && s.lifts.every(l => l <= 0)).map(tunnelCarrier)
+    return (await lineSources(TUNNEL_ZOOM, x, y)).filter(s => s.kind !== 'rail' && !s.deck).map(tunnelCarrier)
   },
 })
 
@@ -138,10 +141,10 @@ function tunnelTiles(path: PathLine, tunnels: TaggedStretch[]): Array<[number, n
   return [...tiles.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1])
 }
 
-/** `job`, or `late` once the budget is spent or it fails. The job goes on, and its answer is kept for the next path. */
-function within<T>(job: Promise<T>, late: T): Promise<T> {
+/** `job`, or `late` once `ms` are spent or it fails. The job goes on, and its answer is kept for the next path. */
+export function within<T>(job: Promise<T>, late: T, ms = BUDGET_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  return Promise.race([job.catch(() => late), new Promise<T>(resolve => { timer = setTimeout(() => resolve(late), BUDGET_MS) })])
+  return Promise.race([job.catch(() => late), new Promise<T>(resolve => { timer = setTimeout(() => resolve(late), ms) })])
     .finally(() => clearTimeout(timer))
 }
 

@@ -35,7 +35,7 @@ export async function sourcesIn(box: Bounds): Promise<HeightSource[]> {
   const [w, s, e, n] = tunnels.degrees
   const [deckRows, ways, cuts] = await Promise.all([
     connection<DeckRow[]>`
-      SELECT ways::text[] AS ways, kind, edges, heights, ground, step, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
+      SELECT id, layer, ways::text[] AS ways, kind, edges, heights, ground, step, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
       FROM bridge_decks WHERE geom && ST_MakeEnvelope(${decks[0]}, ${decks[1]}, ${decks[2]}, ${decks[3]}, 4326)`,
     tunnelsIn(connection, tunnels.degrees, { underground: true }),
     connection<Array<{ portal: number[] }>>`

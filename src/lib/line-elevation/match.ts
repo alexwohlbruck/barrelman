@@ -14,15 +14,16 @@ const ALIGNED = Math.cos((30 * Math.PI) / 180)
 
 /**
  * Which sources a line may ride: those holding its own OSM way; those holding any of the ways it was drawn along,
- * reached across the distance its drawing strays from them; or any of some kinds that run alongside it.
+ * reached across the distance its drawing strays from them; or any of some kinds that run alongside it, `slack` metres
+ * past their edges at most.
  */
-export type Rides = { way: number } | { ways: number[] } | { kinds: SourceKind[] }
+export type Rides = { way: number } | { ways: number[] } | { kinds: SourceKind[]; slack?: number }
 
 /** Metres past a source's edge a line drawn along its ways, smoothed and offset from them, may lie and still ride it. */
 export const WAYS_SLACK = 25
 
-/** A point of a line, with the height of what it rides there, if anything, and whether that height is over the terrain. */
-export type Sample = { p: Point; d: number; height: number | null; relative?: boolean }
+/** A point of a line, with what it rides there, if anything: its height, whether that is over the terrain, and its metres off the terrain. */
+export type Sample = { p: Point; d: number; height: number | null; relative?: boolean; source?: HeightSource; lift?: number }
 
 type Ride = { height: number; relative: boolean }
 
@@ -34,12 +35,13 @@ export class SourceIndex {
   private byWay = new Map<number, HeightSource[]>()
   private size: number
 
-  constructor(sources: HeightSource[]) {
+  /** `slack`: metres past a source's edge its segments are found from. */
+  constructor(sources: HeightSource[], slack = SLACK) {
     const y = sources[0]?.points[0]?.[1] ?? 0.5
     this.size = 32 / metresPerUnit(y)
     for (const source of sources) {
       for (const way of source.ways) this.byWay.set(way, [...(this.byWay.get(way) ?? []), source])
-      const pad = (source.half + SLACK) / metresPerUnit(source.points[0][1])
+      const pad = (source.half + slack) / metresPerUnit(source.points[0][1])
       for (let i = 1; i < source.points.length; i++) {
         const [a, b] = [source.points[i - 1], source.points[i]]
         const [x0, x1] = [Math.floor((Math.min(a[0], b[0]) - pad) / this.size), Math.floor((Math.max(a[0], b[0]) + pad) / this.size)]
@@ -114,7 +116,7 @@ export function sampleLine(line: Point[], index: SourceIndex, rides: Rides): Sam
   const own = 'way' in rides ? index.segmentsOf(rides.way) : 'ways' in rides ? rides.ways.flatMap(way => index.segmentsOf(way)) : null
   if (own && !own.length) return points.map((p, i) => ({ p, d: d[i], height: null }))
   const kinds = 'kinds' in rides ? rides.kinds : []
-  const slack = 'ways' in rides ? WAYS_SLACK : SLACK
+  const slack = 'ways' in rides ? WAYS_SLACK : 'kinds' in rides ? rides.slack ?? SLACK : SLACK
   const options = points.map((p, i): Array<Candidate | null> => {
     if (own && 'way' in rides) return [null, ...candidatesAt(own, p)]
     const [a, b] = i < points.length - 1 ? [p, points[i + 1]] : [points[i - 1], p]
@@ -124,7 +126,7 @@ export function sampleLine(line: Point[], index: SourceIndex, rides: Rides): Sam
   const chosen = cheapestRide(options, groundCost(slack))
   return points.map((p, i) => {
     const ride = chosen[i]
-    return { p, d: d[i], height: ride?.height ?? null, relative: ride?.source.relative }
+    return { p, d: d[i], height: ride?.height ?? null, relative: ride?.source.relative, ...(ride && { source: ride.source, lift: ride.lift }) }
   })
 }
 
