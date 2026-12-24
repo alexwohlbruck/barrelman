@@ -14,6 +14,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * `buildings_3d` tiles say how a roof is built, after OpenStreetMap's Simple 3D Buildings scheme: `roof_shape`, `roof_height`, `roof_angle`, `roof_direction`, `roof_across` and `eaves_height`, `top_height` and `base_height` where the mapped value differs from `render_height` (feet, decimal commas, storeys under the roof), `material` and `roof_material`, `part` for columns, steps, balconies and free-standing roofs, `underground`, and `roof_ring`, the whole outline of a pitched building that a tile edge cuts. A building that maps none of these carries none of them, and every field served before is unchanged. The table is rebuilt in the background on the first start after upgrading and the old one serves until then. Where `buildings_3d` is still a materialized view it keeps serving too, without the new fields, until `scripts/refresh-view.sh buildings_3d` or an OSM Update replaces it. Add the new properties to `martin-config.yaml` only after the upgraded API has started once, then restart Martin: it leaves out a layer that lacks a property its configuration names.
 
+### Changed
+
+* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
+
 ## [0.10.86] - 2026-12-23
 
 ### Changed
