@@ -1,3 +1,5 @@
+import type { PathStructure } from '../lib/route-structures/profile'
+
 /**
  * Per-region packages that let the app search, show departures and plan trips
  * with no connection. Barrelman builds them for a bounding box; the native apps
@@ -186,6 +188,12 @@ export interface StreetsPackage extends PackageHeader {
   names: string[]
   profile?: 'driving'
   restrictions?: number[]
+  /**
+   * Corridors only: the edges on a bridge, in a tunnel or under a roof, by edge
+   * index, as `structures` on /route has them, with distances in metres from the
+   * edge's `from` node. An edge driven the other way has them back to front.
+   */
+  structures?: Array<PathStructure & { edge: number }>
 }
 
 export const STREET_EDGE_STRIDE = 6

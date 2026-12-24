@@ -1,4 +1,6 @@
 import { sql } from 'drizzle-orm'
+import { structureOf } from '../lib/route-structures/tagged'
+import { edgeStructures, type StructureEdge } from './edge-structures.service'
 import { db } from '../db'
 import {
   OFFLINE_PACKAGE_VERSION,
@@ -202,7 +204,12 @@ export function buildCorridorPackage(params: CorridorParams): Promise<StreetsPac
     ))
     const restrictions = await turnRestrictions(ways.keys())
     const bounds = expandedBounds(line, Math.max(majorRadius, destinationRadius)).map(round6) as PackageBounds
-    return buildStreetGraph([...ways.values()], { bounds, profile: 'driving', restrictions })
+    const crossed: StructureEdge[] = []
+    const graph = buildStreetGraph([...ways.values()], {
+      bounds, profile: 'driving', restrictions,
+      onEdge: (edge, way, coords) => { if (structureOf(way.tags)) crossed.push({ edge, way: Number(way.id.slice(4)), tags: way.tags, coords }) },
+    })
+    return { ...graph, structures: await edgeStructures(crossed) }
   })
 }
 
