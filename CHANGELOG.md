@@ -10,9 +10,15 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.88] - 2026-12-24
+
 ### Added
 
 * Bridge decks stand at surveyed heights where the landmark dataset has them. A bridge's model may come with the height of each roadway, path and track on it, read from lidar; "Import 3D landmarks" stores them, the decks on them are held to them ahead of OSM's `ele` tags and of any guess, and the decks near a new or changed survey are queued for "Update Bridge Decks". `import/check-surveyed-decks.ts` compares the stored decks with their surveys. Bridges without one, and landmark datasets that send none, are built as before.
+
+### Changed
+
+* Raw road tiles (`/tiles/osm_roads`) also carry paths, tracks, steps, railways, tram lines, platforms, piers, kerbs and single parking spaces, with the tags that shape them (`gauge`, `kerb:*`, `handrail`, `step_count` and others). The format is unchanged. A server that answers from a file of roads serves what that file was built with until it is built again with `scripts/build-osm-roads.ts`.
 
 ### Fixed
 
