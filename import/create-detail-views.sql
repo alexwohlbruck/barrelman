@@ -538,6 +538,39 @@ WHERE geom_type IN ('line', 'area')
            AND COALESCE(tags->>'tunnel', 'no') = 'no'));
 SELECT ensure_stored_layer('object_lines', 'v1');
 
+-- Outdoor flights of steps with what a client needs to build them: the way or
+-- the area they are mapped as, and the tags that size them. The basemap draws
+-- the same ways but carries none of these. `width` is in metres where it was
+-- written so; the rest is text as mapped, except that `ramp` folds the kinds
+-- of ramp beside the steps into one value.
+DROP VIEW IF EXISTS stairs_live;
+CREATE VIEW stairs_live AS
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       geom,
+       CASE WHEN length(tags->>'step_count') < 5 THEN substring(tags->>'step_count' from '^[0-9]+$')::int END as step_count,
+       substring(tags->>'width' from '^([0-9]+(?:\.[0-9]+)?) *m?$')::real as width,
+       NULLIF(tags->>'incline', '') as incline,
+       NULLIF(tags->>'surface', '') as surface,
+       NULLIF(tags->>'handrail', '') as handrail,
+       NULLIF(tags->>'handrail:left', '') as handrail_left,
+       NULLIF(tags->>'handrail:right', '') as handrail_right,
+       CASE
+         WHEN tags->>'ramp:wheelchair' = 'yes' THEN 'wheelchair'
+         WHEN tags->>'ramp:stroller' = 'yes' THEN 'stroller'
+         WHEN tags->>'ramp:bicycle' = 'yes' THEN 'bicycle'
+         ELSE NULLIF(NULLIF(tags->>'ramp', ''), 'no')
+       END as ramp,
+       NULLIF(NULLIF(tags->>'conveying', ''), 'no') as conveying,
+       NULLIF(NULLIF(tags->>'bridge', ''), 'no') as bridge,
+       NULLIF(tags->>'layer', '') as layer,
+       NULLIF(tags->>'level', '') as level
+FROM geo_places
+WHERE geom_type IN ('line', 'area')
+  AND (tags->>'highway' = 'steps' OR (geom_type = 'area' AND tags->>'area:highway' = 'steps'))
+  AND COALESCE(tags->>'tunnel', 'no') = 'no'
+  AND COALESCE(tags->>'indoor', 'no') = 'no';
+SELECT ensure_stored_layer('stairs', 'v1');
+
 -- Areas and points a client plants with objects: solar arrays on the ground
 -- (rooftop ones have no roof height to stand on), flower beds, scrub, planted
 -- shrubbery, and single mapped shrubs. `kind` names it; `shape` carries a
