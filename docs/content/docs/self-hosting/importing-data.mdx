@@ -1130,6 +1130,17 @@ sort. Where that will not fit, `STORED_LAYER_SORT=0` (or
 `SELECT refresh_stored_layer('<layer>', sorted => false)`) builds in scan order
 instead.
 
+Where not even one more copy of `buildings_3d` fits, and the layer is still a
+materialized view from an earlier release, `scripts/add-building-roofs.sh` adds
+the roof fields without rebuilding it. It puts them in a small table,
+`buildings_3d_added`, with a row only for each building that has any (about
+100 MB for a country with 80 million buildings), and `buildings_3d` joins it to the rows
+served before. It works through `geo_places` in short pieces, resting between
+them, and can be stopped and continued. City tiles take about a quarter longer
+than from a rebuilt layer. The fields are as old as the run, like the rest of a
+layer that OSM Update is told to skip, and the next full refresh builds them in
+and drops the small table.
+
 **Materialized views** are the rest: `street_furniture`, `sport_pitches`,
 `fixtures`, `campus_labels`, `aboriginal_lands` and `indoor_features`. These
 come into existence empty.

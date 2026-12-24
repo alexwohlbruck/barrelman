@@ -277,6 +277,49 @@ run('stored tile layers', () => {
     await sql`DROP TABLE was`
   })
 
+  test('the roof fields fill a small table beside a materialized view too large to rebuild', async () => {
+    // Roofs, materials, feet, and a part whose height only its outline says.
+    const roofs: [number, number, Tags][] = [
+      [9001, 0, { building: 'house', 'building:levels': '2', 'roof:shape': 'gabled', 'roof:height': '3' }],
+      [9002, 0.01, { building: 'yes', height: '9', 'building:material': 'brick' }],
+      [9003, 0.02, { building: 'yes', height: "30'" }],
+      [9004, 0.03, { building: 'office', height: '40' }],
+      [9005, 0.03, { 'building:part': 'yes' }],
+      [9006, 0.04, { building: 'yes', height: '9 m' }],
+    ]
+    for (const [id, x, tags] of roofs)
+      await sql`INSERT INTO geo_places (id, osm_type, osm_id, tags, geom, geom_type)
+        VALUES (${'W/' + id}, 'W', ${id}, ${sql.json(tags)}, ST_MakeEnvelope(${10 + x}, 10, ${10.0005 + x}, 10.0005, 4326), 'area')`
+    const old = 'fid, id, geom, render_height, render_min_height, colour, roof_colour, hide_3d, group_id, kind'
+    const drop = (await relkind('buildings_3d')) === 'r' ? 'TABLE' : 'VIEW'
+    await sql.unsafe(`DROP ${drop} buildings_3d; DROP MATERIALIZED VIEW IF EXISTS buildings_3d_before;
+      CREATE MATERIALIZED VIEW buildings_3d AS SELECT ${old} FROM (${await definition('buildings_3d_live')}) l;
+      CREATE UNIQUE INDEX buildings_3d_fid_idx ON buildings_3d (fid);
+      CREATE INDEX buildings_3d_geom_idx ON buildings_3d USING GIST (geom)`)
+    await sql.unsafe(ddl)
+    const names = (await columns('buildings_3d_live')).map(c => c.attname).join(', ')
+    const wrong = async () => Number((await sql.unsafe(`SELECT count(*) AS n FROM (
+      (SELECT ${names} FROM buildings_3d EXCEPT ALL SELECT ${names} FROM buildings_3d_live) UNION ALL
+      (SELECT ${names} FROM buildings_3d_live EXCEPT ALL SELECT ${names} FROM buildings_3d)) d`))[0].n)
+    expect(await wrong()).toBeGreaterThan(0)
+
+    // In pieces, one of them twice, and past the end of the table.
+    for (const start of [0, 1, 0, 2, 50]) await sql`SELECT fill_buildings_3d_added(${start}, ${start === 2 ? 48 : 1})`
+    expect(await wrong()).toBe(0)
+    const added = await sql`SELECT fid / 4 AS id FROM buildings_3d_added WHERE fid > 36000 ORDER BY fid`
+    expect(added.map(r => Number(r.id))).toEqual([9001, 9002, 9003, 9005])
+
+    // A restart of the API keeps them, and a rebuild takes them in.
+    await sql.unsafe(ddl)
+    expect(await wrong()).toBe(0)
+    await sql`SELECT refresh_stored_layer('buildings_3d')`
+    expect(await relkind('buildings_3d')).toBe('r')
+    expect((await sql`SELECT to_regclass('buildings_3d_added') AS t`)[0].t).toBeNull()
+    expect(await wrong()).toBe(0)
+    await expect(sql`SELECT fill_buildings_3d_added(0, 1)`.execute()).rejects.toThrow('table already')
+    await sql`DELETE FROM geo_places WHERE osm_id > 9000`
+  })
+
   test('a table being served takes new columns at once and keeps its rows', async () => {
     const rows = await count('coaster_tracks')
     expect(rows).toBeGreaterThan(0)
