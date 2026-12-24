@@ -566,7 +566,8 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
        NULLIF(tags->>'level', '') as level
 FROM geo_places
 WHERE geom_type IN ('line', 'area')
-  AND (tags->>'highway' = 'steps' OR (geom_type = 'area' AND tags->>'area:highway' = 'steps'))
+  -- Containment, so the index on `tags` finds the few steps in a large table.
+  AND (tags @> '{"highway": "steps"}' OR (geom_type = 'area' AND tags @> '{"area:highway": "steps"}'))
   AND COALESCE(tags->>'tunnel', 'no') = 'no'
   AND COALESCE(tags->>'indoor', 'no') = 'no';
 SELECT ensure_stored_layer('stairs', 'v1');

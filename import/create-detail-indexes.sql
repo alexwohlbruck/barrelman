@@ -85,11 +85,6 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_object_lines_geom_idx
              AND tags->>'railway' IN ('rail', 'light_rail', 'tram', 'narrow_gauge', 'subway')
              AND COALESCE(tags->>'tunnel', 'no') = 'no'));
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_stairs_geom_idx
-  ON geo_places USING gist (geom)
-  WHERE geom_type IN ('line', 'area')
-    AND (tags->>'highway' = 'steps' OR (geom_type = 'area' AND tags->>'area:highway' = 'steps'));
-
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_object_areas_geom_idx
   ON geo_places USING gist (geom)
   WHERE ((geom_type = 'area'
