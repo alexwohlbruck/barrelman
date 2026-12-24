@@ -279,16 +279,15 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
     : []
   const groundSurfaces = surfaceRows.map(r => r.coords.map(ring => ring.map(([lng, lat]) => mercator(lng, lat))))
 
-  // Buildings the columns of a railway's frames would stand in: on the ground, not a roof on posts or one raised over a street.
-  const rails = rows.filter(r => r.kind === 'rail').map(r => r.id)
-  const buildingRows: Array<{ coords: number[][][][] }> = rails.length ? await sql`
+  // Buildings a support would stand in: on the ground, not a roof on posts or one raised over a street.
+  const buildingRows: Array<{ coords: number[][][][] }> = await sql`
     WITH pieces AS MATERIALIZED (
-      SELECT ST_Expand(ST_Subdivide(geom, 8), ${SURFACE_REACH_DEG}) AS piece FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${rails}::bigint[]) AND geom_type = 'line')
+      SELECT ST_Expand(ST_Subdivide(geom, 8), ${SURFACE_REACH_DEG}) AS piece FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${ids}::bigint[]) AND geom_type = 'line')
     SELECT DISTINCT ON (g.osm_type, g.osm_id) ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates' AS coords
     FROM pieces JOIN geo_places g ON g.geom && piece
     WHERE g.geom_type = 'area' AND GeometryType(g.geom) IN ('POLYGON', 'MULTIPOLYGON') AND COALESCE(g.tags->>'building', 'no') NOT IN ('no', 'roof', 'canopy', 'carport', 'bridge')
       AND COALESCE(g.tags->>'location', '') <> 'underground' AND COALESCE(g.tags->>'layer', '0') ~ '^[+]?0+$'
-      AND COALESCE(g.tags->>'min_height', '0') ~ '^0+([.]0+)?( ?m)?$' AND COALESCE(g.tags->>'building:min_level', '0') ~ '^0+([.]0+)?$'` : []
+      AND COALESCE(g.tags->>'min_height', '0') ~ '^0+([.]0+)?( ?m)?$' AND COALESCE(g.tags->>'building:min_level', '0') ~ '^0+([.]0+)?$'`
   const buildings = buildingRows.flatMap(r => r.coords.map(polygon => polygon.map(ring => ring.map(([lng, lat]) => mercator(lng, lat)))))
 
   // Clipped to the box rather than intersected with it: a river is one huge
