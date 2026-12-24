@@ -10,6 +10,14 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Steps.** A new `stairs` tile source gives outdoor flights of steps, z14–16, as lines or areas with their `step_count`, `width`, handrails, ramp and the rest, for clients that build them in 3D. It is asked for by name and is not in the `detail` bundle, so existing tiles are unchanged. An existing database fills the table in the background at the first start, or with "Refresh Detail Layer".
+
+### Changed
+
+* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
+
 ## [0.10.86] - 2026-12-23
 
 ### Changed
