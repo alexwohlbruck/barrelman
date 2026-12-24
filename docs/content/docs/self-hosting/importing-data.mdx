@@ -748,6 +748,7 @@ or zoom range for, so a client drawing them has nowhere else to get them:
 | `coaster_tracks` | line | 14–16 | Roller coaster tracks (`roller_coaster=track`, and the older `railway=roller_coaster`), with `name`, `colour` and a numeric `layer`. A closed track comes as its ring, not a polygon. `id` is the OSM way (`way/123`), so a client can hide the tracks a 3D landmark replaces |
 | `sport_pitches` | mixed | 14–16 | Every `leisure=pitch`: its surface (`kind=surface`, with `sport` and `surface`), regulation markings for tennis, pickleball, basketball, volleyball, beach volleyball, soccer and American football fitted to the pitch (`kind=lines`), and the nets, hoops and goals on them as points (`kind` names the prop, with `direction` in degrees and `width` in metres) |
 | `object_lines` | line or polygon | 16 | Lines a client stands up as objects: `barrier` fences, walls, retaining walls, hedges, guard rails and city walls (a closed one comes as its polygon), `power_line` and `power_minor_line`, and `catenary` over electrified track. `kind` names it, `height` is any tagged height in metres, and `line` is a power line's own `line` tag (`busbar` and `bay` are wiring inside a substation) |
+| `stairs` | line or polygon | 14–16 | Outdoor flights of steps (`highway=steps`, and areas tagged `area:highway=steps`), for a client that builds them: `step_count`, `width` in metres, `incline`, `surface`, `handrail`, `handrail_left`, `handrail_right`, `ramp` (`wheelchair`, `stroller`, `bicycle` or `yes`), `conveying`, `bridge`, `layer` and `level`, each only where mapped. Steps in tunnels and indoors are left out. Not in the `detail` bundle: ask for it by name |
 | `road_surfaces` | polygon | 16 | Carriageways at their real width (from `width`, else `lanes` at a lane width per class), with kerb corners rounded where roads meet. A `highway=turning_circle` on a road's node is a round bulb, half its `diameter` across (6 to 20 m) or 11 m on a street and 8 m on a service road, its kerb flaring in from the road; a `highway=turning_loop` is the same ring round an island, the small area mapped under the node or a disc. `bridge` marks the ones above ground. `kind` is `island` on a loop's island, which a client draws over the basemap road running into it, and empty on a carriageway |
 | `road_markings` | line | 16 | Paint: `kind` is `centre`, `lane`, `edge`, `bike`, `stop` or `crosswalk`; `pattern` is `solid`, `dashed` or `double`; `color` is `white` or `yellow` (yellow centre lines in the Americas); a crosswalk's `style` is `zebra`, `lines` or `ladder` |
 | `road_glyphs` | point | 16 | Turn arrows from `turn:lanes`, bike symbols on bike lanes and sharrows on shared lanes: `glyph` names the sprite icon and `direction` the bearing it reads along |
@@ -1090,7 +1091,7 @@ is a join too, so `street_furniture` is stored the same way, and so is
 They are stored in one of two ways.
 
 **Stored layers** are plain tables: `buildings_3d`, `street_trees`,
-`parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`,
+`parking_areas`, `object_lines`, `stairs`, `object_areas`, `tree_rows`, `woods`,
 `golf_features`, `ski_features`, `sport_tracks` and `coaster_tracks`. Each has a
 `<layer>_live` view that defines its rows, which nothing reads per tile. A
 refresh builds a new table from that view with its rows in spatial order,
