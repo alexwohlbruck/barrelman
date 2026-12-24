@@ -12,6 +12,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* **Routes know their bridges and tunnels.** Each path of `/route` and `/match` carries `structures`: the bridges, tunnels and covered ways along it, with their OSM ways and layer, the bridge deck the path rides, and a height profile in metres above sea level and above the ground, taken from the same decks `/tiles/osm_roads` sends. A map can so lay a route on a bridge instead of under it. A height that is not known is left out, never 0. The third coordinate of a path's points is still the ground, and nothing else in the answer changes. `/match` also gives `osm_way_id` and `country` details, and `osmWayId` on its edge segments, where the graph has them, as `/route` does.
+
 * **Driving corridors.** `POST /route/corridor` takes a route as `[lng, lat]` points and returns the drivable streets around it and its destination as a street graph package with `profile: "driving"`: car access, one-way direction, road class and `maxspeed` on each edge, and turn restrictions. Turn restrictions come from a new `turn_restrictions` table that fills at the next full OSM import; until then the list is empty.
 
 ### Added

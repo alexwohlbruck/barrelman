@@ -1,0 +1,185 @@
+/**
+ * The bridges, tunnels and covered ways along a path, with the height the path
+ * has there: on a bridge from bridge_decks, the same rows the road tiles send,
+ * so a map lays the path on the deck it draws; in a tunnel from the bores
+ * lines on the map are sunk by.
+ *
+ * Heights are never guessed here. A structure whose height is not known, or
+ * not read within the budget, is listed without one.
+ */
+import { sql } from 'drizzle-orm'
+import { executeWithin } from '../lib/bounded-query'
+import { mercator, type Point } from '../lib/bridge-mesh/decks'
+import { cachedLineSources, readLineSources } from '../lib/line-elevation/lookup'
+import { deckSource, type DeckRow, type HeightSource } from '../lib/line-elevation/sources'
+import { pathStructures, positionAt, type Carrier, type PathLine, type PathStructure, type TaggedStretch } from '../lib/route-structures/profile'
+import { taggedStretches, wayIdsOf, type StructureTags } from '../lib/route-structures/tagged'
+import type { Execute } from './route-context.service'
+
+const BUDGET_MS = 600
+/** Longer paths are answered without structures. */
+const MAX_METERS = 300_000
+const MAX_WAYS = 5_000
+/** Bridge stretches read for heights, longest first past this many. */
+const MAX_BRIDGES = 500
+/** Degrees around a bridge's stretch its deck is looked for in. */
+const DECK_PAD = 0.0002
+/** Tunnels are read by tiles of this zoom, kept between requests, so the same tunnel is the same height on every route. */
+const TUNNEL_ZOOM = 14
+/** Metres between the places a tunnel's tiles are looked up at. */
+const TUNNEL_PROBE = 300
+const MAX_TUNNEL_TILES = 16
+
+type Box = [west: number, south: number, east: number, north: number]
+
+export interface RouteStructureSource {
+  tags(ids: number[]): Promise<Map<number, StructureTags>>
+  /** The decks of any of `ways` near any of `boxes`. */
+  decks(ways: number[], boxes: Box[]): Promise<Carrier[]>
+  /** Those of `ways` whose bridge was surveyed. */
+  surveyed(ways: number[], boxes: Box[]): Promise<Set<number>>
+  tunnels(tile: [x: number, y: number]): Promise<Carrier[]>
+}
+
+type Row = DeckRow & { id: string; layer: number }
+
+/** Boxes as rows of b(w, s, e, n), for an index on geom to be asked once per box. */
+const boxRows = (boxes: Box[]) => {
+  const side = (k: number) => `{${boxes.map(b => b[k]).join(',')}}`
+  return sql`unnest(${side(0)}::float8[], ${side(1)}::float8[], ${side(2)}::float8[], ${side(3)}::float8[]) AS b(w, s, e, n)`
+}
+const bigints = (ids: number[]) => `{${ids.join(',')}}`
+
+/** A bridge_decks row as a carrier. */
+export function deckCarrier(row: Row): Carrier | null {
+  const source = deckSource(row, mercator)
+  return source && { ...source, id: row.id, kind: 'bridge', layer: row.layer, source: 'estimated' }
+}
+
+const tunnelCarrier = ({ points, heights, lifts, relative, half, ways }: HeightSource): Carrier => (
+  { kind: 'tunnel', ways, points, heights: relative ? null : heights, lifts, half, source: 'estimated' })
+
+const lineSources = cachedLineSources(readLineSources)
+
+export const routeStructureSource = (execute: Execute): RouteStructureSource => ({
+  async tags(ids) {
+    const rows: Array<StructureTags & { id: string | number }> = await execute(sql`
+      SELECT osm_id AS id, tags->>'bridge' AS bridge, tags->>'tunnel' AS tunnel, tags->>'covered' AS covered, tags->>'layer' AS layer
+      FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${bigints(ids)}::bigint[])
+    `, BUDGET_MS)
+    return new Map(rows.map(({ id, ...tags }) => [Number(id), tags]))
+  },
+
+  async decks(ways, boxes) {
+    const rows: Row[] = await execute(sql`
+      WITH near AS MATERIALIZED (
+        SELECT DISTINCT d.id
+        FROM ${boxRows(boxes)}
+        JOIN bridge_decks d ON d.geom && ST_MakeEnvelope(b.w, b.s, b.e, b.n, 4326) AND d.ways && ${bigints(ways)}::bigint[]
+      )
+      SELECT d.id, d.layer, d.kind, to_json(d.ways::text[]) AS ways, to_json(d.edges) AS edges, to_json(d.heights) AS heights,
+             to_json(d.ground) AS ground, d.step::float8 AS step, ST_AsGeoJSON(d.geom)::json->'coordinates' AS coords
+      FROM near JOIN bridge_decks d USING (id) ORDER BY d.id
+    `, BUDGET_MS)
+    return rows.map(deckCarrier).filter((c): c is Carrier => c !== null)
+  },
+
+  // Asked on its own: a database that never imported landmarks has no such table.
+  async surveyed(ways, boxes) {
+    const rows: Array<{ way: string | number }> = await execute(sql`
+      SELECT DISTINCT way FROM ${boxRows(boxes)}
+      JOIN landmark_roadways r ON r.geom && ST_MakeEnvelope(b.w, b.s, b.e, b.n, 4326)
+      CROSS JOIN LATERAL unnest(r.ways) AS way
+      WHERE way = ANY(${bigints(ways)}::bigint[])
+    `, BUDGET_MS)
+    return new Set(rows.map(r => Number(r.way)))
+  },
+
+  async tunnels([x, y]) {
+    return (await lineSources(TUNNEL_ZOOM, x, y)).filter(s => s.kind !== 'rail' && s.ways.length === 1 && s.lifts.every(l => l <= 0)).map(tunnelCarrier)
+  },
+})
+
+export const dbRouteStructureSource = routeStructureSource(executeWithin)
+
+function boxOf({ startDistance, endDistance }: TaggedStretch, coordinates: number[][], distances: number[]): Box {
+  const box: Box = [Infinity, Infinity, -Infinity, -Infinity]
+  for (let i = Math.max(0, lowerBound(distances, startDistance) - 1); i < distances.length; i++) {
+    const [lng, lat] = coordinates[i]
+    box[0] = Math.min(box[0], lng); box[1] = Math.min(box[1], lat); box[2] = Math.max(box[2], lng); box[3] = Math.max(box[3], lat)
+    if (distances[i] >= endDistance) break
+  }
+  return [box[0] - DECK_PAD, box[1] - DECK_PAD, box[2] + DECK_PAD, box[3] + DECK_PAD]
+}
+
+function lowerBound(sorted: number[], value: number): number {
+  let [lo, hi] = [0, sorted.length]
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (sorted[mid] < value) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/** The tiles tunnels lie in, west to east and north to south; none where they are too many to read at once. */
+function tunnelTiles(path: PathLine, tunnels: TaggedStretch[]): Array<[number, number]> {
+  const n = 2 ** TUNNEL_ZOOM
+  const tiles = new Map<string, [number, number]>()
+  for (const { startDistance, endDistance } of tunnels) {
+    const steps = Math.max(1, Math.ceil((endDistance - startDistance) / TUNNEL_PROBE))
+    for (let i = 0; i <= steps; i++) {
+      const [x, y] = positionAt(path, startDistance + ((endDistance - startDistance) * i) / steps)
+      const tile: [number, number] = [Math.floor(x * n), Math.floor(y * n)]
+      tiles.set(tile.join(), tile)
+    }
+    if (tiles.size > MAX_TUNNEL_TILES) return []
+  }
+  return [...tiles.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+}
+
+/** `job`, or `late` once the budget is spent or it fails. The job goes on, and its answer is kept for the next path. */
+function within<T>(job: Promise<T>, late: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([job.catch(() => late), new Promise<T>(resolve => { timer = setTimeout(() => resolve(late), BUDGET_MS) })])
+    .finally(() => clearTimeout(timer))
+}
+
+export interface RouteStructureInput {
+  coordinates: number[][]
+  /** Metres along the path at each coordinate. */
+  distances: number[]
+  details?: Record<string, unknown[]>
+}
+
+/**
+ * The structures along a path, in order, an empty list where it stays on the
+ * ground. Undefined where they were not looked up: a path too long, or a graph
+ * that says neither its ways nor its bridges.
+ */
+export async function getRouteStructures(input: RouteStructureInput, source: RouteStructureSource = dbRouteStructureSource): Promise<PathStructure[] | undefined> {
+  const { coordinates, distances, details } = input
+  if (coordinates.length < 2 || !(details?.osm_way_id || details?.road_environment) || distances[distances.length - 1] > MAX_METERS) return undefined
+  try {
+    const ids = wayIdsOf(details)
+    const tags = ids.length && ids.length <= MAX_WAYS ? await source.tags(ids) : new Map<number, StructureTags>()
+    const tagged = taggedStretches(distances, details, tags)
+    if (!tagged.length) return []
+    const path: PathLine = { points: coordinates.map((c): Point => mercator([c[0], c[1]])), distances }
+    const of = (kind: string) => tagged.filter(s => s.kind === kind && s.way !== undefined)
+    const length = (s: TaggedStretch) => s.endDistance - s.startDistance
+    const bridges = of('bridge').sort((a, b) => length(b) - length(a)).slice(0, MAX_BRIDGES)
+    const bridgeWays = [...new Set(bridges.map(s => s.way!))]
+    const boxes = bridges.map(s => boxOf(s, coordinates, distances))
+    const [decks, surveyed, tunnels] = await Promise.all([
+      bridges.length ? source.decks(bridgeWays, boxes) : [],
+      bridges.length ? source.surveyed(bridgeWays, boxes) : new Set<number>(),
+      within(Promise.all(tunnelTiles(path, of('tunnel')).map(tile => source.tunnels(tile))).then(all => all.flat()), [] as Carrier[]),
+    ])
+    const carriers = decks.map((d): Carrier => (d.ways.some(way => surveyed.has(way)) ? { ...d, source: 'surveyed' } : d))
+    return pathStructures(path, tagged, [...carriers, ...tunnels])
+  } catch (error) {
+    console.warn('[route structures]', error)
+    return undefined
+  }
+}
