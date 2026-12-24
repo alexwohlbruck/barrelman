@@ -104,4 +104,29 @@ describe('placeTrain', () => {
   test('a train stopped at a stop missing from the timetable is still placed', () => {
     expect(place(trip(call('R60N', -10), call('128S', 60), call('129S', 150)), { stopId: 'R60N', currentStatus: 1, timestamp: NOW - 10 })).toEqual(at('128S'))
   })
+
+  describe('the stop it is placed by', () => {
+    const report = (tu: any, vehicle?: any) => {
+      const p = placeTrain(tu, vehicle, stops, patterns, NOW)
+      return p && [p.stopId, p.stopStatus]
+    }
+
+    test('a train at its platform is stopped at it', () => {
+      expect(report(trip(call('128S', -30), call('129S', 60)), { stopId: '128S', currentStatus: 1 })).toEqual(['128S', 'STOPPED_AT'])
+    })
+
+    test('a train between stations is in transit to the next, from the feed or its own times', () => {
+      expect(report(trip(call('128S', -45), call('129S', 45)), { stopId: '129S', currentStatus: 2 })).toEqual(['129S', 'IN_TRANSIT_TO'])
+      expect(report(trip(call('128S', -45), call('129S', 45)))).toEqual(['129S', 'IN_TRANSIT_TO'])
+    })
+
+    test('a stale stopped report becomes in transit to the stop after it', () => {
+      const tu = trip(call('129S', 45), call('130S', 135))
+      expect(report(tu, { stopId: '128S', currentStatus: 1, timestamp: NOW - 45 - STALE_STOP_S })).toEqual(['129S', 'IN_TRANSIT_TO'])
+    })
+
+    test('a train about to leave its first stop is stopped there', () => {
+      expect(report(trip(call('128S', 60), call('129S', 150)))).toEqual(['128S', 'STOPPED_AT'])
+    })
+  })
 })
