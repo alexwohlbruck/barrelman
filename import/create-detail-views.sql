@@ -82,7 +82,12 @@ BEGIN
     served := NULL;
   END IF;
   IF served.oid IS NULL THEN
-    EXECUTE format('CREATE TABLE %s AS SELECT * FROM %s WITH NO DATA', name, live);
+    -- The rows are still there where only the view over them was dropped.
+    IF to_regclass(before) IS NOT NULL THEN
+      PERFORM wrap_stored_layer(layer);
+    ELSE
+      EXECUTE format('CREATE TABLE %s AS SELECT * FROM %s WITH NO DATA', name, live);
+    END IF;
     RETURN;
   END IF;
 
@@ -1211,14 +1216,35 @@ WHERE NOT (COALESCE(s.tags->>'bridge:support', '') IN ('abutment', 'pier') AND b
   AND (k.id IS NULL OR ST_Area(k.geom) >= 0.01 * k.area);
 SELECT ensure_stored_layer('buildings_3d', 'v5');
 
+-- The page to go on from: 0 where nothing is filled, and where geo_places or the
+-- small table was emptied or rewritten since.
+CREATE OR REPLACE FUNCTION buildings_3d_added_next() RETURNS bigint
+LANGUAGE sql STABLE AS $$
+  SELECT COALESCE((SELECT (d->>'next')::bigint
+    FROM (SELECT obj_description(to_regclass('buildings_3d_added'), 'pg_class')::jsonb AS d) c
+    WHERE d->>'geo_places' = pg_relation_filenode(to_regclass('geo_places'))::text
+      AND d->>'this' = pg_relation_filenode(to_regclass('buildings_3d_added'))::text), 0)
+$$;
+
+-- Whether an area is the outline a part belongs to, as in `owner` above.
+CREATE OR REPLACE FUNCTION building_part_outline(geom_type text, tags jsonb, outline geometry, part geometry) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT geom_type = 'area'
+     AND COALESCE(tags->>'location', '') <> 'underground'
+     AND COALESCE(tags->>'building', 'no') <> 'no'
+     AND COALESCE(tags->>'building:part', 'no') = 'no'
+     AND (ST_Contains(outline, part) OR ST_Area(ST_Intersection(outline, part)) >= 0.99 * ST_Area(part))
+$$;
+
 -- The roof fields beside a layer too large to rebuild. Where the materialized
 -- view from before still serves (as `buildings_3d_before`), this fills
 -- `buildings_3d_added` with the buildings that have any of them, about one in
 -- a hundred, and `buildings_3d` joins it by `fid`. The rows already served are
 -- not touched. It reads `geo_places` in the order it lies on disk, `pages` pages
 -- from page `start`, so a large import is done in short pieces with rests
--- between them (scripts/add-building-roofs.sh). Running a piece again is
--- harmless. A refresh of the layer builds the fields in and drops this table.
+-- between them (scripts/add-building-roofs.sh). A piece is kept whole or not at
+-- all, running one again is harmless, and the table's comment says how far they
+-- have come. A refresh of the layer builds the fields in and drops this table.
 CREATE OR REPLACE FUNCTION fill_buildings_3d_added(start bigint, pages bigint) RETURNS bigint
 LANGUAGE plpgsql
 -- Few rows of a piece qualify, which the planner cannot tell from the tags: it
@@ -1230,6 +1256,8 @@ DECLARE
   last tid := format('(%s,0)', start + pages)::tid;
   n bigint;
 BEGIN
+  -- Not beside a rebuild, which drops this table, nor beside another piece.
+  PERFORM pg_advisory_xact_lock(hashtext('refresh_stored_layer'), hashtext('buildings_3d'));
   IF to_regclass('buildings_3d_before') IS NULL THEN
     RAISE EXCEPTION 'buildings_3d is a table already: refresh_stored_layer builds the roof fields in';
   END IF;
@@ -1247,18 +1275,22 @@ BEGIN
   SELECT b.fid, f.*
   FROM geo_places s
   JOIN buildings_3d_before b ON b.fid = s.osm_id * 4 + CASE s.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END
-  -- The outline a part belongs to, as in `owner` above.
+  -- The outline a part belongs to, as in `owner` above. Looked for among the
+  -- buildings served first: in geo_places hundreds of routes and boundaries
+  -- cross every part of a city. There only for a part that found none, whose
+  -- outline is newer than the layer.
   LEFT JOIN LATERAL (
-    SELECT o.tags FROM geo_places o
-    WHERE COALESCE(s.tags->>'building:part', 'no') <> 'no'
-      AND o.geom && s.geom
-      AND o.geom_type = 'area'
-      AND COALESCE(o.tags->>'location', '') <> 'underground'
-      AND COALESCE(o.tags->>'building', 'no') <> 'no'
-      AND COALESCE(o.tags->>'building:part', 'no') = 'no'
-      AND (ST_Contains(o.geom, s.geom)
-           OR ST_Area(ST_Intersection(o.geom, s.geom)) >= 0.99 * ST_Area(s.geom))
-    ORDER BY ST_Area(o.geom) LIMIT 1
+    (SELECT o.tags
+     FROM (SELECT l.fid FROM buildings_3d_before l WHERE l.geom && s.geom OFFSET 0) l
+     JOIN geo_places o ON o.osm_id = l.fid / 4
+                      AND o.osm_type = (CASE l.fid % 4 WHEN 0 THEN 'N' WHEN 1 THEN 'W' ELSE 'R' END)::char(1)
+     WHERE COALESCE(s.tags->>'building:part', 'no') <> 'no' AND building_part_outline(o.geom_type, o.tags, o.geom, s.geom)
+     ORDER BY ST_Area(o.geom) LIMIT 1)
+    UNION ALL
+    (SELECT o.tags FROM geo_places o
+     WHERE COALESCE(s.tags->>'building:part', 'no') <> 'no' AND o.geom && s.geom AND building_part_outline(o.geom_type, o.tags, o.geom, s.geom)
+     ORDER BY ST_Area(o.geom) LIMIT 1)
+    LIMIT 1
   ) w ON true
   CROSS JOIN LATERAL building_roof_fields(s.tags, b.geom, w.tags) f
   WHERE s.ctid >= first AND s.ctid < last
@@ -1277,6 +1309,12 @@ BEGIN
        EXCLUDED.roof_angle, EXCLUDED.roof_direction, EXCLUDED.roof_across, EXCLUDED.roof_ring, EXCLUDED.material,
        EXCLUDED.roof_material, EXCLUDED.part, EXCLUDED.underground);
   GET DIAGNOSTICS n = ROW_COUNT;
+  IF start <= buildings_3d_added_next() THEN
+    EXECUTE format('COMMENT ON TABLE buildings_3d_added IS %L', jsonb_build_object(
+      'next', GREATEST(buildings_3d_added_next(),
+                       LEAST(start + pages, pg_relation_size('geo_places') / current_setting('block_size')::int)),
+      'geo_places', pg_relation_filenode('geo_places'), 'this', pg_relation_filenode('buildings_3d_added')));
+  END IF;
   -- Last, because tiles wait from here until the piece is committed.
   IF NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
                  WHERE d.classid = 'pg_rewrite'::regclass AND r.ev_class = to_regclass('buildings_3d')

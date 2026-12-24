@@ -144,6 +144,56 @@ const definition = async (name: string) =>
   ((await sql`SELECT pg_get_viewdef(to_regclass(${name})) AS def`)[0].def as string).replace(/;\s*$/, '')
 const count = async (name: string) => Number((await sql.unsafe(`SELECT count(*) AS n FROM ${name}`))[0].n)
 
+// The layer as Martin's configuration names it, and the fields of it that were
+// served before the roof fields.
+const buildings = (Bun.YAML.parse(readFileSync(join(import.meta.dir, '../martin-config.yaml'), 'utf8')) as any).postgres.tables.buildings_3d
+const ALL = Object.keys(buildings.properties)
+const TODAY = ['id', 'render_height', 'render_min_height', 'colour', 'roof_colour', 'hide_3d', 'group_id', 'kind']
+const ROOF = ALL.filter(p => !TODAY.includes(p))
+
+// Every tile with a building in it, by Martin's own query: its bytes, and its
+// features without the empty fields, which a tile leaves out.
+const tiles = async (properties: string[], db = sql) => {
+  const rows = await db.unsafe(`
+    WITH zooms AS (SELECT generate_series(${buildings.minzoom}, ${buildings.maxzoom}) AS z),
+    places AS (SELECT DISTINCT z, floor((ST_X(c) + 180) / 360 * 2 ^ z)::int AS x,
+        floor((1 - ln(tan(radians(ST_Y(c))) + 1 / cos(radians(ST_Y(c)))) / pi()) / 2 * 2 ^ z)::int AS y
+      FROM zooms, (SELECT ST_Centroid(geom) AS c FROM geo_places WHERE geom_type = 'area') g)
+    SELECT z || '/' || x || '/' || y AS tile, t.* FROM places, LATERAL (
+      SELECT encode(ST_AsMVT(f, 'buildings_3d', 4096, 'geom', 'fid' ORDER BY fid), 'hex') AS bytes,
+             jsonb_agg(jsonb_strip_nulls(to_jsonb(f) || jsonb_build_object('geom', ST_AsText(f.geom))) ORDER BY fid) AS features
+      FROM (SELECT ST_AsMVTGeom(ST_Transform(ST_CurveToLine(geom::geometry), 3857), ST_TileEnvelope(z, x, y), 4096, ${buildings.buffer}, ${buildings.clip_geom}) AS geom,
+                   fid, ${properties.join(', ')}
+            FROM buildings_3d
+            WHERE geom && ST_Transform(ST_TileEnvelope(z, x, y, margin => ${buildings.buffer} / 4096.0), 4326)) f) t
+    WHERE t.features IS NOT NULL ORDER BY 1`)
+  return rows as unknown as { tile: string; bytes: string; features: Record<string, unknown>[] }[]
+}
+const bytes = async (properties: string[], db = sql) => (await tiles(properties, db)).map(t => [t.tile, t.bytes])
+
+// Buildings with roofs to say, a tile apart and on more than one page of geo_places.
+const ROOFS = 12
+const addRoofs = async () => {
+  await sql`INSERT INTO geo_places (id, osm_type, osm_id, tags, geom, geom_type)
+    SELECT 'W/' || (9100 + i), 'W', 9100 + i,
+           jsonb_build_object('building', 'house', 'height', '9', 'roof:shape', 'gabled', 'roof:height', '3', 'note', repeat(md5(i::text), 40)),
+           ST_MakeEnvelope(10 + i * 0.03, 10, 10.0005 + i * 0.03, 10.0005, 4326), 'area' FROM generate_series(1, ${ROOFS}) i`
+  const [{ from, pages }] = await sql`SELECT min((ctid::text::point)[0])::int AS from,
+    (pg_relation_size('geo_places') / current_setting('block_size')::int)::int AS pages FROM geo_places WHERE osm_id > 9100`
+  expect(pages - from).toBeGreaterThan(2)
+  return { half: from + Math.floor((pages - from) / 2), pages }
+}
+// What a database from an earlier release serves.
+const serveOld = async (kind: 'TABLE' | 'MATERIALIZED VIEW', properties: string[]) => {
+  await sql.unsafe(`DROP ${(await relkind('buildings_3d')) === 'v' ? 'VIEW' : 'TABLE'} IF EXISTS buildings_3d;
+    DROP MATERIALIZED VIEW IF EXISTS buildings_3d_before; DROP TABLE IF EXISTS buildings_3d_added;
+    CREATE ${kind} buildings_3d AS SELECT fid, geom, ${properties.join(', ')} FROM (${await definition('buildings_3d_live')}) l;
+    CREATE UNIQUE INDEX buildings_3d_fid_idx ON buildings_3d (fid);
+    CREATE INDEX buildings_3d_geom_idx ON buildings_3d USING GIST (geom);
+    COMMENT ON ${kind} buildings_3d IS 'old'`)
+}
+const next = async () => Number((await sql`SELECT buildings_3d_added_next() AS n`)[0].n)
+
 run('stored tile layers', () => {
   beforeAll(async () => {
     sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
@@ -326,6 +376,148 @@ run('stored tile layers', () => {
     await expect(sql`SELECT fill_buildings_3d_added(0, 1)`.execute()).rejects.toThrow('table already')
     await sql`DELETE FROM geo_places WHERE osm_id > 9000`
   })
+
+  test('tiles stay as they are while the small table is missing, empty and half filled', async () => {
+    const { half, pages } = await addRoofs()
+    const properties = TODAY.filter(p => p !== 'kind') // which came later than the materialized view
+    await serveOld('MATERIALIZED VIEW', properties)
+    const today = await tiles(properties)
+    expect(today.length).toBeGreaterThan(3 * ROOFS)
+    // Byte for byte with the configuration of today. With the new one, every
+    // feature is the same but for roof fields on `roofs` of the added buildings.
+    const check = async (roofs: number) => {
+      expect(await bytes(properties)).toEqual(today.map(t => [t.tile, t.bytes]))
+      const now = await tiles(ALL)
+      const without = (f: Record<string, unknown>) => Object.fromEntries(Object.entries(f).filter(([k]) => !ROOF.includes(k)))
+      expect(now.map(t => [t.tile, t.features.map(without)])).toEqual(today.map(t => [t.tile, t.features]))
+      const having = new Set(now.flatMap(t => t.features).filter(f => ROOF.some(k => k in f)).map(f => Number(f.fid)))
+      expect([...having].filter(fid => fid > 9100 * 4)).toHaveLength(roofs)
+      if (roofs === 0) expect(having.size).toBe(0)
+    }
+    // Each state as the filling leaves it, and after a start of the API.
+    const checkTwice = async (roofs: number) => {
+      await check(roofs)
+      await sql.unsafe(ddl)
+      await check(roofs)
+    }
+
+    await sql.unsafe(ddl)
+    expect((await sql`SELECT to_regclass('buildings_3d_added') AS t`)[0].t).toBeNull()
+    await checkTwice(0)
+
+    await sql`SELECT fill_buildings_3d_added(0, 0)`
+    expect(await count('buildings_3d_added')).toBe(0)
+    await checkTwice(0)
+
+    await sql`SELECT fill_buildings_3d_added(0, ${half})`
+    const some = Number((await sql`SELECT count(*) AS n FROM buildings_3d_added WHERE fid > 36400`)[0].n)
+    expect(some).toBeGreaterThan(0)
+    expect(some).toBeLessThan(ROOFS)
+    await checkTwice(some)
+
+    await sql`SELECT fill_buildings_3d_added(${half}, ${pages - half})`
+    await checkTwice(ROOFS)
+
+    // The way back, and the small table lost with the view that joins it.
+    await sql`TRUNCATE buildings_3d_added`
+    await checkTwice(0)
+    await expect(sql`DROP TABLE buildings_3d_added`.execute()).rejects.toThrow('depend')
+    await sql`DROP TABLE buildings_3d_added CASCADE`
+    expect(await relkind('buildings_3d')).toBeUndefined()
+    await sql.unsafe(ddl)
+    await checkTwice(0)
+
+    // A rebuild, which also brings `kind`.
+    await sql`SELECT refresh_stored_layer('buildings_3d')`
+    expect(await bytes(properties)).toEqual(today.map(t => [t.tile, t.bytes]))
+    await sql`DELETE FROM geo_places WHERE osm_id > 9000`
+  }, 60_000)
+
+  test('tiles stay as they are where the layer is a table already', async () => {
+    await addRoofs()
+    await serveOld('TABLE', TODAY)
+    const today = await bytes(TODAY)
+    expect(today.length).toBeGreaterThan(3 * ROOFS)
+    await sql.unsafe(ddl)
+    expect(await relkind('buildings_3d')).toBe('r')
+    expect(await bytes(TODAY)).toEqual(today)
+    expect((await tiles(ALL)).map(t => t.features)).toEqual((await tiles(TODAY)).map(t => t.features))
+
+    // The rebuild the API starts by itself, as the table is of an older
+    // definition: held at the swap by a tile being read, the new table is built
+    // in full and the old one still serves. Broken off there, it leaves nothing.
+    const reader = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    try {
+      await reader`BEGIN`
+      expect(await bytes(TODAY, reader)).toEqual(today)
+      const [{ pid }] = await sql`SELECT pg_backend_pid() AS pid`
+      const rebuild = sql`SELECT refresh_stored_layer('buildings_3d')`.execute().then(() => 'done', e => e.message as string)
+      const waits = async () => (await reader`SELECT 1 FROM pg_locks WHERE pid = ${pid} AND NOT granted`).length > 0
+      while (!(await waits())) await Bun.sleep(20)
+      expect(await bytes(TODAY, reader)).toEqual(today)
+      await reader`SELECT pg_cancel_backend(${pid})`
+      expect(await rebuild).toContain('canceling')
+      await reader`COMMIT`
+    } finally {
+      await reader.end()
+    }
+    expect(await relkind('buildings_3d_next')).toBeUndefined()
+    expect(await bytes(TODAY)).toEqual(today)
+
+    await sql`SELECT refresh_stored_layer('buildings_3d')`
+    expect(await bytes(TODAY)).toEqual(today)
+    expect(await difference('buildings_3d', 'buildings_3d_live')).toBe(0)
+    await sql`DELETE FROM geo_places WHERE osm_id > 9000`
+  }, 60_000)
+
+  test('the small table fills in pieces that can be broken off and gone on with', async () => {
+    // A part whose height only its outline says, mapped after the layer was built.
+    const add = (id: number, size: number, tags: Tags) => sql`INSERT INTO geo_places (id, osm_type, osm_id, tags, geom, geom_type)
+      VALUES (${'W/' + id}, 'W', ${id}, ${sql.json(tags)}, ST_MakeEnvelope(11, 11, ${11 + size}, ${11 + size}, 4326), 'area')`
+    await add(9001, 0.0002, { 'building:part': 'yes' })
+    const { half } = await addRoofs()
+    await serveOld('MATERIALIZED VIEW', TODAY)
+    await add(9002, 0.0005, { building: 'yes', height: '30' })
+    const pages = Number((await sql`SELECT pg_relation_size('geo_places') / current_setting('block_size')::int AS n`)[0].n)
+    await sql.unsafe(ddl)
+    expect(await next()).toBe(0)
+    await sql`SELECT fill_buildings_3d_added(0, ${pages})`
+    expect(await next()).toBe(pages)
+    await sql`CREATE TEMP TABLE whole AS TABLE buildings_3d_added`
+    expect(await count('whole')).toBeGreaterThan(ROOFS)
+    expect((await sql`SELECT top_height FROM whole WHERE fid = ${9001 * 4 + 1}`)[0].top_height).toBe(30)
+
+    // Emptied, it starts from the beginning.
+    await sql`TRUNCATE buildings_3d_added`
+    expect(await next()).toBe(0)
+    await sql`SELECT fill_buildings_3d_added(0, ${half})`
+    expect(await next()).toBe(half)
+    const kept = await count('buildings_3d_added')
+
+    // A piece cancelled at its very end leaves nothing, on the table or in the note.
+    await sql`BEGIN`
+    await sql`SELECT fill_buildings_3d_added(${half}, ${pages})`
+    expect(await count('buildings_3d_added')).toBeGreaterThan(kept)
+    await sql`ROLLBACK`
+    expect(await count('buildings_3d_added')).toBe(kept)
+    expect(await next()).toBe(half)
+
+    // Neither a start of the API, a piece again, nor one further on moves the note.
+    await sql.unsafe(ddl)
+    await sql`SELECT fill_buildings_3d_added(0, 1)`
+    await sql`SELECT fill_buildings_3d_added(${half + 1}, 1)`
+    expect(await next()).toBe(half)
+
+    while ((await next()) < pages) await sql`SELECT fill_buildings_3d_added(${await next()}, 1)`
+    expect(await difference('buildings_3d_added', 'whole')).toBe(0)
+
+    // Pages of a geo_places written anew say nothing about the old ones.
+    await sql`VACUUM FULL geo_places`
+    expect(await next()).toBe(0)
+    await sql`DROP TABLE whole`
+    await sql`SELECT refresh_stored_layer('buildings_3d')`
+    await sql`DELETE FROM geo_places WHERE osm_id > 9000`
+  }, 60_000)
 
   test('a table being served takes new columns at once and keeps its rows', async () => {
     const rows = await count('coaster_tracks')
