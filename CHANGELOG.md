@@ -49,7 +49,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* `object_lines` tiles carry more of what is mapped, for clients that build barriers along their lines: `fence_type`, `wall`, `material`, `colour`, `kerb`, `width`, `metres`, `area`, `sides`, `layer` and `min_height`, and the kinds jersey, noise and cable barrier, handrail, chain, rope, ditch, kerb and gate. `street_furniture` gains `backrest`, `material`, `colour` and `length`. Existing kinds and fields are unchanged. Both layers rebuild in the background after the update; `street_furniture` is empty until its rebuild ends.
+* `object_lines` tiles carry more of what is mapped, for clients that build barriers along their lines: `fence_type`, `wall`, `material`, `colour`, `kerb`, `width`, `metres`, `area`, `sides`, `layer` and `min_height`, and the kinds jersey, noise and cable barrier, handrail, chain, rope, ditch, kerb and gate. `street_furniture` gains `backrest`, `material`, `colour` and `length`. Existing kinds and fields are unchanged. Both layers keep serving what they have, with the new fields empty, until they are rebuilt: `object_lines` by the API after it starts, `street_furniture` by the next OSM Update or "Refresh Street Furniture".
 * `/tiles/osm_roads` works on instances whose database keeps no raw OSM ways and nodes. "Build Raw Roads File" (`scripts/build-osm-roads.ts`) collects the roads of an extract into one file, on this machine or another, and the endpoint reads it when the middle tables are missing. A missing or damaged file answers `501`, as before.
 
 ## [0.10.82] - 2026-12-22

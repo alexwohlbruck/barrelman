@@ -30,8 +30,8 @@ VIEW="${1:?usage: refresh-view.sh <layer>}"
 STORED=0
 case "$VIEW" in
   buildings_3d|coaster_tracks|parking_areas|street_trees|tree_rows|woods|object_lines|object_areas|golf_features|\
-  ski_features|sport_tracks) STORED=1 ;;
-  street_furniture|sport_pitches|indoor_features|fixtures|aboriginal_lands|campus_labels) ;;
+  ski_features|sport_tracks|street_furniture) STORED=1 ;;
+  sport_pitches|indoor_features|fixtures|aboriginal_lands|campus_labels) ;;
   *) echo "Unknown layer: $VIEW" >&2; exit 2 ;;
 esac
 
@@ -43,6 +43,14 @@ log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 if [ "$STORED" = "1" ]; then
   if [ "$(psql_db -tAc "SELECT to_regclass('${VIEW}_live') IS NOT NULL;")" != "t" ]; then
     log "$VIEW has no ${VIEW}_live definition yet — skipping (the API creates it on startup, from create-detail-views.sql)."
+    exit 0
+  fi
+  # Without its highway index each nearest-way lookup walks the whole geometry
+  # index (~12 ms an object on the US import), which turns a daily refresh into hours.
+  if [ "$VIEW" = "street_furniture" ] \
+    && [ "$(psql_db -tAc "SELECT to_regclass('geo_places_highway_lines_geom_idx') IS NOT NULL;")" != "t" ] \
+    && [ "$(psql_db -tAc "SELECT EXISTS (SELECT 1 FROM street_furniture);")" = "t" ]; then
+    log "street_furniture: geo_places_highway_lines_geom_idx is missing — skipping. Run the Map Detail Indexes task first."
     exit 0
   fi
   SORTED=true
@@ -57,14 +65,6 @@ POPULATED=$(psql_db -tAc "SELECT relispopulated FROM pg_class WHERE relname = '$
 
 if [ -z "$POPULATED" ]; then
   log "$VIEW does not exist yet — skipping (create-detail-views.sql makes it)."
-  exit 0
-fi
-
-# Without its highway index each nearest-way lookup walks the whole geometry
-# index (~12 ms an object on the US import), which turns a daily refresh into hours.
-if [ "$VIEW" = "street_furniture" ] && [ "$POPULATED" = "t" ] && [ "$(psql_db -tAc \
-  "SELECT to_regclass('geo_places_highway_lines_geom_idx') IS NOT NULL;")" != "t" ]; then
-  log "street_furniture: geo_places_highway_lines_geom_idx is missing — skipping. Run the Map Detail Indexes task first."
   exit 0
 fi
 

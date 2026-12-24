@@ -337,28 +337,15 @@ SELECT ensure_stored_layer('woods', 'v2');
 -- standing on its way turns side-on to it. Bins and bollards have no front and
 -- no bearing.
 --
--- MATERIALIZED for the same reason as buildings_3d below: the nearest-way
--- lookup is a join, which Martin cannot push its tile envelope into. Created
--- empty, filled by scripts/refresh-view.sh after an import or update and by the
--- API on startup if still empty. The view carries a version in its comment;
--- bump it with any change to the SELECT and startup rebuilds it empty, to be
--- filled again in the background.
+-- Stored for the same reason as buildings_3d below: the nearest-way lookup is a
+-- join, which Martin cannot push its tile envelope into.
 --
 -- A fountain standing in any body of water, or tagged fountain=nozzle, is a
 -- `fountain_jet`, a plume rather than a basin; few carry the tag. A fountain's
 -- own basin mapped as an area doesn't count. A drinking fountain mapped as
 -- amenity=fountain is `drinking_water`.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'v') THEN
-    DROP VIEW street_furniture;
-  ELSIF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('street_furniture'), 'pg_class'), '') <> 'v5' THEN
-    DROP MATERIALIZED VIEW street_furniture;
-  END IF;
-END $$;
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS street_furniture AS
+DROP VIEW IF EXISTS street_furniture_live;
+CREATE VIEW street_furniture_live AS
 WITH furniture AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          osm_id, id, centroid,
@@ -449,12 +436,8 @@ LEFT JOIN LATERAL (
   WHERE m.dist <= CASE WHEN f.faces = 'road' AND r.carriageway THEN f.reach ELSE 14 END
   ORDER BY (f.faces = 'road' AND NOT r.carriageway), m.dist
   LIMIT 1
-) nearest ON true
-WITH NO DATA;
-
-COMMENT ON MATERIALIZED VIEW street_furniture IS 'v5';
-CREATE UNIQUE INDEX IF NOT EXISTS street_furniture_fid_idx ON street_furniture (fid);
-CREATE INDEX IF NOT EXISTS street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
+) nearest ON true;
+SELECT ensure_stored_layer('street_furniture', 'v5');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a

@@ -445,7 +445,7 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'osm-street-furniture',
     name: 'Refresh Street Furniture',
     description:
-      'Rebuild the street_furniture view: benches, tables, racks, lamps and billboards, each turned to face its nearest road or path unless OSM gives a direction.',
+      'Rebuild the street_furniture layer: benches, tables, racks, lamps and billboards, each turned to face its nearest road or path unless OSM gives a direction.',
     category: 'osm',
     danger: 'safe',
     longRunning: true,
@@ -454,7 +454,7 @@ export const SCRIPTS: ScriptDef[] = [
     exec: { kind: 'process', command: 'bash', args: ['scripts/refresh-view.sh', 'street_furniture'] },
     source: 'scripts/refresh-view.sh',
     notes:
-      'Refreshes concurrently, so furniture keeps serving the old rows until the new ones are ready. Runs after every OSM update. Fastest once the "Map Detail Indexes" task has built the highway index it searches.',
+      'Builds a new table and swaps it in, so furniture keeps serving the old rows until the new ones are ready. Runs after every OSM update. Fastest once the "Map Detail Indexes" task has built the highway index it searches.',
   },
   {
     id: 'osm-highway-loops',

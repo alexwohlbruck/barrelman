@@ -26,6 +26,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  street_furniture: 'MATERIALIZED VIEW',
 }
 
 type Tags = Record<string, string>
@@ -89,6 +90,9 @@ const features: Feature[] = [
   point(-73.91, 40.71, { barrier: 'bollard' }),
   line(-73.95, 40.71, { highway: 'steps', 'handrail:left': 'yes' }),
   line(-73.96, 40.71, { highway: 'steps', handrail: 'no' }),
+  point(-73.8, 40.9, { amenity: 'bench', backrest: 'no', material: 'wood', color: 'green', length: '1.8 m', direction: 'N' }),
+  point(-73.81, 40.9, { leisure: 'picnic_table', length: 'long' }),
+  point(-73.82, 40.9, { amenity: 'bench', indoor: 'yes' }),
 
   area(-115.1, 36.1, 0.002, { power: 'generator', 'generator:source': 'solar' }),
   area(-115.2, 36.2, 0.002, { power: 'generator', 'generator:source': 'solar', location: 'roof' }),
@@ -216,6 +220,34 @@ run('stored tile layers', () => {
       { kind: 'gate' },
       { kind: 'handrail', sides: 'left' },
     ])
+  })
+
+  test('furniture stays served through the upgrade, its new fields empty until the rebuild', async () => {
+    const config = readFileSync(join(import.meta.dir, '../martin-config.yaml'), 'utf8')
+    const source = (Bun.YAML.parse(config) as any).postgres.tables.street_furniture
+    const named = [source.geometry_column, source.id_column, ...Object.keys(source.properties)]
+    const old = 'fid, id, centroid, kind, direction'
+    await sql.unsafe(`DROP TABLE street_furniture;
+      CREATE MATERIALIZED VIEW street_furniture AS SELECT ${old} FROM (${await definition('street_furniture_live')}) l;
+      CREATE UNIQUE INDEX street_furniture_fid_idx ON street_furniture (fid);
+      CREATE INDEX street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
+      COMMENT ON MATERIALIZED VIEW street_furniture IS 'v4'`)
+    await sql.unsafe(ddl)
+    const served = async () => {
+      expect((await columns('street_furniture')).map(c => c.attname)).toEqual(expect.arrayContaining(named))
+      return [...await sql`SELECT kind, direction, backrest, material, colour, length FROM street_furniture WHERE kind <> 'bollard' ORDER BY fid`]
+    }
+    const none = { backrest: null, material: null, colour: null, length: null }
+    expect(await served()).toEqual([
+      { kind: 'bench', direction: 'N', ...none },
+      { kind: 'picnic_table', direction: '', ...none },
+    ])
+    await sql`SELECT refresh_stored_layer('street_furniture')`
+    expect(await served()).toEqual([
+      { kind: 'bench', direction: 'N', backrest: 'no', material: 'wood', colour: 'green', length: expect.closeTo(1.8, 3) },
+      { kind: 'picnic_table', direction: '', ...none },
+    ])
+    expect(await relkind('street_furniture_before')).toBeUndefined()
   })
 
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {

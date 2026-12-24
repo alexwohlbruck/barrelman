@@ -350,7 +350,7 @@ async function ensureDetailViews() {
 /** Layers stored as tables by `refresh_stored_layer` (import/create-detail-views.sql). */
 const STORED_LAYERS = [
   'buildings_3d', 'coaster_tracks', 'parking_areas', 'street_trees', 'tree_rows', 'woods',
-  'object_lines', 'object_areas', 'golf_features', 'ski_features', 'sport_tracks',
+  'object_lines', 'object_areas', 'golf_features', 'ski_features', 'sport_tracks', 'street_furniture',
 ]
 
 /**
@@ -367,7 +367,7 @@ const STORED_LAYERS = [
 async function populateMaterializedViews() {
   const client = maintenanceConnection()
   try {
-    for (const view of ['street_furniture', 'sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
+    for (const view of ['sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
       try {
         const rows = await client<{ populated: boolean }[]>`
           SELECT relispopulated AS populated FROM pg_class WHERE relname = ${view} AND relkind = 'm'

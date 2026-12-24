@@ -1090,7 +1090,8 @@ They are stored in one of two ways.
 
 **Stored layers** are plain tables: `buildings_3d`, `street_trees`,
 `parking_areas`, `object_lines`, `object_areas`, `tree_rows`, `woods`,
-`golf_features`, `ski_features`, `sport_tracks` and `coaster_tracks`. Each has a
+`golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks` and
+`street_furniture`. Each has a
 `<layer>_live` view that defines its rows, which nothing reads per tile. A
 refresh builds a new table from that view with its rows in spatial order,
 indexes it, and renames it over the one being served, so the layer is readable
@@ -1111,8 +1112,7 @@ sort. Where that will not fit, `STORED_LAYER_SORT=0` (or
 `SELECT refresh_stored_layer('<layer>', sorted => false)`) builds in scan order
 instead.
 
-**Materialized views** are the rest: `street_furniture`, `sport_pitches`,
-`fixtures`, `campus_labels`, `aboriginal_lands` and `indoor_features`. These
+**Materialized views** are the rest: `sport_pitches`, `fixtures`, `campus_labels`, `aboriginal_lands` and `indoor_features`. These
 come into existence empty.
 
 `scripts/import-osm.sh` fills both kinds after an import, OSM Update after each
