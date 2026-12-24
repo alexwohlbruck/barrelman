@@ -172,13 +172,22 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
   return rows
 }
 
-/** The surveyed roadways of landmark models in a box: none before landmarks are first imported. */
+/**
+ * The surveyed roadways in a box: those of landmark models first, then the
+ * bridges of interchanges worked out whole. None before either is imported.
+ */
 export async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Surveyed[]> {
-  const [{ known }] = await sql`SELECT to_regclass('landmark_roadways') IS NOT NULL AS known`
-  if (!known) return []
-  const rows: Array<{ kind: Kind; layer: number; ways: string[]; heights: number[]; coords: number[][] }> = await sql`
-    SELECT kind, layer, ways::text[] AS ways, heights, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords
-    FROM landmark_roadways WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326) ORDER BY landmark_id, position`
+  const [known] = await sql`SELECT to_regclass('landmark_roadways') IS NOT NULL AS landmarks, to_regclass('interchange_roads') IS NOT NULL AS interchanges`
+  type Line = { kind: Kind; layer: number; ways: string[]; heights: number[]; coords: number[][] }
+  const box = sql`ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+  const rows: Line[] = [
+    ...(known.landmarks ? await sql<Line[]>`
+      SELECT kind, layer, ways::text[] AS ways, heights, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords
+      FROM landmark_roadways WHERE geom && ${box} ORDER BY landmark_id, position` : []),
+    ...(known.interchanges ? await sql<Line[]>`
+      SELECT kind, layer, ARRAY[way]::text[] AS ways, heights, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords
+      FROM interchange_roads WHERE bridge AND geom && ${box} ORDER BY interchange, way` : []),
+  ]
   return rows.map(r => ({ kind: r.kind, layer: r.layer, ways: r.ways.map(Number), line: r.coords.map(([lng, lat], i) => [lng, lat, r.heights[i]] as [number, number, number]) }))
 }
 

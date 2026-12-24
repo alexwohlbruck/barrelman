@@ -12,6 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* Heights and terrain of whole interchanges. "Build Interchanges" (`import/build-interchanges.ts`) takes a lidar survey of the roads of a place, works out all their heights together, and fits the elevation tiles around to them. Decks on its bridges are held to those heights, `/tiles/osm_roads` sends the roads on the ground there whose height is not the terrain's (deck kind `3`, which older readers pass over), and `/tiles/terrain/{z}/{x}/{y}` serves the fitted elevation tiles, listed at `/tiles/terrain/fitted.json`. Nothing changes until a survey is imported.
 * Bridge decks stand at surveyed heights where the landmark dataset has them. A bridge's model may come with the height of each roadway, path and track on it, read from lidar; "Import 3D landmarks" stores them, the decks on them are held to them ahead of OSM's `ele` tags and of any guess, and the decks near a new or changed survey are queued for "Update Bridge Decks". `import/check-surveyed-decks.ts` compares the stored decks with their surveys. Bridges without one, and landmark datasets that send none, are built as before.
 
 ### Fixed

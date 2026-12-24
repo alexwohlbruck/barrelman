@@ -168,6 +168,34 @@ export async function readDecks(near: Bounds, sql: Sql = connection, limitMs = D
   })
 }
 
+/**
+ * The roads on the ground near a tile whose height is not the terrain's: those
+ * of interchanges, from the table Build Interchanges fills. Their bridges are
+ * among the decks. None where that has not run.
+ */
+export async function readGroundRoads(near: Bounds, sql: Sql = connection, limitMs = DECKS_LIMIT_MS): Promise<TileDeck[]> {
+  const query = sql<{ way: string; what: string; layer: number; half: number; heights: number[]; line: [number, number][] }[]>`
+    SELECT DISTINCT ON (way) way::text AS way, highway AS what, layer, half, heights, ST_AsGeoJSON(geom, 7)::json->'coordinates' AS line
+    FROM interchange_roads
+    WHERE NOT bridge AND NOT lies AND kind = 'road'
+      AND geom && ST_MakeEnvelope(${near[0]}::float8, ${near[1]}::float8, ${near[2]}::float8, ${near[3]}::float8, 4326)
+    ORDER BY way, interchange
+  `
+  const limit = setTimeout(() => query.cancel(), limitMs)
+  const rows = await query.catch((error) => {
+    if ((error as { code?: string }).code === UNDEFINED_TABLE) return []
+    throw error
+  }).finally(() => clearTimeout(limit))
+  return rows.flatMap((row) => {
+    if (row.line.length < 2 || row.heights.length !== row.line.length) return []
+    const road = deckWithin({
+      kind: 'road', onGround: true, layer: row.layer, grounded: [false, false], whole: [true, true], what: row.what, ways: [Number(row.way)],
+      points: row.line, heights: row.heights, edges: [[row.half, row.half]],
+    }, near)
+    return road ? [road] : []
+  })
+}
+
 /** How long to go on without looking again whether the tables, or a newer file, are there. */
 const RECHECK_MS = 60 * 1000
 
@@ -340,5 +368,5 @@ export const roadFilePath = () => process.env.OSM_ROADS_FILE || '/data/osm-roads
 export const roadTile = createRoadTiles(
   readEither((near, far) => readRoadRows(near, far), createRoadFileReader(roadFilePath())),
   MAX_READS,
-  (near) => readDecks(near),
+  async (near) => (await Promise.all([readDecks(near), readGroundRoads(near)])).flat(),
 )
