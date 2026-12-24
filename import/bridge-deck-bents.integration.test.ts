@@ -22,14 +22,14 @@ const at = (east: number, north: number) => `${-80.835 + east / 91000} ${35.23 +
 const line = (...pts: [number, number][]) => `LINESTRING(${pts.map(p => at(...p)).join(', ')})`
 const plan = (w: number, s: number, e: number, n: number) => `POLYGON((${[[w, s], [e, s], [e, n], [w, n], [w, s]].map(p => at(p[0], p[1])).join(', ')}))`
 
-/** Over a street along it, with a street across at 200 m; a house at the kerb from 60 to 120 m, and a roof on posts from 260 to 320 m. */
+/** Over a street along it, with a street across at 200 m; a house at the kerb from 100 to 160 m, a roof on posts from 230 to 270 m and a building over the sidewalk from 275 to 315 m. The line comes down at both ends, where nothing holds it up. */
 const places: [number, string, 'line' | 'area', Record<string, string>][] = [
   [1, line([0, 0], [400, 0]), 'line', { railway: 'subway', bridge: 'viaduct', layer: '1' }],
   [2, line([-50, 0.5], [200, -0.5], [450, 0.5]), 'line', { highway: 'secondary', lanes: '4' }],
   [3, line([200, -80], [200, 80]), 'line', { highway: 'secondary', lanes: '4' }],
-  [4, plan(60, 7.8, 120, 30), 'area', { building: 'yes' }],
-  [5, plan(260, 7.8, 320, 30), 'area', { building: 'roof' }],
-  [6, plan(330, 7.8, 390, 30), 'area', { building: 'yes', min_height: '6 m' }],
+  [4, plan(100, 7.8, 160, 30), 'area', { building: 'yes' }],
+  [5, plan(230, 7.8, 270, 30), 'area', { building: 'roof' }],
+  [6, plan(275, 7.8, 315, 30), 'area', { building: 'yes', min_height: '6 m' }],
 ]
 
 const flat = () => new Dem(async () => ({ size: 4, data: new Float32Array(16).fill(200) }))
@@ -71,12 +71,11 @@ run('frames of an elevated railway', () => {
     expect(numbers.length % 3).toBe(0)
     const frames = Array.from({ length: numbers.length / 3 }, (_, i) => numbers.slice(i * 3, i * 3 + 3).map(v => v / 10))
     const between = (from: number, to: number) => frames.filter(([along]) => along > from && along < to).length
-    expect(between(0, 58)).toBeGreaterThan(1)
-    expect(between(61, 119)).toBe(0)
+    expect(between(70, 99)).toBeGreaterThan(0)
+    expect(between(101, 159)).toBe(0)
     expect(between(193, 207)).toBe(0)
-    // Under a roof on posts, and under a building over the sidewalk.
-    expect(between(261, 319)).toBeGreaterThan(2)
-    expect(between(331, 389)).toBeGreaterThan(2)
+    expect(between(231, 269)).toBeGreaterThan(1)
+    expect(between(276, 314)).toBeGreaterThan(1)
     for (const [, left, right] of frames) expect(Math.min(left, right)).toBeGreaterThan(7.5)
   })
 })
