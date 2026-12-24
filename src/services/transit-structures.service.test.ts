@@ -11,14 +11,15 @@ const track = (from: number, to: number, lift: number, over: Partial<HeightSourc
   return { points, heights: points.map(() => 20 + lift), lifts: points.map(() => lift), relative: false, half: 4, kind: 'rail', ways: [7], deck: { id: 'el', layer: 2 }, ...over }
 }
 const leg = (mode: string, coordinates: [number, number][], transitLeg = true) => ({ mode, transitLeg, geometry: { coordinates } }) as Parameters<typeof addLegStructures>[0][number]['legs'][number]
-const source = (sources: HeightSource[], over: Partial<LegStructureSource> = {}): LegStructureSource => ({ tile: async () => sources, surveyed: async () => new Set(), ...over })
+const source = (sources: HeightSource[], over: Partial<LegStructureSource> = {}): LegStructureSource => ({ tile: async () => sources, heightSources: async () => new Map(), ...over })
 
 describe('addLegStructures', () => {
   test('a train on an elevated line has its height, drawn a little off the track', async () => {
     const ride = leg('SUBWAY', north(0, 1000, 100, 10))
     await addLegStructures([{ legs: [ride] }], source([track(0, 1000, 9)]))
     expect(ride.structures).toHaveLength(1)
-    expect(ride.structures![0]).toMatchObject({ kind: 'bridge', layer: 2, deck: 'el', ways: [7], source: 'estimated', startDistance: 0 })
+    expect(ride.structures![0]).toMatchObject({ kind: 'bridge', layer: 2, deck: 'el', ways: [7], startDistance: 0 })
+    expect(ride.structures![0]).not.toHaveProperty('source')
     expect(ride.structures![0].profile!.every(p => p[1] === 29 && p[2] === 9)).toBe(true)
     const all = legPath(ride.geometry!.coordinates)!.distances
     expect(ride.structures![0].endDistance).toBeCloseTo(all[all.length - 1], 0)
@@ -33,10 +34,10 @@ describe('addLegStructures', () => {
     expect(bus.structures).toEqual([])
   })
 
-  test('a surveyed deck says so, and a ride in two itineraries is read once', async () => {
+  test('a deck says what its heights rest on, and a ride in two itineraries is read once', async () => {
     let reads = 0
     const [a, b] = [leg('SUBWAY', north(0, 300)), leg('SUBWAY', north(0, 300))]
-    await addLegStructures([{ legs: [a] }, { legs: [b] }], source([track(0, 300, 9)], { surveyed: async ways => { reads++; return new Set(ways) } }))
+    await addLegStructures([{ legs: [a] }, { legs: [b] }], source([track(0, 300, 9)], { heightSources: async ids => { reads++; return new Map(ids.map(id => [id, 'surveyed'])) } }))
     expect([a, b].map(l => l.structures![0].source)).toEqual(['surveyed', 'surveyed'])
     expect(reads).toBe(1)
   })

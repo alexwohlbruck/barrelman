@@ -150,7 +150,8 @@ Each path also describes what it passes, for voice guidance, read from OSM:
   rides, the one \`/tiles/osm_roads\` draws. \`profile\` lists \`[distance, height, above]\`:
   metres along the path, above sea level in the terrain tiles' datum, and above the
   ground (below it negative), straight between its points; either height is null where
-  not known. \`source\` says whether the heights are \`surveyed\` or \`estimated\`.
+  not known. \`source\` says whether the heights are \`surveyed\`,
+  \`mapped\` or \`estimated\`, and is absent where that is not known.
   A structure without a \`profile\` is there but at a height not known. An empty list is
   a path on the ground; no list means it was not looked up (paths beyond 300 km).
   The third coordinate of the path's points is still the ground.

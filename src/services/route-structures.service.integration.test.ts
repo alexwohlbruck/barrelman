@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
-import { getRouteStructures, routeStructureSource, type RouteStructureSource } from './route-structures.service'
+import { deckHeightSources, getRouteStructures, routeStructureSource, type RouteStructureSource } from './route-structures.service'
 
 const DATABASE_URL = process.env.BARRELMAN_INTEGRATION_TESTS ? process.env.DATABASE_URL : undefined
 const SCHEMA = 'route_structures_test'
@@ -13,6 +13,7 @@ const run = DATABASE_URL ? describe : describe.skip
 
 let client: postgres.Sql
 let source: RouteStructureSource
+let execute: Parameters<typeof routeStructureSource>[0]
 
 run('route structure queries', () => {
   beforeAll(async () => {
@@ -32,7 +33,8 @@ run('route structure queries', () => {
         ('far', 2, 'road', '{2}', '{4,4}', '{210,210}', '{205,205}', 182, ${line(-81.849, -81.847)});
     `)
     const db = drizzle(client)
-    source = { ...routeStructureSource(query => db.execute(query).then(rows => Array.from(rows) as any[], () => [])), tunnels: async () => [] }
+    execute = query => db.execute(query).then(rows => Array.from(rows) as any[], () => [])
+    source = { ...routeStructureSource(execute), tunnels: async () => [] }
   })
 
   afterAll(async () => {
@@ -54,11 +56,13 @@ run('route structure queries', () => {
     expect(decks[0].heights!.map(h => Math.round(h))).toEqual([210, 215, 210])
   })
 
-  test('a database without landmarks has no surveyed bridge, one with them has', async () => {
-    expect(await source.surveyed([2], [box])).toEqual(new Set())
-    await client.unsafe(`CREATE TABLE landmark_roadways (ways bigint[], geom geometry(LineString, 4326));
-      INSERT INTO landmark_roadways VALUES ('{2,7}', ST_GeomFromText('LINESTRING(-80.849 35.2, -80.847 35.2)', 4326))`)
-    expect(await source.surveyed([1, 2], [box])).toEqual(new Set([2]))
+  test('what a deck rests on is read where it is kept, and missing where it is not', async () => {
+    expect((await source.decks([2], [box]))[0]).not.toHaveProperty('source')
+    expect(await deckHeightSources(['here'], execute)).toEqual(new Map())
+    await client.unsafe(`ALTER TABLE bridge_decks ADD COLUMN height_source text; UPDATE bridge_decks SET height_source = 'surveyed' WHERE id = 'here'`)
+    expect((await source.decks([2], [box]))[0].source).toBe('surveyed')
+    expect(await deckHeightSources(['here', 'over', 'none'], execute)).toEqual(new Map([['here', 'surveyed']]))
+    expect((await source.decks([9], [box]))[0]).not.toHaveProperty('source')
   })
 
   test('a path over the bridge gets its heights', async () => {
