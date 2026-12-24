@@ -418,6 +418,20 @@ postgres:
         hide_3d: hide_3d
         group_id: group_id
         kind: kind
+        # Simple 3D Buildings roofs; absent on a building that maps none.
+        top_height: top_height
+        base_height: base_height
+        roof_shape: roof_shape
+        eaves_height: eaves_height
+        roof_height: roof_height
+        roof_angle: roof_angle
+        roof_direction: roof_direction
+        roof_across: roof_across
+        roof_ring: roof_ring
+        material: material
+        roof_material: roof_material
+        part: part
+        underground: underground
       buffer: 64
       clip_geom: true
 
