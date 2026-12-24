@@ -12,11 +12,14 @@ export const MOTOR = [
   'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service', 'road', 'busway',
 ]
 export const FAST = MOTOR.slice(0, 4)
+/** What people walk, ride and lead horses on. */
+export const PATHWAYS = ['cycleway', 'footway', 'path', 'pedestrian', 'steps', 'bridleway', 'track']
+export const RAILWAYS = ['rail', 'light_rail', 'subway', 'tram', 'narrow_gauge', 'platform']
 
 const motor = new Set(MOTOR)
 const fast = new Set(FAST)
-const FOOTWAYS = new Set(['sidewalk', 'crossing', 'traffic_island'])
-const PATHS = new Set(['sidewalk', 'crossing'])
+const pathway = new Set(PATHWAYS)
+const railway = new Set(RAILWAYS)
 const AREA_KEYS = [
   'building', 'building:part', 'indoor', 'landuse', 'leisure', 'amenity', 'natural', 'man_made', 'tourism', 'shop',
 ]
@@ -28,14 +31,31 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
   const highway = tags.highway
   const isMotor = highway !== undefined && motor.has(highway)
   if (isArea(tags, closed)) {
-    const wanted = tags.amenity === 'parking' || 'area:highway' in tags || (isMotor && (tags.area ?? 'no') === 'no')
+    const wanted =
+      tags.amenity === 'parking' ||
+      tags.amenity === 'parking_space' ||
+      'area:highway' in tags ||
+      (isMotor && (tags.area ?? 'no') === 'no') ||
+      pathway.has(highway) ||
+      isStructure(tags)
     return wanted ? 'near' : null
   }
-  if (highway === undefined) return null
   if (fast.has(highway)) return 'fast'
   const wanted =
-    isMotor || highway === 'cycleway' || FOOTWAYS.has(tags.footway) || PATHS.has(tags.path) || tags.cycleway === 'crossing'
+    isMotor ||
+    pathway.has(highway) ||
+    // A road still being built can have its sidewalk mapped already.
+    (highway !== undefined &&
+      (['sidewalk', 'crossing', 'traffic_island'].includes(tags.footway) ||
+        ['sidewalk', 'crossing'].includes(tags.path) ||
+        tags.cycleway === 'crossing')) ||
+    isStructure(tags)
   return wanted ? 'near' : null
+}
+
+/** Kerbs, rails, platforms and piers, as lines or closed: a traffic island's kerb is a ring. */
+function isStructure(tags: NonNullable<RawTags>): boolean {
+  return tags.barrier === 'kerb' || railway.has(tags.railway) || tags.public_transport === 'platform' || tags.man_made === 'pier'
 }
 
 /** A closed way is a surface, except a road that only loops back to where it began. */
