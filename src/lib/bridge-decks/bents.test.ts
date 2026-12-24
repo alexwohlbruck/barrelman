@@ -73,6 +73,15 @@ describe('bents', () => {
     expect(yard.bents!.some(b => b.at > 110 && b.at < 190)).toBe(true)
   })
 
+  it('leave piers out of buildings too', async () => {
+    const yard = [[east(100, -20), east(200, -20), east(200, 20), east(100, 20), east(100, -20)]]
+    const [deck] = await build([{ ...track(1, 0), kind: 'road' }], { buildings: [yard] })
+    const [open] = await build([{ ...track(1, 0), kind: 'road' }])
+    expect(open.piers.some(p => p > 105 && p < 195)).toBe(true)
+    expect(deck.piers.some(p => p > 100 && p < 200)).toBe(false)
+    expect(deck.piers.length).toBeGreaterThan(3)
+  })
+
   it('say which side is which', () => {
     const points = [east(0), east(100)]
     const d = along(points)

@@ -108,7 +108,7 @@ export type DeckInput = {
   water: Point[][]
   /** Carriageways on the ground the decks pass over, outer ring then holes, which supports keep off. */
   surfaces?: Point[][][]
-  /** Buildings on the ground near the railways' decks, outer ring then holes, which their frames keep out of. */
+  /** Buildings on the ground near the decks, outer ring then holes, which supports keep out of. */
   buildings?: Point[][][]
   /** A wikidata id per way, where the bridge is tagged with one. */
   wikidata: Map<number, string>
@@ -505,7 +505,7 @@ function outlineOf(chain: Fitted, all: Outline[]): Outline | undefined {
  * Piers every PIER_SPACING metres where a deck stands high. A deck running
  * beside one that already has piers takes the same row, so twin carriageways
  * and twin tracks stand on shared bents rather than two staggered sets. A
- * pier that would stand on a way or a deck below moves to the nearest clear
+ * pier that would stand on a way, a deck below or in a building moves to the nearest clear
  * place, or is left out. A railway left without piers by a street below
  * stands on frames across it (see bents.ts).
  */
@@ -513,11 +513,11 @@ function supports(solved: Solved[], input: DeckInput): { piers: number[][]; bent
   const out = solved.map(() => [] as number[])
   const order = solved.map((_, k) => k).sort((a, b) => solved[b].d[solved[b].d.length - 1] - solved[a].d[solved[a].d.length - 1])
   const high = (s: Solved, at: number) => heightAt(s.d, s.z, at) - heightAt(s.d, s.g, at) >= PIER_MIN
-  const ground = obstacles(
+  const ground: Obstacles = { ...obstacles(
     input.crossed.flatMap(c => (c.kind === 'water' ? [] : [{ kind: c.kind, points: c.points, half: c.half ?? wayHalf(c.kind, null) }])),
     input.surfaces ?? [],
     solved.map(o => ({ points: o.chain.points, half: Math.max(...o.chain.edges) })),
-  )
+  ), buildings: housed(input.buildings ?? []) }
   const under = (s: Solved): Obstacles => ({ ...ground, decks: ground.decks.filter((_, j) => solved[j].chain.layer < s.chain.layer) })
   const hangs = (s: Solved, at: number) => s.hung !== null && at > s.hung[0] && at < s.hung[1]
   for (const [n, k] of order.entries()) {
@@ -552,8 +552,7 @@ function supports(solved: Solved[], input: DeckInput): { piers: number[][]; bent
     }
     out[k] = shared.sort((a, b) => a - b).map(x => Math.round(x * 10) / 10)
   }
-  const buildings = housed(input.buildings ?? [])
-  const framed = solved.map((s, k) => ({ chain: s.chain, d: s.d, z: s.z, piers: out[k], high: (at: number) => high(s, at) && !hangs(s, at), below: { ...under(s), buildings } }))
+  const framed = solved.map((s, k) => ({ chain: s.chain, d: s.d, z: s.z, piers: out[k], high: (at: number) => high(s, at) && !hangs(s, at), below: under(s) }))
   return { piers: out, bents: bents(framed) }
 }
 

@@ -1,6 +1,6 @@
 /**
  * Where a deck's supports may stand: never on a road, railway or path on the
- * ground below, nor on a lower deck. A pier that would is moved along the deck
+ * ground below, nor on a lower deck or in a building. A pier that would is moved along the deck
  * to the nearest clear place, or left out.
  */
 import { beside, box, covers, grow, inside, meet, metresPerUnit, sideAt, type Box, type Chain, type Point } from './profile'
