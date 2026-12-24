@@ -19,11 +19,12 @@ const END_ROOM = 3
 /** A way on the ground under the decks, with half its width. */
 export type Below = { kind: keyof typeof SUPPORT_ROOM; points: Point[]; half: number }
 
-/** What supports keep clear of, each with the box within which it reaches: ways below, carriageways on the ground (outer ring, then holes), and the decks beneath. */
+/** What supports keep clear of, each with the box within which it reaches: ways below, carriageways on the ground (outer ring, then holes), the decks beneath, and buildings. */
 export type Obstacles = {
   ways: Array<Below & { reach: Box }>
   surfaces: Array<{ rings: Point[][]; reach: Box }>
   decks: Array<{ points: Point[]; half: number; reach: Box }>
+  buildings?: Array<{ rings: Point[][]; reach: Box }>
 }
 
 /** Obstacles with their boxes worked out once. */
@@ -34,6 +35,9 @@ export function obstacles(ways: Below[], surfaces: Point[][][], decks: Array<{ p
     decks: decks.map(d => ({ ...d, reach: grow(box(d.points), d.half + SUPPORT_ROOM.road) })),
   }
 }
+
+/** Buildings as obstacles: their plan alone, since a wall may stand right beside a support. */
+export const housed = (buildings: Point[][][]) => buildings.map(rings => ({ rings, reach: box(rings[0]) }))
 
 /** Whether a point lies in a polygon: inside its outer ring and none of its holes. */
 const inPolygon = (q: Point, rings: Point[][]) => inside(q, rings[0]) && !rings.slice(1).some(h => inside(q, h))
@@ -75,6 +79,8 @@ export function blocked(points: Point[], obstacles: Obstacles): boolean {
     if (meet(s.reach, own) && points.some(q => covers(s.reach, q) && inPolygon(q, s.rings))) return true
   for (const d of obstacles.decks)
     if (meet(d.reach, own) && points.some(q => beside(d.points, q).distance < d.half + SUPPORT_ROOM.road)) return true
+  for (const b of obstacles.buildings ?? [])
+    if (meet(b.reach, own) && points.some(q => covers(b.reach, q) && inPolygon(q, b.rings))) return true
   return false
 }
 

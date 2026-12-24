@@ -57,6 +57,22 @@ describe('bents', () => {
     expect(over.bents).toEqual([])
   })
 
+  it('stand in no building, but may stand beside one', async () => {
+    const house = (from: number, to: number, south: number, north: number) => [[east(from, south), east(to, south), east(to, north), east(from, north), east(from, south)]]
+    // Houses right behind the sidewalk leave the row as it is.
+    const beside = await build([track(1, 0)], { crossed: [street()], buildings: [house(0, 300, 12, 30), house(0, 300, -30, -12)] })
+    const alone = await build([track(1, 0)], { crossed: [street()] })
+    expect(beside[0].bents).toEqual(alone[0].bents)
+    // One that reaches to the kerb on one side takes the frames away there.
+    const [deck] = await build([track(1, 0)], { crossed: [street()], buildings: [house(100, 200, 7.5, 30)] })
+    expect(deck.bents!.length).toBeGreaterThan(8)
+    expect(deck.bents!.every(b => b.at < 100 || b.at > 200)).toBe(true)
+    // Its yard is free.
+    const [ring] = house(100, 200, 7.5, 30)
+    const [yard] = await build([track(1, 0)], { crossed: [street()], buildings: [[ring, house(101, 199, 7.6, 29)[0]]] })
+    expect(yard.bents!.some(b => b.at > 110 && b.at < 190)).toBe(true)
+  })
+
   it('say which side is which', () => {
     const points = [east(0), east(100)]
     const d = along(points)

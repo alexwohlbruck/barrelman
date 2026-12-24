@@ -60,7 +60,7 @@ import {
 import { bents, type Bent } from './bents'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
-import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
+import { bentPoints, blocked, housed, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
 /** Metres between height samples. */
 export const STEP = 6
@@ -108,6 +108,8 @@ export type DeckInput = {
   water: Point[][]
   /** Carriageways on the ground the decks pass over, outer ring then holes, which supports keep off. */
   surfaces?: Point[][][]
+  /** Buildings on the ground near the railways' decks, outer ring then holes, which their frames keep out of. */
+  buildings?: Point[][][]
   /** A wikidata id per way, where the bridge is tagged with one. */
   wikidata: Map<number, string>
   /** Seamarks charting a bridge's clearance, other than on its outline. */
@@ -550,7 +552,8 @@ function supports(solved: Solved[], input: DeckInput): { piers: number[][]; bent
     }
     out[k] = shared.sort((a, b) => a - b).map(x => Math.round(x * 10) / 10)
   }
-  const framed = solved.map((s, k) => ({ chain: s.chain, d: s.d, z: s.z, piers: out[k], high: (at: number) => high(s, at) && !hangs(s, at), below: under(s) }))
+  const buildings = housed(input.buildings ?? [])
+  const framed = solved.map((s, k) => ({ chain: s.chain, d: s.d, z: s.z, piers: out[k], high: (at: number) => high(s, at) && !hangs(s, at), below: { ...under(s), buildings } }))
   return { piers: out, bents: bents(framed) }
 }
 

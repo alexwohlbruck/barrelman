@@ -2,7 +2,8 @@
  * Frames that carry an elevated railway over a street: a column at either
  * side of the tracks and a beam across. They stand only where a pier under
  * the deck would block what runs below it, each column off every carriageway,
- * track, lower deck and crossing. A column may stand on a sidewalk.
+ * track, lower deck and crossing, and out of buildings. A column may stand on
+ * a sidewalk.
  */
 import { beside, box, grow, meet, metresPerUnit, sideAt, type Box, type Chain, type Point } from './profile'
 import { blocked, nearestFree, type Below, type Obstacles } from './supports'
@@ -138,7 +139,8 @@ export function bents(decks: Framed[]): Bent[][] {
     if (!places.length) continue
     const around = reach.get(own)!
     const ways = own.below.ways.filter(w => meet(w.reach, around))
-    const below: Obstacles = { ways: ways.filter(w => w.kind !== 'path'), surfaces: own.below.surfaces.filter(s => meet(s.reach, around)), decks: own.below.decks.filter(d => meet(d.reach, around)) }
+    const below: Obstacles = { ways: ways.filter(w => w.kind !== 'path'), surfaces: own.below.surfaces.filter(s => meet(s.reach, around)), decks: own.below.decks.filter(d => meet(d.reach, around)),
+      buildings: own.below.buildings?.filter(b => meet(b.reach, around)) }
     const crossings = crossingsOf(ways, around)
     const clear = (at: Point) => {
       const points = columnPoints(at)
