@@ -12,7 +12,7 @@ import { executeWithin } from '../lib/bounded-query'
 import { mercator, type Point } from '../lib/bridge-mesh/decks'
 import { cachedLineSources, readLineSources } from '../lib/line-elevation/lookup'
 import { deckSource, type DeckRow, type HeightSource } from '../lib/line-elevation/sources'
-import { pathStructures, positionAt, type Carrier, type PathLine, type PathStructure, type TaggedStretch } from '../lib/route-structures/profile'
+import { pathStructures, positionAt, type Carrier, type HeightSourceName, type PathLine, type PathStructure, type TaggedStretch } from '../lib/route-structures/profile'
 import { taggedStretches, wayIdsOf, type StructureTags } from '../lib/route-structures/tagged'
 import type { Execute } from './route-context.service'
 
@@ -36,12 +36,17 @@ export interface RouteStructureSource {
   tags(ids: number[]): Promise<Map<number, StructureTags>>
   /** The decks of any of `ways` near any of `boxes`. */
   decks(ways: number[], boxes: Box[]): Promise<Carrier[]>
-  /** Those of `ways` whose bridge was surveyed. */
-  surveyed(ways: number[], boxes: Box[]): Promise<Set<number>>
   tunnels(tile: [x: number, y: number]): Promise<Carrier[]>
 }
 
-type Row = DeckRow & { id: string; layer: number }
+type Row = DeckRow & { id: string; layer: number; height_source?: HeightSourceName | null }
+
+/**
+ * What the heights of the deck `d` rest on, null where that was not kept. In a
+ * database without the column the name is that of `unkept`, not an error.
+ */
+const heightSourceOf = sql`(SELECT height_source FROM bridge_decks AS own WHERE own.id = d.id) AS height_source`
+const unkept = sql`(SELECT NULL::text AS height_source) AS unkept`
 
 /** Boxes as rows of b(w, s, e, n), for an index on geom to be asked once per box. */
 const boxRows = (boxes: Box[]) => {
@@ -55,7 +60,7 @@ export function deckCarrier(row: Row): Carrier | null {
   const source = deckSource(row, mercator)
   if (!source) return null
   const { points, heights, lifts, half, ways } = source
-  return { id: row.id, kind: 'bridge', layer: row.layer, ways, points, heights, lifts, half, source: 'estimated' }
+  return { id: row.id, kind: 'bridge', layer: row.layer, ways, points, heights, lifts, half, ...(row.height_source && { source: row.height_source }) }
 }
 
 const tunnelCarrier = ({ points, heights, lifts, relative, half, ways }: HeightSource): Carrier => (
@@ -81,27 +86,26 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
         JOIN bridge_decks d ON d.geom && ST_MakeEnvelope(b.w, b.s, b.e, b.n, 4326) AND d.ways && ${bigints(ways)}::bigint[]
       )
       SELECT d.id, d.layer, d.kind, to_json(d.ways::text[]) AS ways, to_json(d.edges) AS edges, to_json(d.heights) AS heights,
-             to_json(d.ground) AS ground, d.step::float8 AS step, ST_AsGeoJSON(d.geom)::json->'coordinates' AS coords
-      FROM near JOIN bridge_decks d USING (id) ORDER BY d.id
+             to_json(d.ground) AS ground, d.step::float8 AS step, ST_AsGeoJSON(d.geom)::json->'coordinates' AS coords,
+             ${heightSourceOf}
+      FROM near JOIN bridge_decks d USING (id) CROSS JOIN ${unkept} ORDER BY d.id
     `, BUDGET_MS)
     return rows.map(deckCarrier).filter((c): c is Carrier => c !== null)
-  },
-
-  // Asked on its own: a database that never imported landmarks has no such table.
-  async surveyed(ways, boxes) {
-    const rows: Array<{ way: string | number }> = await execute(sql`
-      SELECT DISTINCT way FROM ${boxRows(boxes)}
-      JOIN landmark_roadways r ON r.geom && ST_MakeEnvelope(b.w, b.s, b.e, b.n, 4326)
-      CROSS JOIN LATERAL unnest(r.ways) AS way
-      WHERE way = ANY(${bigints(ways)}::bigint[])
-    `, BUDGET_MS)
-    return new Set(rows.map(r => Number(r.way)))
   },
 
   async tunnels([x, y]) {
     return (await lineSources(TUNNEL_ZOOM, x, y)).filter(s => s.kind !== 'rail' && !s.deck).map(tunnelCarrier)
   },
 })
+
+/** What the heights of these decks rest on, those it was kept for. */
+export async function deckHeightSources(ids: string[], execute: Execute = executeWithin): Promise<Map<string, HeightSourceName>> {
+  const rows: Array<{ id: string; height_source: HeightSourceName | null }> = await execute(sql`
+    SELECT d.id, ${heightSourceOf} FROM bridge_decks d CROSS JOIN ${unkept}
+    WHERE d.id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+  `, BUDGET_MS)
+  return new Map(rows.flatMap(r => (r.height_source ? [[r.id, r.height_source] as const] : [])))
+}
 
 export const dbRouteStructureSource = routeStructureSource(executeWithin)
 
@@ -174,13 +178,11 @@ export async function getRouteStructures(input: RouteStructureInput, source: Rou
     const bridges = of('bridge').sort((a, b) => length(b) - length(a)).slice(0, MAX_BRIDGES)
     const bridgeWays = [...new Set(bridges.map(s => s.way!))]
     const boxes = bridges.map(s => boxOf(s, coordinates, distances))
-    const [decks, surveyed, tunnels] = await Promise.all([
+    const [decks, tunnels] = await Promise.all([
       bridges.length ? source.decks(bridgeWays, boxes) : [],
-      bridges.length ? source.surveyed(bridgeWays, boxes) : new Set<number>(),
       within(Promise.all(tunnelTiles(path, of('tunnel')).map(tile => source.tunnels(tile))).then(all => all.flat()), [] as Carrier[]),
     ])
-    const carriers = decks.map((d): Carrier => (d.ways.some(way => surveyed.has(way)) ? { ...d, source: 'surveyed' } : d))
-    return pathStructures(path, tagged, [...carriers, ...tunnels])
+    return pathStructures(path, tagged, [...decks, ...tunnels])
   } catch (error) {
     console.warn('[route structures]', error)
     return undefined

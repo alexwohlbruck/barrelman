@@ -9,7 +9,8 @@ export type StructureKind = 'bridge' | 'tunnel' | 'covered'
 /** `ground`: on no structure, but still coming down from one, or between two that end above the ground. */
 export type StretchKind = StructureKind | 'ground'
 /** What a height was taken from: a survey, or worked out from the ground, layers and clearances. */
-export type HeightSourceName = 'surveyed' | 'estimated'
+/** As bridge_decks.height_source: read from lidar, an `ele` in OSM, or worked out from what the bridge crosses. */
+export type HeightSourceName = 'surveyed' | 'mapped' | 'estimated'
 
 /** [metres along the path, metres above sea level, metres above the ground]; null where not known. */
 export type ProfilePoint = [distance: number, height: number | null, above: number | null]
@@ -44,7 +45,8 @@ export interface Carrier {
   lifts: number[]
   /** Metres from the line to its farther edge. */
   half: number
-  source: HeightSourceName
+  /** Absent where the deck was built before this was kept. */
+  source?: HeightSourceName
 }
 
 /** A stretch of the path along one way that is tagged, or routed, as a structure. */
@@ -288,7 +290,7 @@ export function pathStructures(path: PathLine, tagged: TaggedStretch[], carriers
       if (!read) return unread
       const { carrier, profile } = read
       const level = layer ?? carrier.layer
-      return [{ ...plain, ...(level !== undefined && { layer: level }), ...(carrier.id !== undefined && { deck: carrier.id }), source: carrier.source, profile }]
+      return [{ ...plain, ...(level !== undefined && { layer: level }), ...(carrier.id !== undefined && { deck: carrier.id }), ...(carrier.source && { source: carrier.source }), profile }]
     })
   return finished(found, path.distances[path.distances.length - 1])
 }

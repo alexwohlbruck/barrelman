@@ -3,12 +3,12 @@
  * line names no OSM ways, so they are found by where it runs, among the decks
  * and tunnels of the kind its vehicle uses.
  */
-import { mercator, unprojected, type Point } from '../lib/bridge-mesh/decks'
+import { mercator, type Point } from '../lib/bridge-mesh/decks'
 import type { HeightSource, SourceKind } from '../lib/line-elevation/sources'
-import { positionAt, type PathLine, type PathStructure } from '../lib/route-structures/profile'
+import { positionAt, type HeightSourceName, type PathLine, type PathStructure } from '../lib/route-structures/profile'
 import { riddenStructures } from '../lib/route-structures/ridden'
 import { haversine } from '../lib/route-hazards/route-path'
-import { dbRouteStructureSource, lineSources, TUNNEL_ZOOM, within, type Box, type RouteStructureSource } from './route-structures.service'
+import { deckHeightSources, lineSources, TUNNEL_ZOOM, within } from './route-structures.service'
 
 /** It runs beside the search's other lookups, so little of this is time a caller waits. */
 const BUDGET_MS = 400
@@ -38,10 +38,11 @@ type Tile = [x: number, y: number]
 
 export interface LegStructureSource {
   tile(tile: Tile): Promise<HeightSource[]>
-  surveyed: RouteStructureSource['surveyed']
+  /** What the heights of these decks rest on, where known. */
+  heightSources(decks: string[]): Promise<Map<string, HeightSourceName>>
 }
 
-const dbSource: LegStructureSource = { tile: ([x, y]) => lineSources(TUNNEL_ZOOM, x, y), surveyed: dbRouteStructureSource.surveyed }
+const dbSource: LegStructureSource = { tile: ([x, y]) => lineSources(TUNNEL_ZOOM, x, y), heightSources: deckHeightSources }
 
 /** The leg's line, or null where it isn't drawn along its way. */
 export function legPath(coordinates: [number, number][]): PathLine | null {
@@ -75,13 +76,6 @@ function once(sources: HeightSource[]): HeightSource[] {
   return [...seen.values()]
 }
 
-const boxOf = (points: Point[]): Box => {
-  const xs = points.map(p => p[0]), ys = points.map(p => p[1])
-  const [west, north] = unprojected([Math.min(...xs), Math.min(...ys)])
-  const [east, south] = unprojected([Math.max(...xs), Math.max(...ys)])
-  return [west, south, east, north]
-}
-
 /** Gives each vehicle leg its `structures`, or leaves it without where they can't be read in time. The tiles read are kept for the next search. */
 export async function addLegStructures(itineraries: Array<{ legs: Leg[] }>, source: LegStructureSource = dbSource, budget = BUDGET_MS): Promise<void> {
   // The same ride turns up in several itineraries.
@@ -110,19 +104,17 @@ export async function addLegStructures(itineraries: Array<{ legs: Leg[] }>, sour
   await within(Promise.all(Array.from({ length: CONCURRENCY }, worker)).then(() => true), false, budget)
   late = true
 
-  const decks = new Map<string, HeightSource>()
   const done: Array<{ structures: PathStructure[]; legs: Leg[] }> = []
   for (const { path, kinds, tiles, legs } of rides.values()) {
     const parts = [...tiles.keys()].map(key => read.get(key))
     if (parts.some(p => !p)) continue
     const sources = once((parts as HeightSource[][]).flat())
-    for (const s of sources) if (s.deck) decks.set(s.deck.id, s)
     done.push({ structures: riddenStructures(path, sources, kinds), legs })
   }
-  const ridden = [...new Set(done.flatMap(d => d.structures.flatMap(s => s.deck ?? [])))].map(id => decks.get(id)!)
-  const surveyed = ridden.length ? await source.surveyed([...new Set(ridden.flatMap(d => d.ways))], ridden.map(d => boxOf(d.points))).catch(() => new Set<number>()) : new Set<number>()
+  const ridden = [...new Set(done.flatMap(d => d.structures.flatMap(s => s.deck ?? [])))]
+  const known = ridden.length ? await source.heightSources(ridden).catch(() => new Map<string, HeightSourceName>()) : new Map<string, HeightSourceName>()
   for (const { structures, legs } of done) {
-    for (const s of structures) if (s.deck && s.ways.some(way => surveyed.has(way))) s.source = 'surveyed'
+    for (const s of structures) if (s.deck && known.has(s.deck)) s.source = known.get(s.deck)
     for (const leg of legs) leg.structures = structures
   }
 }

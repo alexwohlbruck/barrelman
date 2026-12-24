@@ -30,7 +30,7 @@ export function riddenStructures(path: PathLine, sources: HeightSource[], kinds:
     if (before && profile[0][0] - before.endDistance <= STEP * 1.5) profile.unshift([before.endDistance, profile[0][1], profile[0][2]])
     found.push({
       startDistance: profile[0][0], endDistance: profile[profile.length - 1][0], kind: source.deck ? 'bridge' : 'tunnel',
-      ...(source.deck && { layer: source.deck.layer, deck: source.deck.id }), ways: source.ways, source: 'estimated', profile,
+      ways: source.ways, ...(source.deck ? { layer: source.deck.layer, deck: source.deck.id } : { source: 'estimated' as const }), profile,
     })
   }
   return finished(found, length)
