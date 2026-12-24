@@ -31,6 +31,7 @@ export function servedDeck(p: Properties): Deck | null {
     grounded: [p.start_grounded === true, p.end_grounded === true],
     length: Number(p.length), points, heights, ground,
     piers: p.piers ? parseProfile(String(p.piers)) : [], midpoint: points[points.length >> 1],
+    ...(p.height_source ? { heightSource: p.height_source as Deck['heightSource'] } : {}),
   }
 }
 

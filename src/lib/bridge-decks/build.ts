@@ -113,6 +113,14 @@ export type DeckInput = {
   seamarks?: Seamark[]
 }
 
+/**
+ * What a deck's heights rest on, the best of what holds it anywhere along it:
+ * `surveyed`, `mapped` (an `ele` of its nodes, ways or outline), or
+ * `estimated` from what it crosses, its clearance or its towers. Heights the
+ * build does not believe do not count.
+ */
+export type HeightSource = 'surveyed' | 'mapped' | 'estimated'
+
 export type Deck = {
   /** This deck, by where it lies: survives ways being split, joined or renumbered. */
   id: string
@@ -134,6 +142,8 @@ export type Deck = {
   ground: number[]
   /** Distances along the deck in metres. */
   piers: number[]
+  /** What its heights rest on; not known of a deck read from tiles built before this was kept. */
+  heightSource?: HeightSource
   midpoint: Point
 }
 
@@ -417,6 +427,15 @@ function wayEle(s: Pick<Solved, 'chain' | 'd' | 'g'>, input: DeckInput): Need[] 
     const g = heightAt(s.d, s.g, at)
     return w.ele > g && w.ele <= g + MAX_DECK ? [{ at, height: w.ele }] : []
   })
+}
+
+/** See HeightSource. A pinned deck takes no notice of its ways' and outline's `ele`. */
+function heightSource(s: Solved, input: DeckInput, bases: Map<string, Base>): HeightSource {
+  if (s.pins.length) return s.pins.some(p => p.surveyed) ? 'surveyed' : 'mapped'
+  const outline = outlineOf(s.chain, input.outlines)
+  const base = outline && bases.get(outline.id)
+  const top = base && outline.top !== undefined && levelNeeds(s.chain.points, s.chain.points.map(p => within(p, outline.rings)), { ...outline, deck: undefined }, base.ground).length > 0
+  return top || wayEle(s, input).length ? 'mapped' : 'estimated'
 }
 
 /** Per point of a walkway, whether a roadway on its own layer or above runs alongside: there it is that deck's sidewalk, not a promenade raised over the decks below. */
@@ -1123,11 +1142,11 @@ function scrap(s: Solved, solved: Solved[]): boolean {
 
 /** A deck's nodes tagged `ele`, at their places along it, those it can believe (see `trustedPins`). */
 function pinsAlong(chain: Chain, d: number[], g: number[]): Pin[] {
-  const pins = (chain.pins ?? []).flatMap(({ point, height, under }) => {
+  const pins = (chain.pins ?? []).flatMap(({ point, height, under, surveyed }) => {
     const near = beside(chain.points, point)
     // A pin's node is on the way; off it, it is a way folded into another deck.
     if (near.distance > 1) return []
-    return [{ at: d[near.segment - 1] + (d[near.segment] - d[near.segment - 1]) * near.t, height, ...(under ? { under } : {}) }]
+    return [{ at: d[near.segment - 1] + (d[near.segment] - d[near.segment - 1]) * near.t, height, ...(under ? { under } : {}), ...(surveyed ? { surveyed } : {}) }]
   })
   return trustedPins(pins, d, g)
 }
@@ -1353,6 +1372,7 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
       heights: s.z.map(round),
       ground: s.g.map(round),
       piers: rows[k],
+      heightSource: heightSource(s, input, bases),
       midpoint,
     }
   })
