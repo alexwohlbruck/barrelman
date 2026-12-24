@@ -9,14 +9,21 @@ afterEach(() => {
   else process.env.BARRELMAN_API_KEY = savedApiKey
 })
 
-const calls: { kind: string; bounds: number[]; days?: number }[] = []
+const calls: { kind: string; bounds?: number[]; days?: number; params?: unknown }[] = []
 const app = createOfflineRoutes({
+  buildCorridorPackage: async params => { calls.push({ kind: 'corridor', params }); return { profile: 'driving' } as never },
   buildPlacesPackage: async bounds => { calls.push({ kind: 'places', bounds }); return { places: [] } as never },
   buildStreetsPackage: async bounds => { calls.push({ kind: 'streets', bounds }); return { nodes: [] } as never },
   buildTimetablePackage: async (bounds, days) => { calls.push({ kind: 'timetable', bounds, days }); return { trips: [] } as never },
 })
 const get = (path: string, headers: Record<string, string> = {}) =>
   app.handle(new Request(`http://localhost${path}`, { headers }))
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  app.handle(new Request(`http://localhost${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  }))
 
 describe('offline package routes', () => {
   test('rejects a missing, inverted or oversized bbox', async () => {
@@ -43,5 +50,21 @@ describe('offline package routes', () => {
     await get('/transit/timetable?bbox=-74,40.7,-73.9,40.8&days=90')
     await get('/transit/timetable?bbox=-74,40.7,-73.9,40.8')
     expect(calls.map(c => c.days)).toEqual([21, 14])
+  })
+
+  test('builds a corridor from the line with default radii, gzipped when asked', async () => {
+    calls.length = 0
+    const line = [[-80.84, 35.22], [-80.84, 35.23]]
+    const res = await post('/route/corridor', { line }, { 'accept-encoding': 'gzip' })
+    expect(res.headers.get('content-encoding')).toBe('gzip')
+    expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString())).toEqual({ profile: 'driving' })
+    expect(calls).toEqual([{ kind: 'corridor', params: { line, radius: 1000, majorRadius: 2000, destinationRadius: 1500 } }])
+  })
+
+  test('rejects a corridor line out of range', async () => {
+    calls.length = 0
+    expect((await post('/route/corridor', { line: [[0, 0], [0, 95]] })).status).toBe(400)
+    expect((await post('/route/corridor', { line: [[0, 0]] })).status).toBeGreaterThanOrEqual(400)
+    expect(calls).toEqual([])
   })
 })
