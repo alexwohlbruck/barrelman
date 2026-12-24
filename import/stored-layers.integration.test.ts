@@ -139,6 +139,9 @@ const columns = async (name: string) =>
 const difference = async (a: string, b: string) =>
   Number((await sql.unsafe(`SELECT count(*) AS n FROM (
     (TABLE ${a} EXCEPT ALL TABLE ${b}) UNION ALL (TABLE ${b} EXCEPT ALL TABLE ${a})) d`))[0].n)
+// The query itself: a view from before these layers does not read `<layer>_live`.
+const definition = async (name: string) =>
+  ((await sql`SELECT pg_get_viewdef(to_regclass(${name})) AS def`)[0].def as string).replace(/;\s*$/, '')
 const count = async (name: string) => Number((await sql.unsafe(`SELECT count(*) AS n FROM ${name}`))[0].n)
 
 run('stored tile layers', () => {
@@ -218,6 +221,104 @@ run('stored tile layers', () => {
     await sql`SELECT refresh_stored_layer('coaster_tracks', sorted => false)`
     expect(await version('coaster_tracks')).toBe('next')
     expect(await count('coaster_tracks')).toBe(rows)
+  })
+
+  // Martin leaves out a source whose relation lacks a property its configuration
+  // names, so what is served must have them all at every step of an upgrade.
+  test('a materialized view from before new columns serves them empty until it is replaced', async () => {
+    const config = readFileSync(join(import.meta.dir, '../martin-config.yaml'), 'utf8')
+    const source = (Bun.YAML.parse(config) as any).postgres.tables.buildings_3d
+    const named = [source.geometry_column, source.id_column, ...Object.keys(source.properties)]
+    const missing = async () => {
+      const have = new Set((await columns('buildings_3d')).map(c => c.attname))
+      return named.filter(n => !have.has(n))
+    }
+    const old = 'fid, id, geom, render_height, render_min_height, colour, roof_colour, hide_3d, group_id'
+    await sql.unsafe(`DROP TABLE buildings_3d;
+      CREATE MATERIALIZED VIEW buildings_3d AS SELECT ${old} FROM (${await definition('buildings_3d_live')}) l;
+      CREATE UNIQUE INDEX buildings_3d_fid_idx ON buildings_3d (fid);
+      CREATE INDEX buildings_3d_geom_idx ON buildings_3d USING GIST (geom);
+      COMMENT ON MATERIALIZED VIEW buildings_3d IS 'v3';
+      CREATE TEMP TABLE was AS TABLE buildings_3d`)
+    const rows = await count('was')
+    expect(rows).toBeGreaterThan(0)
+    expect(await missing()).toContain('kind')
+    const changed = async () => {
+      await sql.unsafe(`CREATE TEMP TABLE now AS SELECT ${old} FROM buildings_3d`)
+      const n = await difference('now', 'was')
+      await sql`DROP TABLE now`
+      return n
+    }
+
+    // Every start runs the DDL again.
+    for (let start = 0; start < 2; start++) {
+      await sql.unsafe(ddl)
+      expect(await missing()).toEqual([])
+      expect(await relkind('buildings_3d')).toBe('v')
+      expect(await relkind('buildings_3d_before')).toBe('m')
+      expect(await changed()).toBe(0)
+    }
+    // A tile still finds its rows through the old view's index.
+    await sql`SET enable_seqscan = off`
+    const plan = await sql`EXPLAIN SELECT * FROM buildings_3d WHERE geom && ST_MakeEnvelope(13.3, 52.4, 13.5, 52.6, 4326)`
+    await sql`RESET enable_seqscan`
+    expect(plan.map(r => r['QUERY PLAN']).join('\n')).toContain('buildings_3d_geom_idx')
+
+    // During the rebuild another connection reads the old rows.
+    const other = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    try {
+      await sql`SELECT ensure_stored_layer('buildings_3d', 'next')`
+      await sql`BEGIN`
+      await sql.unsafe(`CREATE TABLE buildings_3d_next AS TABLE buildings_3d_live`)
+      expect(Number((await other`SELECT count(*) AS n FROM buildings_3d`)[0].n)).toBe(rows)
+      await sql`ROLLBACK`
+    } finally {
+      await other.end()
+    }
+
+    await sql`SELECT refresh_stored_layer('buildings_3d')`
+    expect(await relkind('buildings_3d')).toBe('r')
+    expect(await relkind('buildings_3d_before')).toBeUndefined()
+    expect(await missing()).toEqual([])
+    expect(await difference('buildings_3d', 'buildings_3d_live')).toBe(0)
+    await sql`DROP TABLE was`
+  })
+
+  test('a table being served takes new columns at once and keeps its rows', async () => {
+    const rows = await count('coaster_tracks')
+    expect(rows).toBeGreaterThan(0)
+    const def = await definition('coaster_tracks_live')
+    await sql.unsafe(`CREATE OR REPLACE VIEW coaster_tracks_live AS SELECT l.*, 'x'::text AS extra FROM (${def}) l`)
+    await sql`SELECT ensure_stored_layer('coaster_tracks', 'wider')`
+    expect(await relkind('coaster_tracks')).toBe('r')
+    expect(Number((await sql`SELECT count(*) AS n FROM coaster_tracks WHERE extra IS NULL`)[0].n)).toBe(rows)
+    await sql`SELECT refresh_stored_layer('coaster_tracks')`
+    expect(Number((await sql`SELECT count(*) AS n FROM coaster_tracks WHERE extra = 'x'`)[0].n)).toBe(rows)
+    await sql`DROP VIEW coaster_tracks_live CASCADE`
+    await sql.unsafe(ddl)
+    await sql`SELECT refresh_stored_layer('coaster_tracks')`
+  })
+
+  test('columns added twice before the first rebuild are all there', async () => {
+    await sql.unsafe(`DROP TABLE woods; DROP VIEW woods_live;
+      CREATE VIEW woods AS SELECT 1::bigint AS fid, ST_SetSRID(ST_Point(0, 0), 4326) AS geom;
+      CREATE VIEW woods_live AS SELECT fid, 'a'::text AS first, geom FROM woods`)
+    await sql`SELECT ensure_stored_layer('woods', 'one')`
+    await sql.unsafe(`DROP VIEW woods_live;
+      CREATE VIEW woods_live AS SELECT 2::bigint AS fid, 1.5::real AS second, 'a'::text AS first, ST_SetSRID(ST_Point(0, 0), 4326) AS geom`)
+    await sql`SELECT ensure_stored_layer('woods', 'two')`
+    expect(await sql`SELECT fid::int, first, second FROM woods`).toEqual([{ fid: 1, first: null, second: null }] as any)
+    await sql`SELECT refresh_stored_layer('woods')`
+    expect(await sql`SELECT fid::int, first, second FROM woods`).toEqual([{ fid: 2, first: 'a', second: 1.5 }] as any)
+    expect(await relkind('woods_before')).toBeUndefined()
+  })
+
+  test('a materialized view never filled gives way to an empty table', async () => {
+    await sql.unsafe(`DROP TABLE buildings_3d;
+      CREATE MATERIALIZED VIEW buildings_3d AS SELECT fid, geom FROM (${await definition('buildings_3d_live')}) l WITH NO DATA`)
+    await sql.unsafe(ddl)
+    expect(await relkind('buildings_3d')).toBe('r')
+    expect(await count('buildings_3d')).toBe(0)
   })
 
   test('a database with no layer yet gets an empty table to serve', async () => {

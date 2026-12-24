@@ -476,7 +476,8 @@ and "Update Sidewalk Street Names" renames the sidewalks there, at most
 ### Raw roads (optional)
 
 `/tiles/osm_roads` serves raw OpenStreetMap ways and nodes to clients that build
-their own street geometry. An import with middle tables (`planet_osm_ways` and
+their own street geometry: roads, paths, railways, platforms, piers, kerbs and
+parking. An import with middle tables (`planet_osm_ways` and
 `planet_osm_nodes`) needs nothing more. Without them the endpoint answers `501`
 until you build a file of roads:
 
@@ -942,6 +943,23 @@ a deck height by the bridge's Wikidata item; adding the tag to OSM is better.
 A change to these tags reaches the decks on the next Build Bridge Decks, or
 through replication as below.
 
+Heights surveyed for a landmark come before all of these. Barrelman's own
+landmark dataset sends, with a bridge's model, the line of each roadway, path
+and track on it and its height about every 20 m, read from lidar, which is what
+the model is built round. "Import 3D landmarks" keeps them in `landmark_roadways`,
+and a deck on one is pinned to it every 20 m instead of to its `ele` nodes. A
+way is found by its OSM id, or, once OSM has renumbered it, by lying along the
+profile. Within 12 m of an end on the ground nothing is pinned, so the deck
+still meets the terrain there. An import that adds, changes or withdraws a
+profile queues the decks near it, and Update Bridge Decks rebuilds them. A
+dataset release imported before Barrelman read these is not read again until
+the next one: run "Import 3D landmarks (full)" once after upgrading.
+
+`bun run import/check-surveyed-decks.ts` compares the stored decks with those
+profiles, at every point of them, and exits with 1 where a deck stands more than
+0.5 m above or below its survey or 1 m beside it. It only reads. Run it once the
+decks near new surveys are rebuilt; name landmarks to compare only those.
+
 Mapterhorn keeps each terrain source's own vertical datum, so an `ele`, on
 EGM96, is converted to the datum of the terrain under it
 (`src/lib/bridge-decks/datum.ts`). In the conterminous US the terrain is USGS
@@ -1098,7 +1116,12 @@ indexes it, and renames it over the one being served, so the layer is readable
 throughout. A new database gets an empty table, which serves empty tiles until
 the first build. A database upgraded from a release that served one of these as
 a view or a materialized view keeps serving that until the first refresh
-replaces it. Changing a definition means bumping the version passed to
+replaces it. If the new definition has more columns, the old relation is
+renamed `<layer>_before` and a view called `<layer>` serves its rows with those
+columns empty, because Martin leaves out a source that lacks a property its
+configuration names. The API does not start this first refresh itself; run
+`scripts/refresh-view.sh <layer>` or let the next OSM Update do it. The refresh
+drops `<layer>_before`. Changing a definition means bumping the version passed to
 `ensure_stored_layer` beside it: the table built from the old one serves until
 the API has rebuilt it in the background.
 
