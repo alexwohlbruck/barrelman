@@ -17,7 +17,7 @@ import type { RtUrlEntry } from '../schema/gtfs'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import JSZip from 'jszip'
-import { SUBWAY_FEED_ID } from '../lib/subway-position'
+import { SUBWAY_FEED_ID, stopStatusName, type StopStatus } from '../lib/subway-position'
 
 // Decode through the live import binding at call time rather than destructuring
 // at load, so a test mock of `gtfs-realtime-bindings` applies even when this
@@ -53,6 +53,11 @@ export interface TransitVehicle {
   routeTextColor?: string
   routeShortName?: string
   routeType?: number
+  /** The stop the feed places the vehicle by (`{feedId}_{stopId}`), with `stopStatus`. */
+  stopId?: string
+  stopStatus?: StopStatus
+  /** Placed from its stop and predicted times rather than measured: the NYC subway, which has no GPS underground. */
+  estimated?: boolean
   /** Next stop ID from TripUpdate data (for arrival-time interpolation). */
   nextStopId?: string
   /** Predicted arrival at next stop (ISO timestamp from TripUpdate). */
@@ -727,6 +732,7 @@ async function fetchFeedVehicles(
         },
         bearing: position.bearing ?? undefined,
         speed: position.speed ?? undefined,
+        ...(vp.stopId ? { stopId: `${feed.feedId}_${vp.stopId}`, stopStatus: stopStatusName(vp.currentStatus) } : {}),
         timestamp: vp.timestamp
           ? (() => {
               const sec = toSeconds(vp.timestamp)
