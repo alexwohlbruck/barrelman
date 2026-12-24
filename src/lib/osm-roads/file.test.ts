@@ -152,14 +152,30 @@ describe('readEither', () => {
 })
 
 describe('which ways are roads', () => {
-  test('roads, mapped sidewalks and parking, not other paths', () => {
+  test('roads, paths and parking', () => {
     expect(roadReach({ highway: 'motorway_link' }, false)).toBe('fast')
     expect(roadReach({ highway: 'service' }, false)).toBe('near')
     expect(roadReach({ highway: 'footway', footway: 'sidewalk' }, false)).toBe('near')
-    expect(roadReach({ highway: 'footway' }, false)).toBeNull()
+    for (const highway of ['footway', 'path', 'pedestrian', 'steps', 'bridleway', 'track', 'cycleway']) {
+      expect(roadReach({ highway }, false)).toBe('near')
+    }
+    expect(roadReach({ highway: 'pedestrian', area: 'yes' }, true)).toBe('near')
+    expect(roadReach({ highway: 'construction', footway: 'sidewalk' }, false)).toBe('near')
+    expect(roadReach({ highway: 'proposed' }, false)).toBeNull()
+    expect(roadReach({ amenity: 'parking_space' }, true)).toBe('near')
     expect(roadReach({ amenity: 'parking' }, true)).toBe('near')
     expect(roadReach({ amenity: 'parking' }, false)).toBeNull()
     expect(roadReach({ 'area:highway': 'primary' }, true)).toBe('near')
+  })
+
+  test('kerbs, rails, platforms and piers, open or closed', () => {
+    for (const closed of [false, true]) {
+      for (const [key, value] of [
+        ['barrier', 'kerb'], ['railway', 'tram'], ['railway', 'platform'], ['public_transport', 'platform'], ['man_made', 'pier'],
+      ]) expect(roadReach({ [key]: value }, closed)).toBe('near')
+      expect(roadReach({ barrier: 'fence' }, closed)).toBeNull()
+      expect(roadReach({ railway: 'abandoned' }, closed)).toBeNull()
+    }
   })
 
   test('a closed road is a loop unless it says it is an area', () => {

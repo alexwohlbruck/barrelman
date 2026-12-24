@@ -49,12 +49,29 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     await way(11, ring, { building: 'yes' }, 'area')
     // Its bounding box covers the tile, but the road itself goes round it.
     await way(12, [[west - 0.1, south - 0.1], [west - 0.1, north + 0.1], [east + 0.1, north + 0.1]], { highway: 'primary' })
+    await way(13, ring, { highway: 'pedestrian', area: 'yes' }, 'area')
+    await way(14, northOf(-60), { highway: 'proposed' })
+    await way(20, northOf(-70), { railway: 'tram' })
+    await way(21, ring, { railway: 'platform' }, 'area')
+    await way(22, ring, { man_made: 'pier' }, 'area')
+    await way(23, ring, { barrier: 'kerb' }, 'area')
+    await way(24, northOf(-80), { barrier: 'kerb' })
+    await way(25, ring, { amenity: 'parking_space' }, 'area')
+    await way(26, northOf(-90), { public_transport: 'platform' })
+    await way(27, northOf(-90), { barrier: 'fence' })
+    await way(28, northOf(-90), { railway: 'abandoned' })
+    await way(29, northOf(400), { railway: 'rail' })
   })
   afterAll(() => sql.end())
 
   test('finds streets within the margin, and fast roads within the wider one', async () => {
     const { ways } = await read()
-    expect(ways.map((w) => w.id).sort((a, b) => a - b)).toEqual([1, 2, 4, 7, 8, 9])
+    expect(ways.map((w) => w.id).filter((id) => id <= 12).sort((a, b) => a - b)).toEqual([1, 2, 4, 6, 7, 8, 9])
+  })
+
+  test('finds plazas, rails, platforms, piers, kerbs and parking bays beside them', async () => {
+    const { ways } = await read()
+    expect(ways.map((w) => w.id).filter((id) => id > 12).sort((a, b) => a - b)).toEqual([13, 20, 21, 22, 23, 24, 25, 26])
   })
 
   test('returns whole ways, with their nodes as numbers and exact coordinates', async () => {

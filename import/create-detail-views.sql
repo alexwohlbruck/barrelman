@@ -33,16 +33,55 @@
 
 -- Records the definition's version and, on a database with no such layer yet,
 -- gives Martin an empty table to read until the first build.
+--
+-- Columns a new definition adds are added, empty, to what is already served:
+-- Martin leaves out a source whose table lacks a property its configuration
+-- names. A table takes them at once. A view or materialized view from before
+-- the layer was stored cannot, so it steps aside as `<layer>_before` and a view
+-- over it, with the empty columns, serves until the first refresh replaces both.
 CREATE OR REPLACE FUNCTION ensure_stored_layer(layer text, version text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
   live regclass := to_regclass(layer || '_live');
   nsp text := (SELECT quote_ident(n.nspname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = live);
+  name text := nsp || '.' || quote_ident(layer);
+  before text := nsp || '.' || quote_ident(layer || '_before');
+  served pg_class;
+  added text;
+  blank text;
 BEGIN
   EXECUTE format('COMMENT ON VIEW %s IS %L', live, version);
-  IF to_regclass(nsp || '.' || quote_ident(layer)) IS NULL THEN
-    EXECUTE format('CREATE TABLE %s.%I AS SELECT * FROM %s WITH NO DATA', nsp, layer, live);
+  SELECT * INTO served FROM pg_class WHERE oid = to_regclass(name);
+  -- One never filled raises when read, so there is nothing to keep.
+  IF served.relkind = 'm' AND NOT served.relispopulated THEN
+    EXECUTE format('DROP MATERIALIZED VIEW %s', name);
+    served := NULL;
   END IF;
+  IF served.oid IS NULL THEN
+    EXECUTE format('CREATE TABLE %s AS SELECT * FROM %s WITH NO DATA', name, live);
+    RETURN;
+  END IF;
+
+  SELECT string_agg(format('ADD COLUMN %I %s', a.attname, format_type(a.atttypid, a.atttypmod)), ', ' ORDER BY a.attnum)
+  INTO added FROM pg_attribute a
+  WHERE a.attrelid = live AND a.attnum > 0
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute t WHERE t.attrelid = served.oid AND t.attname = a.attname AND NOT t.attisdropped);
+  IF added IS NULL THEN RETURN; END IF;
+  IF served.relkind = 'r' THEN
+    EXECUTE format('ALTER TABLE %s %s', name, added);
+    RETURN;
+  END IF;
+
+  IF to_regclass(before) IS NULL THEN
+    EXECUTE format('ALTER TABLE %s RENAME TO %I', name, layer || '_before');
+  ELSE
+    EXECUTE format('DROP VIEW %s', name);
+  END IF;
+  SELECT string_agg(format(', NULL::%s AS %I', format_type(a.atttypid, a.atttypmod), a.attname), '' ORDER BY a.attnum)
+  INTO blank FROM pg_attribute a
+  WHERE a.attrelid = live AND a.attnum > 0
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute t WHERE t.attrelid = to_regclass(before) AND t.attname = a.attname AND NOT t.attisdropped);
+  EXECUTE format('CREATE VIEW %s AS SELECT b.*%s FROM %s b', name, blank, before);
 END
 $$;
 
@@ -57,6 +96,7 @@ DECLARE
   key text;
   next text;
   served regclass;
+  before regclass;
   n bigint;
 BEGIN
   IF live IS NULL THEN RAISE EXCEPTION '% is not a stored layer', layer; END IF;
@@ -79,6 +119,12 @@ BEGIN
                    (SELECT CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END
                     FROM pg_class WHERE oid = served),
                    served);
+  END IF;
+  before := to_regclass(nsp || '.' || quote_ident(layer || '_before'));
+  IF before IS NOT NULL THEN
+    EXECUTE format('DROP %s %s',
+                   (SELECT CASE relkind WHEN 'v' THEN 'VIEW' ELSE 'MATERIALIZED VIEW' END FROM pg_class WHERE oid = before),
+                   before);
   END IF;
   EXECUTE format('ALTER TABLE %s RENAME TO %I', next, layer);
   EXECUTE format('ALTER INDEX %s.%I RENAME TO %I', nsp, layer || '_next_' || key || '_idx', layer || '_' || key || '_idx');
@@ -537,6 +583,40 @@ WHERE geom_type IN ('line', 'area')
            AND tags->>'railway' IN ('rail', 'light_rail', 'tram', 'narrow_gauge', 'subway')
            AND COALESCE(tags->>'tunnel', 'no') = 'no'));
 SELECT ensure_stored_layer('object_lines', 'v1');
+
+-- Outdoor flights of steps with what a client needs to build them: the way or
+-- the area they are mapped as, and the tags that size them. The basemap draws
+-- the same ways but carries none of these. `width` is in metres where it was
+-- written so; the rest is text as mapped, except that `ramp` folds the kinds
+-- of ramp beside the steps into one value.
+DROP VIEW IF EXISTS stairs_live;
+CREATE VIEW stairs_live AS
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       geom,
+       CASE WHEN length(tags->>'step_count') < 5 THEN substring(tags->>'step_count' from '^[0-9]+$')::int END as step_count,
+       substring(tags->>'width' from '^([0-9]+(?:\.[0-9]+)?) *m?$')::real as width,
+       NULLIF(tags->>'incline', '') as incline,
+       NULLIF(tags->>'surface', '') as surface,
+       NULLIF(tags->>'handrail', '') as handrail,
+       NULLIF(tags->>'handrail:left', '') as handrail_left,
+       NULLIF(tags->>'handrail:right', '') as handrail_right,
+       CASE
+         WHEN tags->>'ramp:wheelchair' = 'yes' THEN 'wheelchair'
+         WHEN tags->>'ramp:stroller' = 'yes' THEN 'stroller'
+         WHEN tags->>'ramp:bicycle' = 'yes' THEN 'bicycle'
+         ELSE NULLIF(NULLIF(tags->>'ramp', ''), 'no')
+       END as ramp,
+       NULLIF(NULLIF(tags->>'conveying', ''), 'no') as conveying,
+       NULLIF(NULLIF(tags->>'bridge', ''), 'no') as bridge,
+       NULLIF(tags->>'layer', '') as layer,
+       NULLIF(tags->>'level', '') as level
+FROM geo_places
+WHERE geom_type IN ('line', 'area')
+  -- Containment, so the index on `tags` finds the few steps in a large table.
+  AND (tags @> '{"highway": "steps"}' OR (geom_type = 'area' AND tags @> '{"area:highway": "steps"}'))
+  AND COALESCE(tags->>'tunnel', 'no') = 'no'
+  AND COALESCE(tags->>'indoor', 'no') = 'no';
+SELECT ensure_stored_layer('stairs', 'v1');
 
 -- Areas and points a client plants with objects: solar arrays on the ground
 -- (rooftop ones have no roof height to stand on), flower beds, scrub, planted

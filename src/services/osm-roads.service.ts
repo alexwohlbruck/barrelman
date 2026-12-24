@@ -5,7 +5,7 @@ import { connection } from '../db'
 import { deckWithin, encodeDecks, type DeckKind, type TileDeck } from '../lib/osm-roads/decks'
 import { encodeRoadTile, type RoadNode, type RoadWay } from '../lib/osm-roads/format'
 import { RoadFile } from '../lib/osm-roads/file'
-import { FAST, MOTOR } from '../lib/osm-roads/select'
+import { FAST, MOTOR, PATHWAYS, RAILWAYS } from '../lib/osm-roads/select'
 import { roadNodeTags, roadWayTags, type RawTags } from '../lib/osm-roads/tags'
 
 /** The one zoom these tiles are cut at: about a kilometre across at mid latitudes. */
@@ -67,8 +67,9 @@ const UNDEFINED_TABLE = '42P01'
  * osm2pgsql's own middle tables: geo_places keeps neither node ids nor the tags
  * of nodes that are not places. Nothing here is derived by an import step.
  *
- * Each branch matches a partial index (highway lines, parking areas); the last
- * one, closed ways stored as areas, uses the plain spatial index.
+ * The first three branches match a partial index (highway lines, parking areas);
+ * the others, closed ways stored as areas and what is no road at all, use the
+ * plain spatial index.
  */
 export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connection): Promise<RoadRows> {
   const rows = await sql<{ kind: 'w' | 'n'; id: number; lat: number; lng: number; nodes: number[]; tags: RawTags }[]>`
@@ -80,7 +81,7 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
       SELECT g.osm_id FROM geo_places g, near
       WHERE g.geom && near.box AND ST_Intersects(g.geom, near.box) AND g.osm_type = 'W'
         AND g.geom_type = 'line' AND g.tags ? 'highway'
-        AND (g.tags->>'highway' = ANY(${MOTOR}) OR g.tags->>'highway' = 'cycleway'
+        AND (g.tags->>'highway' = ANY(${MOTOR}) OR g.tags->>'highway' = ANY(${PATHWAYS})
           OR g.tags->>'footway' IN ('sidewalk', 'crossing', 'traffic_island')
           OR g.tags->>'path' IN ('sidewalk', 'crossing')
           OR g.tags->>'cycleway' = 'crossing')
@@ -96,8 +97,14 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
       SELECT g.osm_id FROM geo_places g, near
       WHERE g.geom && near.box AND ST_Intersects(g.geom, near.box) AND g.osm_type = 'W'
         AND g.geom_type = 'area'
-        AND (g.tags ? 'area:highway'
+        AND (g.tags ? 'area:highway' OR g.tags->>'highway' = ANY(${PATHWAYS})
+          OR g.tags->>'amenity' = 'parking_space'
           OR (g.tags->>'highway' = ANY(${MOTOR}) AND COALESCE(g.tags->>'area', 'no') = 'no'))
+      UNION
+      SELECT g.osm_id FROM geo_places g, near
+      WHERE g.geom && near.box AND ST_Intersects(g.geom, near.box) AND g.osm_type = 'W'
+        AND (g.tags->>'railway' = ANY(${RAILWAYS}) OR g.tags->>'public_transport' = 'platform'
+          OR g.tags->>'man_made' = 'pier' OR g.tags->>'barrier' = 'kerb')
     ), ways AS MATERIALIZED (
       SELECT w.id, w.nodes, w.tags FROM found JOIN planet_osm_ways w ON w.id = found.osm_id
     ), refs AS (

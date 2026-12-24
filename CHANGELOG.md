@@ -14,6 +14,26 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * Bridge decks stand at surveyed heights where the landmark dataset has them. A bridge's model may come with the height of each roadway, path and track on it, read from lidar; "Import 3D landmarks" stores them, the decks on them are held to them ahead of OSM's `ele` tags and of any guess, and the decks near a new or changed survey are queued for "Update Bridge Decks". `import/check-surveyed-decks.ts` compares the stored decks with their surveys. Bridges without one, and landmark datasets that send none, are built as before.
 
+### Fixed
+
+* A stored map layer (`buildings_3d` and the rest of its kind) stays served when an upgrade gives it new columns. Martin leaves out a layer that lacks a property its configuration names, and the new columns were missing until the layer had been rebuilt. They are now added, empty, when the API starts. Where the layer is still a view or a materialized view from an earlier release, that serves as `<layer>_before` behind a view with the new columns until the layer's first refresh.
+
+## [0.10.87] - 2026-12-24
+
+### Added
+
+* **Steps.** A new `stairs` tile source gives outdoor flights of steps, z14–16, as lines or areas with their `step_count`, `width`, handrails, ramp and the rest, for clients that build them in 3D. It is asked for by name and is not in the `detail` bundle, so existing tiles are unchanged. An existing database fills the table in the background at the first start, or with "Refresh Detail Layer".
+
+### Changed
+
+* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
+
+## [0.10.86] - 2026-12-23
+
+### Changed
+
+* `cycling_tiles` colours a street down where it crosses a busier one. From z14 a way's `score` dips to what the crossing costs, from the busier street's speed, lanes and class. Traffic signals take 60 % of that off and an all-way stop 40 %. `way_score` and route scoring are unchanged.
+
 ## [0.10.85] - 2026-12-23
 
 ### Added
