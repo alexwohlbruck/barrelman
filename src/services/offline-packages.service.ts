@@ -9,9 +9,17 @@ import {
   type TimetablePackage,
 } from '../types/offline-package.types'
 import { ownString } from '../lib/csv'
-import { bboxCells, inBounds } from '../lib/offline/bbox'
+import { bboxCells, inBounds, round6 } from '../lib/offline/bbox'
 import { dedupePlaces, packagePlace, packageStop, SKIPPED_CATEGORY_PREFIXES, type PlaceRow, type StopRow } from '../lib/offline/places'
-import { buildStreetGraph, type StreetWay } from '../lib/offline/street-graph'
+import { buildStreetGraph, CAR_HIGHWAYS, MAJOR_HIGHWAYS, type StreetWay, type WayRestriction } from '../lib/offline/street-graph'
+import {
+  chunkLine,
+  CORRIDOR_CHUNK_M,
+  expandedBounds,
+  restrictionKind,
+  type CorridorParams,
+  type LngLat,
+} from '../lib/offline/corridor'
 import {
   addDays,
   createTimetableBuilder,
@@ -134,6 +142,67 @@ export function buildStreetsPackage(bounds: PackageBounds): Promise<StreetsPacka
       for (const way of found) if (!ways.has(way.id)) ways.set(way.id, way)
     }
     return buildStreetGraph([...ways.values()], { bounds })
+  })
+}
+
+// ── Driving corridor ──────────────────────────────────────────────────
+
+type WayRow = { id: string; tags: Record<string, string>; coords: [number, number][] }
+
+const highwayList = (values: readonly string[]) => sql.join(values.map(v => sql`${v}`), sql`, `)
+const carHighways = highwayList(CAR_HIGHWAYS)
+const majorHighways = highwayList(MAJOR_HIGHWAYS)
+const geography = (geometry: object) => sql`ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometry)}), 4326)::geography`
+
+function drivableWaysNear(bounds: PackageBounds, near: ReturnType<typeof sql>, radius: ReturnType<typeof sql>) {
+  return rows<WayRow>(sql`
+    SELECT id, tags, (ST_AsGeoJSON(geom, 7)::json)->'coordinates' AS coords
+    FROM geo_places
+    WHERE geom && ${envelope(bounds)} AND geom_type = 'line' AND tags ? 'highway'
+      AND GeometryType(geom) = 'LINESTRING' AND tags->>'highway' IN (${carHighways})
+      AND ST_DWithin(geom::geography, ${near}, ${radius})
+  `)
+}
+
+async function turnRestrictions(wayIds: Iterable<string>): Promise<WayRestriction[]> {
+  const [{ present }] = await rows<{ present: boolean }>(sql`SELECT to_regclass('turn_restrictions') IS NOT NULL AS present`)
+  if (!present) return []
+  const ids = [...wayIds].filter(id => id.startsWith('way/')).map(id => id.slice(4))
+  if (!ids.length) return []
+  const list = `{${ids.join(',')}}`
+  const found = await rows<{ restriction: string; fromWay: string; toWay: string }>(sql`
+    SELECT restriction, from_way::text AS "fromWay", to_way::text AS "toWay"
+    FROM turn_restrictions
+    WHERE from_way = ANY(${list}::bigint[]) AND to_way = ANY(${list}::bigint[])
+  `)
+  return found.flatMap(r => {
+    const kind = restrictionKind(r.restriction)
+    return kind === null ? [] : [{ fromWay: `way/${r.fromWay}`, toWay: `way/${r.toWay}`, kind }]
+  })
+}
+
+const corridorKey = ({ line, radius, majorRadius, destinationRadius }: CorridorParams) =>
+  `corridor:${Bun.hash(JSON.stringify(line)).toString(36)}:${radius}:${majorRadius}:${destinationRadius}`
+
+/** Every drivable way near a route and its destination, as a driving street graph with turn restrictions. */
+export function buildCorridorPackage(params: CorridorParams): Promise<StreetsPackage> {
+  return cached(corridorKey(params), async () => {
+    const { line, radius, majorRadius, destinationRadius } = params
+    const reach = sql`CASE WHEN tags->>'highway' IN (${majorHighways}) THEN ${majorRadius} ELSE ${radius} END`
+    const ways = new Map<string, StreetWay>()
+    const add = (found: WayRow[]) => { for (const way of found) if (!ways.has(way.id)) ways.set(way.id, way) }
+    for (const chunk of chunkLine(line, CORRIDOR_CHUNK_M)) {
+      add(await drivableWaysNear(expandedBounds(chunk, majorRadius), geography({ type: 'LineString', coordinates: chunk }), reach))
+    }
+    const destination: LngLat = line[line.length - 1]
+    add(await drivableWaysNear(
+      expandedBounds([destination], destinationRadius),
+      geography({ type: 'Point', coordinates: destination }),
+      sql`${destinationRadius}`,
+    ))
+    const restrictions = await turnRestrictions(ways.keys())
+    const bounds = expandedBounds(line, Math.max(majorRadius, destinationRadius)).map(round6) as PackageBounds
+    return buildStreetGraph([...ways.values()], { bounds, profile: 'driving', restrictions })
   })
 }
 

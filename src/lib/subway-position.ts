@@ -70,11 +70,22 @@ function bearing(lat1: number, lng1: number, lat2: number, lng2: number): number
   return (toDeg(Math.atan2(y, x)) + 360) % 360
 }
 
+/** GTFS-RT's VehicleStopStatus, by name. */
+export type StopStatus = 'INCOMING_AT' | 'STOPPED_AT' | 'IN_TRANSIT_TO'
+
+const STOP_STATUS: StopStatus[] = ['INCOMING_AT', 'STOPPED_AT', 'IN_TRANSIT_TO']
+
+/** A VehiclePosition's `currentStatus` by name; unset means in transit, as the spec defaults it. */
+export const stopStatusName = (code?: number | null): StopStatus => STOP_STATUS[code ?? 2] ?? 'IN_TRANSIT_TO'
+
 interface InterpolationResult {
   lat: number
   lng: number
   bearing: number
   speed: number
+  /** The stop the placement rests on: the one it is stopped at, or the one it is heading for. */
+  stopId: string
+  stopStatus: StopStatus
 }
 
 /** GTFS-RT VehicleStopStatus. */
@@ -104,11 +115,14 @@ function anchorPosition(
   const bearingTo = (to: StopPosition | undefined) =>
     to ? bearing(target.lat, target.lng, to.lat, to.lng) : 0
 
+  const status = stopStatusName(vehicle.currentStatus)
   const at = (): InterpolationResult => ({
     lat: target.lat,
     lng: target.lng,
     bearing: bearingTo(nextAfter ? stops.get(nextAfter.stopId) : undefined),
     speed: 0,
+    stopId: vehicle.stopId,
+    stopStatus: status,
   })
 
   if (vehicle.currentStatus === STOPPED_AT) return at()
@@ -139,6 +153,8 @@ function anchorPosition(
     lng: prev.lng + (target.lng - prev.lng) * t,
     bearing: bearing(prev.lat, prev.lng, target.lat, target.lng),
     speed: 0,
+    stopId: vehicle.stopId,
+    stopStatus: status,
   }
 }
 
@@ -156,7 +172,7 @@ function terminalPosition(
   const time = toSeconds(first?.arrival?.time ?? first?.departure?.time)
   if (!(time > nowSec && time - nowSec < TERMINAL_WINDOW_S)) return null
   const pos = stops.get(first.stopId)
-  return pos ? { lat: pos.lat, lng: pos.lng, bearing: 0, speed: 0 } : null
+  return pos ? { lat: pos.lat, lng: pos.lng, bearing: 0, speed: 0, stopId: first.stopId, stopStatus: 'STOPPED_AT' } : null
 }
 
 function interpolateTrip(
@@ -221,7 +237,7 @@ function interpolateTrip(
     )
   const speed = totalTime > 0 ? distM / totalTime : 0
 
-  return { lat, lng, bearing: brg, speed }
+  return { lat, lng, bearing: brg, speed, stopId: nextStop.id, stopStatus: 'IN_TRANSIT_TO' }
 }
 
 /** A stopped report this old means the train has left: MTA sends none on the long runs between express stops. */

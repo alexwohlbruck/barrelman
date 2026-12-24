@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test'
-import { STREET_EDGE_STRIDE, STREET_FLAGS } from '../../types/offline-package.types'
-import { buildStreetGraph, streetFlags, type StreetWay } from './street-graph'
+import {
+  MAXSPEED_SHIFT,
+  ROAD_CLASS,
+  ROAD_CLASS_SHIFT,
+  STREET_EDGE_STRIDE,
+  STREET_FLAGS,
+} from '../../types/offline-package.types'
+import { buildStreetGraph, carFlags, parseMaxspeed, streetFlags, type StreetWay } from './street-graph'
 
 const bounds: [number, number, number, number] = [-74, 40, -73, 41]
 
@@ -84,5 +90,91 @@ describe('streetFlags', () => {
     expect(streetFlags({ highway: 'trunk', sidewalk: 'both' })).toBe(FOOT | BUSY)
     expect(streetFlags({ highway: 'primary', 'cycleway:right': 'track' })).toBe(FOOT | BIKE | BIKE_LANE | BUSY)
     expect(streetFlags({ highway: 'motorway', foot: 'yes' })).toBe(0)
+  })
+})
+
+describe('carFlags', () => {
+  const { CAR, CAR_FORWARD_ONLY, CAR_BACKWARD_ONLY } = STREET_FLAGS
+  const road = (roadClass: number, maxspeed = 0) => (roadClass << ROAD_CLASS_SHIFT) | (maxspeed << MAXSPEED_SHIFT)
+
+  it('reads one-ways, roundabouts and motorways', () => {
+    expect(carFlags({ highway: 'residential' })).toBe(CAR | road(ROAD_CLASS.RESIDENTIAL))
+    expect(carFlags({ highway: 'residential', oneway: 'yes' })).toBe(CAR | CAR_FORWARD_ONLY | road(ROAD_CLASS.RESIDENTIAL))
+    expect(carFlags({ highway: 'residential', oneway: '-1' })).toBe(CAR | CAR_BACKWARD_ONLY | road(ROAD_CLASS.RESIDENTIAL))
+    expect(carFlags({ highway: 'primary', junction: 'roundabout' })).toBe(CAR | CAR_FORWARD_ONLY | road(ROAD_CLASS.PRIMARY))
+    expect(carFlags({ highway: 'motorway' })).toBe(CAR | CAR_FORWARD_ONLY | road(ROAD_CLASS.MOTORWAY))
+    expect(carFlags({ highway: 'motorway', oneway: 'no' })).toBe(CAR | road(ROAD_CLASS.MOTORWAY))
+    expect(carFlags({ highway: 'tertiary', oneway: 'yes', 'oneway:motor_vehicle': 'no' })).toBe(CAR | road(ROAD_CLASS.TERTIARY))
+    expect(carFlags({ highway: 'trunk_link' })).toBe(CAR | road(ROAD_CLASS.LINK))
+  })
+
+  it('leaves out ways cars may not use', () => {
+    const excluded: Record<string, string>[] = [
+      { highway: 'footway' },
+      { highway: 'cycleway' },
+      { highway: 'track' },
+      { highway: 'steps' },
+      { highway: 'residential', access: 'private' },
+      { highway: 'residential', motor_vehicle: 'no' },
+      { highway: 'residential', motorcar: 'private' },
+      { highway: 'service', service: 'driveway' },
+      { highway: 'service', service: 'parking_aisle' },
+      { highway: 'pedestrian', area: 'yes' },
+    ]
+    for (const tags of excluded) expect(carFlags(tags)).toBe(0)
+    expect(carFlags({ highway: 'residential', access: 'no', motorcar: 'yes' })).toBe(CAR | road(ROAD_CLASS.RESIDENTIAL))
+    expect(carFlags({ highway: 'service', service: 'alley' })).toBe(CAR | road(ROAD_CLASS.SERVICE))
+  })
+
+  it('stores maxspeed in km/h', () => {
+    expect(carFlags({ highway: 'secondary', maxspeed: '35 mph' })).toBe(CAR | road(ROAD_CLASS.SECONDARY, 56))
+    expect(parseMaxspeed('50')).toBe(50)
+    expect(parseMaxspeed('50 km/h')).toBe(50)
+    expect(parseMaxspeed('30 mph')).toBe(48)
+    expect(parseMaxspeed('none')).toBe(0)
+    expect(parseMaxspeed('signals')).toBe(0)
+    expect(parseMaxspeed('US:urban')).toBe(0)
+    expect(parseMaxspeed('400')).toBe(255)
+    expect(parseMaxspeed(undefined)).toBe(0)
+  })
+})
+
+describe('buildStreetGraph for driving', () => {
+  // Main St runs east to a junction and continues as way/12; Side St leaves
+  // the junction north. A footway and a driveway hang off it.
+  const ways: StreetWay[] = [
+    { id: 'way/10', tags: { highway: 'secondary', name: 'Main St', maxspeed: '35 mph' }, coords: [[-73.5, 40.5], [-73.499, 40.5]] },
+    { id: 'way/12', tags: { highway: 'secondary', name: 'Main St' }, coords: [[-73.499, 40.5], [-73.498, 40.5]] },
+    { id: 'way/11', tags: { highway: 'residential', name: 'Side St', oneway: 'yes' }, coords: [[-73.499, 40.5], [-73.499, 40.501]] },
+    { id: 'way/13', tags: { highway: 'footway' }, coords: [[-73.498, 40.5], [-73.498, 40.499]] },
+    { id: 'way/14', tags: { highway: 'service', service: 'driveway' }, coords: [[-73.5, 40.5], [-73.5, 40.501]] },
+  ]
+  const pkg = buildStreetGraph(ways, {
+    bounds,
+    profile: 'driving',
+    restrictions: [
+      { fromWay: 'way/10', toWay: 'way/11', kind: 0 },
+      { fromWay: 'way/10', toWay: 'way/99', kind: 0 },
+      { fromWay: 'way/11', toWay: 'way/14', kind: 1 },
+    ],
+  })
+  const { edges } = decode(pkg)
+
+  it('keeps only drivable ways, with car flags', () => {
+    expect(pkg.profile).toBe('driving')
+    expect(edges.map(e => e.name)).toEqual(['Main St', 'Main St', 'Side St'])
+    expect(edges.every(e => e.flags & STREET_FLAGS.CAR)).toBe(true)
+    expect(edges[0].flags >> MAXSPEED_SHIFT).toBe(56)
+    expect(edges[2].flags & STREET_FLAGS.CAR_FORWARD_ONLY).toBeTruthy()
+  })
+
+  it('maps a restriction to the edges meeting at the shared node', () => {
+    expect(pkg.restrictions).toEqual([0, 2, 0])
+  })
+
+  it('leaves walk and bike packages without driving fields', () => {
+    const walk = buildStreetGraph(ways, { bounds, restrictions: [{ fromWay: 'way/10', toWay: 'way/11', kind: 0 }] })
+    expect('profile' in walk).toBe(false)
+    expect('restrictions' in walk).toBe(false)
   })
 })

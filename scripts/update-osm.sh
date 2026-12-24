@@ -525,6 +525,14 @@ PBF_MTIME_BEFORE=$(docker exec barrelman-db stat -c %Y "$PBF_FILE" 2>/dev/null |
 # then resolves to no geometry, so the update quietly deletes real roads
 # instead of failing. It must stay in step with OSM2PGSQL_FLAT_NODES in
 # import-osm.sh — both read the same variable so they cannot drift.
+# An append writes only to tables the import created; a database imported
+# before the style gained turn_restrictions gets it empty, filled on re-import.
+db_exec barrelman-db psql "$DB_URL" -c "
+CREATE TABLE IF NOT EXISTS turn_restrictions (
+  relation_id int8 NOT NULL, restriction text NOT NULL,
+  from_way int8 NOT NULL, via_node int8 NOT NULL, to_way int8 NOT NULL);
+CREATE INDEX IF NOT EXISTS turn_restrictions_relation_id_idx ON turn_restrictions (relation_id);"
+
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] [1/8] Applying OSM diffs (database + extract)..."
 db_exec \
   -e OSM_DIFF_FILE="$DIFF_FILE" \

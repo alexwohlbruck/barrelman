@@ -1,5 +1,10 @@
 import {
+  MAXSPEED_MASK,
+  MAXSPEED_SHIFT,
   OFFLINE_PACKAGE_VERSION,
+  ROAD_CLASS,
+  ROAD_CLASS_SHIFT,
+  STREET_EDGE_STRIDE,
   STREET_FLAGS,
   type PackageBounds,
   type StreetsPackage,
@@ -74,21 +79,89 @@ export function streetFlags(tags: Record<string, string>): number {
   return flags & (STREET_FLAGS.FOOT | STREET_FLAGS.BIKE) ? flags : 0
 }
 
+const ROAD_CLASS_BY_HIGHWAY: Record<string, number> = {
+  motorway: ROAD_CLASS.MOTORWAY,
+  trunk: ROAD_CLASS.TRUNK,
+  primary: ROAD_CLASS.PRIMARY,
+  secondary: ROAD_CLASS.SECONDARY,
+  tertiary: ROAD_CLASS.TERTIARY,
+  unclassified: ROAD_CLASS.UNCLASSIFIED,
+  residential: ROAD_CLASS.RESIDENTIAL,
+  living_street: ROAD_CLASS.LIVING_STREET,
+  service: ROAD_CLASS.SERVICE,
+  motorway_link: ROAD_CLASS.LINK,
+  trunk_link: ROAD_CLASS.LINK,
+  primary_link: ROAD_CLASS.LINK,
+  secondary_link: ROAD_CLASS.LINK,
+  tertiary_link: ROAD_CLASS.LINK,
+  road: ROAD_CLASS.OTHER,
+}
+export const CAR_HIGHWAYS: readonly string[] = Object.keys(ROAD_CLASS_BY_HIGHWAY)
+export const MAJOR_HIGHWAYS: readonly string[] = [
+  'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
+  'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
+]
+const CAR_DENY = new Set(['no', 'private'])
+const NOT_THROUGH_SERVICE = new Set(['driveway', 'parking_aisle', 'drive-through'])
+const KMH_PER_UNIT: Record<string, number> = { 'km/h': 1, kmh: 1, kph: 1, mph: 1.609344, knots: 1.852 }
+
+/** `maxspeed` in whole km/h, or 0 when missing, symbolic (`none`, `signals`, `US:urban`) or unparseable. */
+export function parseMaxspeed(raw: string | undefined): number {
+  const match = raw?.trim().match(/^(\d+(?:\.\d+)?)\s*(km\/h|kmh|kph|mph|knots)?$/)
+  if (!match) return 0
+  return Math.min(MAXSPEED_MASK, Math.round(Number(match[1]) * KMH_PER_UNIT[match[2] ?? 'km/h']))
+}
+
+/** Whether and how cars may drive a way: `CAR`, its one-way bits, road class and `maxspeed`. */
+export function carFlags(tags: Record<string, string>): number {
+  const highway = tags.highway
+  const roadClass = highway === undefined ? undefined : ROAD_CLASS_BY_HIGHWAY[highway]
+  if (roadClass === undefined || tags.area === 'yes') return 0
+  if (tags.service !== undefined && NOT_THROUGH_SERVICE.has(tags.service)) return 0
+  const access = tags.motorcar ?? tags.motor_vehicle ?? tags.vehicle ?? tags.access
+  if (access !== undefined && CAR_DENY.has(access)) return 0
+
+  const oneway = tags['oneway:motorcar'] ?? tags['oneway:motor_vehicle'] ?? tags.oneway
+  if (oneway === 'reversible' || oneway === 'alternating') return 0
+  let flags = STREET_FLAGS.CAR
+  if (oneway === 'yes' || oneway === 'true' || oneway === '1') flags |= STREET_FLAGS.CAR_FORWARD_ONLY
+  else if (oneway === '-1' || oneway === 'reverse') flags |= STREET_FLAGS.CAR_BACKWARD_ONLY
+  else if (oneway === undefined && (tags.junction === 'roundabout' || tags.junction === 'circular'
+    || highway === 'motorway' || highway === 'motorway_link')) {
+    flags |= STREET_FLAGS.CAR_FORWARD_ONLY
+  }
+  return flags | (roadClass << ROAD_CLASS_SHIFT) | (parseMaxspeed(tags.maxspeed) << MAXSPEED_SHIFT)
+}
+
+/** A turn restriction between two OSM ways (`way/123`), at the node they share. */
+export interface WayRestriction {
+  fromWay: string
+  toWay: string
+  kind: 0 | 1
+}
+
 const E7 = 1e7
 const keyOf = ([lng, lat]: [number, number]) => `${Math.round(lng * E7)},${Math.round(lat * E7)}`
 const toE6 = (v: number) => Math.round(v * 1e6)
 
 /**
- * A walk and bike graph from OSM ways. Ways meet where they share a vertex, as
- * OSM ways do at junctions; a bridge over a street shares none, so it stays
- * unconnected.
+ * A walk and bike graph from OSM ways, or a driving one with `profile:
+ * 'driving'`. Ways meet where they share a vertex, as OSM ways do at junctions;
+ * a bridge over a street shares none, so it stays unconnected.
  */
 export function buildStreetGraph(
   ways: StreetWay[],
-  options: { bounds: PackageBounds; generatedAt?: string },
+  options: {
+    bounds: PackageBounds
+    generatedAt?: string
+    profile?: 'driving'
+    restrictions?: WayRestriction[]
+  },
 ): StreetsPackage {
+  const driving = options.profile === 'driving'
+  const flagsOf = driving ? carFlags : streetFlags
   const usable = ways
-    .map(way => ({ way, flags: streetFlags(way.tags) }))
+    .map(way => ({ way, flags: flagsOf(way.tags) }))
     .filter(({ way, flags }) => flags && way.coords.length >= 2)
 
   const uses = new Map<string, number>()
@@ -117,6 +190,7 @@ export function buildStreetGraph(
   const nameIndex = new Map<string, number>()
   const edges: number[] = []
   const shapes: number[] = []
+  const edgesOfWay = new Map<string, number[]>()
 
   for (const { way, flags } of usable) {
     const name = way.tags.name
@@ -137,6 +211,12 @@ export function buildStreetGraph(
       const to = nodeFor(segment[segment.length - 1])
       if (from !== to || segment.length > 2) {
         const inner = segment.slice(1, -1)
+        if (driving) {
+          const list = edgesOfWay.get(way.id)
+          const edge = edges.length / STREET_EDGE_STRIDE
+          if (list) list.push(edge)
+          else edgesOfWay.set(way.id, [edge])
+        }
         edges.push(from, to, Math.max(1, Math.round(length * 10)), flags, nameRef, inner.length)
         let prev = [toE6(segment[0][0]), toE6(segment[0][1])]
         for (const c of inner) {
@@ -168,5 +248,35 @@ export function buildStreetGraph(
     edges,
     shapes,
     names,
+    ...(driving && {
+      profile: 'driving' as const,
+      restrictions: restrictionRecords(options.restrictions ?? [], edges, edgesOfWay),
+    }),
   }
+}
+
+/** Each restriction as `[fromEdge, toEdge, kind]` for every pair of its ways' edges that share a node. */
+function restrictionRecords(
+  restrictions: WayRestriction[],
+  edges: number[],
+  edgesOfWay: Map<string, number[]>,
+): number[] {
+  const ends = (edge: number) => [edges[edge * STREET_EDGE_STRIDE], edges[edge * STREET_EDGE_STRIDE + 1]]
+  const records: number[] = []
+  const seen = new Set<string>()
+  for (const { fromWay, toWay, kind } of restrictions) {
+    if (fromWay === toWay) continue
+    for (const from of edgesOfWay.get(fromWay) ?? []) {
+      const [a, b] = ends(from)
+      for (const to of edgesOfWay.get(toWay) ?? []) {
+        const [c, d] = ends(to)
+        const key = `${from},${to},${kind}`
+        if ((a === c || a === d || b === c || b === d) && !seen.has(key)) {
+          seen.add(key)
+          records.push(from, to, kind)
+        }
+      }
+    }
+  }
+  return records
 }

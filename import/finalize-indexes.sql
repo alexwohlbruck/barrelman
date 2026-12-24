@@ -72,3 +72,10 @@ CREATE INDEX IF NOT EXISTS bicycle_ways_geom_idx ON bicycle_ways USING GIST(geom
 CREATE INDEX IF NOT EXISTS bicycle_ways_infra_type_idx ON bicycle_ways(infra_type);
 CREATE INDEX IF NOT EXISTS bicycle_routes_geom_idx ON bicycle_routes USING GIST(geom);
 CREATE INDEX IF NOT EXISTS bicycle_routes_network_idx ON bicycle_routes(network);
+
+-- ── Turn restrictions (read by /route/corridor) ─────────────────────────
+DO $$ BEGIN
+  IF to_regclass('turn_restrictions') IS NOT NULL THEN
+    CREATE INDEX IF NOT EXISTS turn_restrictions_from_way_idx ON turn_restrictions(from_way);
+  END IF;
+END $$;
