@@ -65,9 +65,10 @@ export const BACKUP_TABLES = [
   // person's correction, and no import brings them back.
   'place_provider_matches',
 
-  // Landmark placements and which release each source last imported.
+  // Landmark placements, surveyed bridge roadways, and which release each source last imported.
   'landmark_models',
   'landmarks',
+  'landmark_roadways',
   'landmark_sources',
 ] as const
 

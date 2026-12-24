@@ -205,7 +205,7 @@ psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW campus_labels;"
 echo "[$(date '+%H:%M:%S')] Splitting Indigenous lands into parcels..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW aboriginal_lands;"
 echo "[$(date '+%H:%M:%S')] Storing the detail layers..."
-for layer in street_trees parking_areas object_lines object_areas tree_rows woods \
+for layer in street_trees parking_areas object_lines stairs object_areas tree_rows woods \
              golf_features ski_features sport_tracks coaster_tracks; do
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('$layer');"
 done

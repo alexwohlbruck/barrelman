@@ -14,13 +14,29 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * `buildings_3d` tiles say how a roof is built, after OpenStreetMap's Simple 3D Buildings scheme: `roof_shape`, `roof_height`, `roof_angle`, `roof_direction`, `roof_across` and `eaves_height`, `top_height` and `base_height` where the mapped value differs from `render_height` (feet, decimal commas, storeys under the roof), `material` and `roof_material`, `part` for columns, steps, balconies and free-standing roofs, `underground`, and `roof_ring`, the whole outline of a pitched building that a tile edge cuts. A building that maps none of these carries none of them, and every field served before is unchanged. The table is rebuilt in the background on the first start after upgrading and the old one serves until then. Where `buildings_3d` is still a materialized view it keeps serving too, without the new fields, until `scripts/refresh-view.sh buildings_3d` or an OSM Update replaces it. Where the disk has no room for that second copy, `scripts/add-building-roofs.sh` puts the new fields in a small table beside the old layer instead. Add the new properties to `martin-config.yaml` only after the upgraded API has started once, then restart Martin: it leaves out a layer that lacks a property its configuration names.
 
+## [0.10.88] - 2026-12-24
+
+### Added
+
+* Bridge decks stand at surveyed heights where the landmark dataset has them. A bridge's model may come with the height of each roadway, path and track on it, read from lidar; "Import 3D landmarks" stores them, the decks on them are held to them ahead of OSM's `ele` tags and of any guess, and the decks near a new or changed survey are queued for "Update Bridge Decks". `import/check-surveyed-decks.ts` compares the stored decks with their surveys. Bridges without one, and landmark datasets that send none, are built as before.
+
 ### Changed
 
-* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
+* Raw road tiles (`/tiles/osm_roads`) also carry paths, tracks, steps, railways, tram lines, platforms, piers, kerbs and single parking spaces, with the tags that shape them (`gauge`, `kerb:*`, `handrail`, `step_count` and others). The format is unchanged. A server that answers from a file of roads serves what that file was built with until it is built again with `scripts/build-osm-roads.ts`.
 
 ### Fixed
 
 * A stored map layer (`buildings_3d` and the rest of its kind) stays served when an upgrade gives it new columns. Martin leaves out a layer that lacks a property its configuration names, and the new columns were missing until the layer had been rebuilt. They are now added, empty, when the API starts. Where the layer is still a view or a materialized view from an earlier release, that serves as `<layer>_before` behind a view with the new columns until the layer's first refresh.
+
+## [0.10.87] - 2026-12-24
+
+### Added
+
+* **Steps.** A new `stairs` tile source gives outdoor flights of steps, z14–16, as lines or areas with their `step_count`, `width`, handrails, ramp and the rest, for clients that build them in 3D. It is asked for by name and is not in the `detail` bundle, so existing tiles are unchanged. An existing database fills the table in the background at the first start, or with "Refresh Detail Layer".
+
+### Changed
+
+* The `Caddyfile` turns HTTP/3 off. When a map asked for many tiles at once, HTTP/3 downloads stalled together for one to three seconds; HTTP/2 downloads did not. A `Caddyfile` of your own needs `servers { protocols h1 h2 }` in its global block.
 
 ## [0.10.86] - 2026-12-23
 

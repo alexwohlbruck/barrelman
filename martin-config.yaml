@@ -663,6 +663,35 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    # Outdoor steps, from `stairs` (see import/create-detail-views.sql). Finer
+    # than the usual 4096, since a z14 tile is what a client builds them from
+    # and a step is 30 cm deep.
+    stairs:
+      schema: public
+      table: stairs
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        step_count: step_count
+        width: width
+        incline: incline
+        surface: surface
+        handrail: handrail
+        handrail_left: handrail_left
+        handrail_right: handrail_right
+        ramp: ramp
+        conveying: conveying
+        bridge: bridge
+        layer: layer
+        level: level
+      extent: 8192
+      buffer: 128
+      clip_geom: true
+
     # Indoor maps, from `indoor_features` (see import/create-indoor-views.sql),
     # served together as the `indoor` bundle. Venues come in a zoom early so a
     # client knows a floor plan is there before it draws one.
