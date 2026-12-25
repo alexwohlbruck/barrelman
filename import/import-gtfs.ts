@@ -46,6 +46,7 @@ import { rtEgressProxy } from '../src/services/rt-url-selection'
 import { columnValues, selectRealtime } from './select-realtime'
 import { measureRtNormalize } from './measure-rt-normalize'
 import JSZip from 'jszip'
+import { lastDayNotOver, serviceDaysOfFile, serviceDaysOfZip } from '../src/lib/gtfs-service-days'
 import { applyPortolanStopNames } from '../src/lib/portolan/stop-names'
 
 // ── CLI args ────────────────────────────────────────────────────────
@@ -127,11 +128,6 @@ async function alignTripIds(
   return out
 }
 
-/**
- * A feed's static zip from the agency, or Transitland's archived copy of its
- * latest version when the agency's server fails. A feed left on its last zip
- * keeps serving that timetable after it runs out.
- */
 /** The zip a URL names, where `archive.zip#inner.zip` is a feed packed inside another zip (SEPTA). */
 async function staticFromResponse(response: Response, url: string): Promise<ArrayBuffer | null> {
   const buffer = await response.arrayBuffer()
@@ -157,22 +153,41 @@ async function fetchStatic(url: string): Promise<Response> {
   }
 }
 
+/** The last day a downloaded zip runs; undefined when it can't be read, which the import reports. */
+const lastDayOf = async (zip: ArrayBuffer) => (await serviceDaysOfZip(zip).catch(() => undefined))?.last ?? undefined
+
+/**
+ * A feed's static zip from the agency, or Transitland's archived copy of its
+ * latest version when the agency's server fails or hands out a timetable that
+ * is over. A feed left on its last zip keeps serving that timetable after it
+ * runs out.
+ */
 async function downloadStatic(feed: { url: string; onestopId?: string }): Promise<ArrayBuffer | null> {
+  let ended: { zip: ArrayBuffer; last: string } | null = null
   try {
     const response = await fetchStatic(feed.url)
-    if (response.ok) return await staticFromResponse(response, feed.url)
-    console.error(`  ✗ Download failed: ${response.status}`)
+    if (response.ok) {
+      const zip = await staticFromResponse(response, feed.url)
+      const last = zip && await lastDayOf(zip)
+      if (!zip || !last || last >= lastDayNotOver()) return zip
+      console.log(`  ⚠ The agency's file ended on ${last}`)
+      ended = { zip, last }
+    } else {
+      console.error(`  ✗ Download failed: ${response.status}`)
+    }
   } catch (err) {
     console.error(`  ✗ Download failed: ${err instanceof Error ? err.message : err}`)
   }
-  if (!feed.onestopId) return null
+  if (!feed.onestopId) return ended?.zip ?? null
   const archived = await fetch(
     `https://transit.land/api/v2/rest/feeds/${encodeURIComponent(feed.onestopId)}/download_latest_feed_version?apikey=${apiKey}`,
     { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) },
   ).catch(() => null)
-  if (!archived?.ok) return null
+  if (!archived?.ok) return ended?.zip ?? null
+  const copy = await archived.arrayBuffer().catch(() => null)
+  if (!copy || (ended && !((await lastDayOf(copy) ?? '') > ended.last))) return ended?.zip ?? null
   console.log("  ↻ Using Transitland's copy of the latest version")
-  return archived.arrayBuffer()
+  return copy
 }
 
 /** Downloads of alternate static feeds, shared by every feed of one operator. */
@@ -602,8 +617,12 @@ async function main() {
 
   // Only now is a feed's zip finished, so a run that dies earlier leaves the
   // old sha in place and the next drift check imports the feed again.
+  // Its calendar goes on record with it, so a file replaced later is noticed.
   for (const feed of imported) {
-    if (feed.version) await recordFeedVersion(feed.feedId, feed.version)
+    if (!feed.version) continue
+    const zip = join(outputDir, `${feed.feedId.replace(/[^a-zA-Z0-9_-]/g, '_')}.zip`)
+    const servicePrint = await serviceDaysOfFile(zip).then(days => days.print, () => null)
+    await recordFeedVersion(feed.feedId, { ...feed.version, servicePrint })
   }
 
   // Step 5: Generate MOTIS config with GTFS-RT feeds

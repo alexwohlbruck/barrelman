@@ -1,13 +1,60 @@
 /**
- * Which imported GTFS feeds have a newer version upstream, worked out from the
- * sha each was last imported at and the one Transitland holds now.
+ * Which imported GTFS feeds have to be fetched again: those with a newer
+ * version upstream, by the sha each was last imported at, and those whose file
+ * is not what that sha says it is.
  */
+import type { ServiceDays } from './gtfs-service-days'
 
 export interface WatchedFeed {
   feedId: string
   onestopId: string
   region: string | null
   sha: string | null
+  /** The calendar the import left in the feed's zip; null when it was imported before that was recorded. */
+  servicePrint?: string | null
+  importedAt?: Date | string | null
+}
+
+/** Why a feed whose version looks current is fetched again all the same. */
+export type StaleReason = 'ended' | 'altered' | 'behind'
+
+/** An ended feed that has just been fetched is left alone this long: its agency has published nothing newer. */
+const RETRY_ENDED_MS = 7 * 86_400_000
+/** How much sooner than its upstream version a file may end, for differences in how the last day is counted. */
+const BEHIND_DAYS = 7
+
+/**
+ * Whether the zip on disk contradicts the version on record.
+ *
+ * - `altered`: its calendar is not the one the import left there, so something
+ *   else has written the file since.
+ * - `ended`: its last running day is over.
+ * - `behind`: it ends well before the version it is recorded as. Only asked of
+ *   a feed whose calendar was never recorded; after that, `altered` knows.
+ *
+ * `upstreamLast` is the last day of Transitland's current version, if known.
+ */
+export function staleReason(
+  feed: WatchedFeed,
+  file: ServiceDays,
+  upstreamLast: string | undefined,
+  /** The earliest last day that is not over yet, `YYYY-MM-DD`. */
+  today: string,
+  now = Date.now(),
+): StaleReason | null {
+  if (feed.servicePrint && feed.servicePrint !== file.print) return 'altered'
+  if (!file.last) return null
+  if (file.last < today) {
+    // Upstream has ended too, and is watched for a new version anyway.
+    if (upstreamLast && upstreamLast < today) return null
+    const justFetched = feed.servicePrint && feed.importedAt && now - new Date(feed.importedAt).getTime() < RETRY_ENDED_MS
+    return justFetched ? null : 'ended'
+  }
+  if (!feed.servicePrint && upstreamLast) {
+    const allowed = new Date(Date.parse(upstreamLast) - BEHIND_DAYS * 86_400_000).toISOString().slice(0, 10)
+    if (file.last < allowed) return 'behind'
+  }
+  return null
 }
 
 export interface FeedDrift {
