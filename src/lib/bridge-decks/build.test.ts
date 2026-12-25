@@ -505,6 +505,13 @@ describe('Dem', () => {
       for (const m of [260, 500, 740]) expect(deck.heights[Math.round(m / STEP)]).toBeCloseTo(220, 0)
     })
 
+    it('a track keeps its survey to its end, as it climbs far too little to come down', async () => {
+      const track: Way = { ...surveyed(1, 0, 1000, 220, [12, 988]), kind: 'rail' }
+      const deck = of(await buildDecks(input({ ways: [track], onGround: new Set([key(east(0)), key(east(1000))]) }), ground(200)), 1)
+      expect(deck.heights[4]).toBeCloseTo(220, 1)
+      expect(deck.grounded).toEqual([false, false])
+    })
+
     it('a deck surveyed high over a gully keeps its survey, where the road beyond is soon at its height', async () => {
       const bank = { async load() {}, at: ([x]: Point) => (x > east(1030)[0] || x < east(-30)[0] ? 220 : 200) }
       const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 1000, 220, [12, 988])], onGround: new Set([key(east(0)), key(east(1000))]) }), bank), 1)

@@ -1353,8 +1353,9 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     return Math.max(s.g[k], s.lands[end]?.height ?? -Infinity, without.get(same(s))?.[k] ?? -Infinity)
   }
   // Where a survey ends high over a road mapped on the ground, a bridge is missing from the map or a bank from the
-  // terrain. The deck comes down to that road by itself, or the road would hang there with nothing under it.
-  const high = solved.flatMap(s => [0, 1].flatMap(end => {
+  // terrain. The deck comes down to that road by itself, or the road would hang there with nothing under it. Not so a
+  // track, which climbs far too little for that: its bridge would leave its model all along.
+  const high = solved.filter(s => s.chain.kind !== 'rail').flatMap(s => [0, 1].flatMap(end => {
     const own = s.pins.filter(p => p.surveyed)
     const pin = end ? own[own.length - 1] : own[0]
     const at = key(s.ends[end])
