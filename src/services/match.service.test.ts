@@ -251,7 +251,7 @@ describe('matchTrace', () => {
     process.env.GRAPHHOPPER_TIMEOUT_MS = '50'
     try {
       const { fetchFn, calls } = fakeGraphHopper()
-      const slots = createSlots(1, 1)
+      const slots = createSlots(1)
       let finish = () => {}
       const slow = new Promise<void>((resolve) => (finish = resolve))
       const stuck: FetchFn = async (url, init) => {

@@ -16,7 +16,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
-* **`POST /match` can no longer fill GraphHopper's cores.** GraphHopper has no time limit for map matching and goes on with a trace after the caller has given up, for hours where two neighbouring points have no way between them. Each search inside the matcher now stops after 3000 visited nodes and the stretch is routed instead, at most `MATCH_CONCURRENCY` calls (6) run at once and `MATCH_CONCURRENCY_PER_CLIENT` (4) for one client, counted until GraphHopper has really finished, and a trace may be at most 5000 km long.
+* **`POST /match` can no longer fill GraphHopper's cores.** GraphHopper has no time limit for map matching and goes on with a trace after the caller has given up, for hours where two neighbouring points have no way between them. Each search inside the matcher now stops after 3000 visited nodes and the stretch is routed instead, at most `MATCH_CONCURRENCY` calls (6) run at once, counted until GraphHopper has really finished, with clients taking turns when all are busy, and a trace may be at most 5000 km long.
 
 ## [0.10.89] - 2026-12-24
 

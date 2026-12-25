@@ -84,11 +84,8 @@ const MATCH_CHUNK_TIMEOUT_MS = 10_000
 const MATCH_MAX_VISITED_NODES = 3000
 /** A call GraphHopper has not answered by now gives its slot back all the same. */
 const MATCH_ABANDON_MS = 5 * 60_000
-/** /match calls GraphHopper works on at once, for everyone and for one client. */
-const matchSlots = createSlots(
-  Math.max(1, envNumber('MATCH_CONCURRENCY', 6)),
-  Math.max(1, envNumber('MATCH_CONCURRENCY_PER_CLIENT', 4)),
-)
+/** /match calls GraphHopper works on at once. */
+const matchSlots = createSlots(Math.max(1, envNumber('MATCH_CONCURRENCY', 6)))
 /** Routed fallback for a failed chunk keeps points at least this far apart. */
 const FALLBACK_MIN_SPACING_METERS = 30
 
@@ -114,7 +111,7 @@ export interface MatchRequest {
   maxGapSeconds?: number
 }
 
-/** Whose trace it is, for the slots one client may hold. */
+/** Whose trace it is, so that waiting clients take turns. */
 export interface MatchCaller {
   client: string
   slots: Slots

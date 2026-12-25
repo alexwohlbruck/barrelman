@@ -1,7 +1,9 @@
 /**
- * A fixed number of slots for work on an engine that cannot be told to stop,
- * with fewer for any one client. Whoever finds none free waits its turn; a
- * waiting client at its own limit does not hold up the next one.
+ * A fixed number of slots for work on an engine that cannot be told to stop.
+ * Anyone may use all that are free. Whoever finds none waits, and the next one
+ * goes to the waiting client that holds the fewest, so a single caller cannot
+ * shut out the others, nor is a server that asks for many people held back
+ * while there is room.
  */
 export interface Slots {
   /** A function that gives the slot back, or null if none came free within `waitMs`. */
@@ -15,25 +17,27 @@ interface Waiting {
   start: () => void
 }
 
-export function createSlots(total: number, perClient: number): Slots {
+export function createSlots(total: number): Slots {
   const held = new Map<string, number>()
   const queue: Waiting[] = []
   let taken = 0
 
-  const fits = (client: string) => taken < total && (held.get(client) ?? 0) < perClient
+  const holds = (client: string) => held.get(client) ?? 0
 
   function hold(client: string): () => void {
     taken++
-    held.set(client, (held.get(client) ?? 0) + 1)
+    held.set(client, holds(client) + 1)
     let given = false
     return () => {
       if (given) return
       given = true
       taken--
-      const left = held.get(client)! - 1
+      const left = holds(client) - 1
       if (left) held.set(client, left)
       else held.delete(client)
-      for (let next; (next = queue.findIndex((w) => fits(w.client))) >= 0; ) queue.splice(next, 1)[0].start()
+      let next = 0
+      for (let i = 1; i < queue.length; i++) if (holds(queue[i].client) < holds(queue[next].client)) next = i
+      queue.splice(next, 1)[0]?.start()
     }
   }
 
@@ -42,7 +46,7 @@ export function createSlots(total: number, perClient: number): Slots {
       return taken
     },
     take(client, waitMs) {
-      if (fits(client)) return Promise.resolve(hold(client))
+      if (taken < total) return Promise.resolve(hold(client))
       if (waitMs <= 0) return Promise.resolve(null)
       return new Promise((resolve) => {
         const waiting: Waiting = {

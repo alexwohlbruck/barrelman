@@ -303,8 +303,7 @@ itself.
 |---|---|---|
 | `GRAPHHOPPER_URL` | `http://localhost:8989` | Compose sets `http://barrelman-graphhopper:8989` |
 | `GRAPHHOPPER_TIMEOUT_MS` | `30000` | How long one GraphHopper call may run. The `/graphhopper/route` proxy answers 504 past it; `/match` also uses it as its time budget, after which any stretch not yet matched is routed instead. GraphHopper has no request deadline of its own |
-| `MATCH_CONCURRENCY` | `6` | How many `/match` calls GraphHopper works on at once. It cannot be told to stop matching, so a call counts until it has really finished. A stretch that finds no room is routed instead. Keep it below the number of cores |
-| `MATCH_CONCURRENCY_PER_CLIENT` | `4` | The same, for one client address |
+| `MATCH_CONCURRENCY` | `6` | How many `/match` calls GraphHopper works on at once. It cannot be told to stop matching, so a call counts until it has really finished. When all are taken, client addresses take turns, and a stretch that finds no room within 10 s is routed instead. Keep it below the number of cores |
 | `GRAPHHOPPER_JAVA_OPTS` | `-Xmx6g -Xms1g` | Heap must fit the whole routing graph — see below |
 | `GRAPHHOPPER_BUILD_ALONGSIDE` | `false` | Whether the live GraphHopper keeps serving while a rebuild builds the new graph. `false` stops it for the build. `true` keeps it up, holding two JVMs in memory for hours. `auto` keeps it up only when the build heap plus 4 GB is available. Read by `rebuild-graphhopper.sh` in `barrelman-ops` |
 | `MOTIS_BUILD_ALONGSIDE` | `false` | The same for `rebuild-motis.sh`. `auto` keeps the server up only with 12 GB available, since a US import peaks at 5–8 GB beside a live server of about 5 GB |
