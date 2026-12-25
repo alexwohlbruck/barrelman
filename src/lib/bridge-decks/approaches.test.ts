@@ -21,7 +21,7 @@ describe('the road on from a deck', () => {
     const z = approachHeights(5, d.map(() => 0), d)!
     expect(z[0]).toBe(5)
     for (const g of slopes(z)) expect(g).toBeLessThanOrEqual(1e-9)
-    expect(Math.min(...slopes(z))).toBeGreaterThan(-0.055)
+    expect(Math.min(...slopes(z))).toBeGreaterThan(-0.075)
     expect(z[z.length - 1]).toBeCloseTo(0, 1)
   })
 

@@ -31,8 +31,8 @@ export const APPROACH_REACH = 150
 const OVER = 0.3
 /** Metres over the terrain at which the road is on it. */
 const ON = 0.05
-/** Slope at which a road with no known landing comes down, and the steepest where a junction leaves less room. */
-const DOWN = { grade: 0.05, steepest: 0.1 }
+/** Slope at which a road with no known landing comes down: against lidar in ten cities, steeper leaves the higher ones too low, and gentler carries the error of a deck too high on down the road. And the steepest where a junction leaves less room. */
+const DOWN = { grade: 0.07, steepest: 0.1 }
 /** Metres past where it reaches the ground that it bends into the ground's own line over. */
 const EASE = 15
 /** Longest road between the ends of two decks that is taken to run straight from one to the other, in metres. */
