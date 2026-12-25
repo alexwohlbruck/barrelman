@@ -1324,7 +1324,8 @@ export async function getIntermodalRoute(
   // enrichment stages. Station guidance reads interchangeableRoutes and
   // directionLabel, so those two run in parallel before guidance.
   const attribution = itineraryAttribution(result.itineraries)
-  const structures = addLegStructures(result.itineraries)
+  // Caught here, so that a failure in an earlier step leaves no unhandled rejection behind.
+  const structures = addLegStructures(result.itineraries).catch((err) => console.warn(`[transit] heights on rides: ${(err as Error).message}`))
   await Promise.all([
     enrichInterchangeableRoutes(result.itineraries),
     enrichDirectionLabels(result.itineraries).catch(() => {}),
