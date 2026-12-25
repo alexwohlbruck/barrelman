@@ -50,6 +50,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* `bridge_decks` keeps what each deck's heights rest on: `height_source` is `surveyed`, `mapped` (an `ele` in OpenStreetMap) or `estimated`, in the table and in its tiles. Decks get it when they are next built; until then it is null, and left out of tiles.
 * **Driving corridors.** `POST /route/corridor` takes a route as `[lng, lat]` points and returns the drivable streets around it and its destination as a street graph package with `profile: "driving"`: car access, one-way direction, road class and `maxspeed` on each edge, and turn restrictions. Turn restrictions come from a new `turn_restrictions` table that fills at the next full OSM import; until then the list is empty.
 * Vehicle positions carry `stopId` and `stopStatus` when the feed places a vehicle by its stop, and `estimated: true` where the position is worked out rather than measured, as for the NYC subway.
 

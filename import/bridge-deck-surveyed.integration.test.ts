@@ -56,6 +56,8 @@ const roadways = [surveyed('road', 2, [2, 3], 0, road), surveyed('road', 2, [60]
 const flat = () => new Dem(async () => ({ size: 4, data: new Float32Array(16).fill(GROUND) }))
 const run = DATABASE_URL ? describe : describe.skip
 let sql: postgres.Sql
+/** What the decks' heights rest on. */
+const sources = async () => (await sql<{ source: string }[]>`SELECT DISTINCT height_source AS source FROM bridge_decks`).map(r => r.source)
 let meshDirectory: string
 const savedMeshDirectory = process.env.BRIDGE_MESH_DIR
 const file = (name: string) => readFileSync(join(import.meta.dir, name), 'utf8')
@@ -110,6 +112,7 @@ run('decks of a surveyed bridge', () => {
   test('without a survey the decks are guessed, and far too low', async () => {
     await buildArea(sql, flat(), [CELL], 0.02)
     expect(await off(2, road)).toBeGreaterThan(8)
+    expect(await sources()).toEqual(['estimated'])
   }, 60_000)
 
   test('a new survey queues the decks near it, once', async () => {
@@ -125,6 +128,7 @@ run('decks of a surveyed bridge', () => {
     expect(await off(2, road, 15)).toBeLessThan(0.05)
     expect(await off(6, road, 15)).toBeLessThan(0.05)
     expect(await off(9, walk, 15)).toBeLessThan(0.05)
+    expect(await sources()).toEqual(['surveyed'])
   }, 60_000)
 
   test('the check over the stored decks finds them on their survey, and one that is not', async () => {

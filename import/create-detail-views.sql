@@ -1694,7 +1694,10 @@ ALTER TABLE bridge_decks
   ADD COLUMN IF NOT EXISTS left_edges real[],
   ADD COLUMN IF NOT EXISTS right_edges real[],
   ADD COLUMN IF NOT EXISTS caps real[],
-  ADD COLUMN IF NOT EXISTS mesh text;
+  ADD COLUMN IF NOT EXISTS mesh text,
+  -- What the heights rest on: surveyed, mapped (an ele in OSM) or estimated.
+  -- Null for a deck built before this was kept.
+  ADD COLUMN IF NOT EXISTS height_source text;
 CREATE INDEX IF NOT EXISTS bridge_decks_geom_idx ON bridge_decks USING gist (geom);
 CREATE INDEX IF NOT EXISTS bridge_decks_anchor_idx ON bridge_decks USING gist (anchor);
 
@@ -1748,7 +1751,8 @@ SELECT id, bridge, kind, layer, edges[1] AS left_edge, edges[2] AS right_edge,
        CASE WHEN left_edges IS NOT NULL THEN array_to_string(ARRAY(SELECT round(e * 10)::int FROM unnest(left_edges) e), ',') END AS left_edges,
        CASE WHEN right_edges IS NOT NULL THEN array_to_string(ARRAY(SELECT round(e * 10)::int FROM unnest(right_edges) e), ',') END AS right_edges,
        CASE WHEN caps IS NOT NULL THEN array_to_string(ARRAY(SELECT round(c * 10)::int FROM unnest(caps) c), ',') END AS caps,
-       mesh
+       mesh,
+       height_source
 FROM bridge_decks;
 
 -- Tunnel cuts: the cut dug down to each portal where a tunnel comes out of the

@@ -29,6 +29,32 @@ describe('buildDecks', () => {
     expect(deck.piers.length).toBeGreaterThan(0)
   })
 
+  it('says whether its heights are surveyed, mapped or estimated', async () => {
+    const source = async (over: Partial<Way>, outlines: DeckInput['outlines'] = []) => (await buildDecks(input({
+      ways: [{ ...way(7, 0, 300), points: [east(0), east(150), east(300)], ...over }],
+      onGround: new Set([key(east(0)), key(east(300))]), outlines,
+    }), ground(200)))[0].heightSource
+    expect(await source({})).toBe('estimated')
+    expect(await source({ pins: [{ vertex: 1, height: 212, surveyed: true }] })).toBe('surveyed')
+    expect(await source({ pins: [{ vertex: 1, height: 212 }] })).toBe('mapped')
+    expect(await source({ ele: 212 })).toBe('mapped')
+    // Below the ground or far above it, a height is not believed and so counts for nothing.
+    expect(await source({ pins: [{ vertex: 1, height: 100, surveyed: true }] })).toBe('estimated')
+    expect(await source({ ele: 900 })).toBe('estimated')
+    const rings = [[east(-5, 10), east(305, 10), east(305, -10), east(-5, -10), east(-5, 10)]]
+    expect(await source({}, [{ id: 'way/1', rings, top: 212 }])).toBe('mapped')
+    expect(await source({}, [{ id: 'way/1', rings, deck: 12, source: 'seamark' }])).toBe('estimated')
+  })
+
+  it('stays surveyed where only one of the ways joined into a deck is', async () => {
+    const [deck] = await buildDecks(input({
+      ways: [{ ...way(7, 0, 150), pins: [{ vertex: 1, height: 212 }] }, { ...way(5, 150, 300), pins: [{ vertex: 0, height: 212, surveyed: true }] }],
+      onGround: new Set([key(east(0)), key(east(300))]),
+    }), ground(200))
+    expect(deck.ways).toEqual([7, 5])
+    expect(deck.heightSource).toBe('surveyed')
+  })
+
   it('carries a track higher over a street than a road deck, by its girders\' depth', async () => {
     const over = (kind: Way['kind']) => buildDecks(input({
       ways: [way(7, 0, 300, kind)],

@@ -359,7 +359,7 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
       // VALUES list cannot carry the arrays, and unnest would flatten them.
       const batch = mine.slice(i, i + INSERT_BATCH).map(({ d, at, lngLats }) => ({
         id: d.id, bridge: d.bridge, ways: d.ways, kind: d.kind, layer: d.layer, edges: d.edges, grounded: d.grounded,
-        length: d.length, heights: d.heights, ground: d.ground, piers: d.piers, x: at[0], y: at[1],
+        length: d.length, heights: d.heights, ground: d.ground, piers: d.piers, height_source: d.heightSource, x: at[0], y: at[1],
         left_edges: d.sides?.[0] ?? null, right_edges: d.sides?.[1] ?? null, caps: d.caps,
         line: `LINESTRING(${lngLats.map(p => p.join(' ')).join(',')})`,
       }))
@@ -367,13 +367,13 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
       // another box owns, under the same id: refuse rather than take it over.
       const stored: Array<{ id: string }> = await tx`
         INSERT INTO bridge_decks (id, bridge, ways, kind, layer, edges, grounded, step, length, heights, ground, piers, anchor, anchor_x, anchor_y, geom,
-          format, left_edges, right_edges, caps)
+          format, left_edges, right_edges, caps, height_source)
         SELECT r.id, r.bridge, r.ways, r.kind, r.layer, r.edges, r.grounded, ${STEP}, r.length, r.heights, r.ground, r.piers,
                ST_SetSRID(ST_MakePoint(r.x / ${UNITS_PER_DEGREE}::float8, r.y / ${UNITS_PER_DEGREE}::float8), 4326), r.x, r.y,
-               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps
+               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.height_source
         FROM jsonb_to_recordset(${tx.json(batch)}::jsonb) AS r(id text, bridge text, ways bigint[], kind text, layer int,
           edges real[], grounded boolean[], length real, heights real[], ground real[], piers real[], x int, y int, line text,
-          left_edges real[], right_edges real[], caps real[])
+          left_edges real[], right_edges real[], caps real[], height_source text)
         ON CONFLICT (id) DO NOTHING
         RETURNING id`
       if (stored.length < batch.length) {
