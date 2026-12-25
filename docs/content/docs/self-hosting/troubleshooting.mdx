@@ -605,6 +605,9 @@ stretch, usually because the points are off the road network or too noisy for
 match within 10 s, the request's `GRAPHHOPPER_TIMEOUT_MS` budget ran out, or
 `MATCH_CONCURRENCY` other calls were already being matched. Points with no way
 between them within a short search (3000 visited nodes) are `match_failed` too.
+`plaza` marks a stretch on foot or by bike through a pedestrian area more than
+100 paths cross in the routing graph. The matcher would try every pair of them,
+so the stretch is routed across instead.
 Matching cost grows steeply with `gps_accuracy`: on bike and foot profiles, a
 2 km trace takes about 1 s at 5 m, 13 s at 20 m and a minute at 50 m. Lower
 it before you raise the timeout.
