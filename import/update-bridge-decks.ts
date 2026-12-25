@@ -173,6 +173,6 @@ if (import.meta.main) {
   }
   const sql = postgres(dbUrl, { onnotice, max: 3 })
   const code = await main(sql, maxCells)
-  await sql.end()
+  await sql.end({ timeout: 5 })
   process.exit(code)
 }

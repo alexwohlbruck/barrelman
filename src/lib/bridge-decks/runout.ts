@@ -17,10 +17,25 @@ import { beside, type Pin, type Point } from './profile'
 
 /** Steepest anything runs from a surveyed height, as a share: steeper than ramps are built, so only what cannot be right is moved. */
 export const RUN_OUT = 0.1
+/** How steeply it starts to, and over how many metres it gets that steep, so that a deck bends off its survey. */
+const SETS_OFF = 0.035
+const ROUNDED = 40
 /** Metres over which a correction fades to about a third along a deck that goes on. */
 const FADE = 300
+/** Metres over which a correction bends where it meets a survey, a deck's end or another deck. */
+const BEND = 40
+/** Most that takes it from the even fade, in metres: a last survey askew to the deck is not carried on past it. */
+const LEAN = 1
 /** Rounds of easing the bends this leaves. */
 const EASE = 3
+/** Most a deck's slope changes from one sample to the next where a survey moved it, unless it did so before. */
+const SHARP = 0.045
+/** Rounds of taking sharper bends out: one spreads to its neighbours, a wide one over many. */
+const STRAIGHTEN = 400
+/** Metres of ground over the highest a survey lets a deck be, from which the ground is not heeded. */
+const CLIFF = 1
+/** Rounds of lifting decks over those a survey raised, as one lifted may be too close under the next. */
+const LIFTS = 3
 /** Shortest way between two decks that meet, in metres, so that no link is infinitely stiff. */
 const NEAR = 0.5
 
@@ -44,7 +59,15 @@ export function pinnedSamples(s: Pick<Ramp, 'd' | 'pins'>): boolean[] {
   return inside
 }
 
+/** The most a deck falls or climbs in so many metres from a surveyed height. */
+export function runsOut(metres: number): number {
+  const round = Math.min(metres, ROUNDED)
+  return RUN_OUT * (metres - round) + SETS_OFF * round + ((RUN_OUT - SETS_OFF) * round * round) / (2 * ROUNDED)
+}
+
 type Link = { to: number; metres: number }
+/** Three samples in a row along a deck, evenly apart. */
+type Run = { at: [number, number, number]; metres: number }
 
 /** A binary heap of samples, highest first. */
 class Heap {
@@ -81,6 +104,7 @@ function net<R extends Ramp>(decks: R[]) {
     count += s.d.length
   }
   const links: Link[][] = Array.from({ length: count }, () => [])
+  const runs: Run[] = []
   const join = (a: number, b: number, metres: number) => {
     links[a].push({ to: b, metres: Math.max(NEAR, metres) })
     links[b].push({ to: a, metres: Math.max(NEAR, metres) })
@@ -88,6 +112,7 @@ function net<R extends Ramp>(decks: R[]) {
   for (const s of decks) {
     const at = first.get(s)!
     for (let i = 1; i < s.d.length; i++) join(at + i - 1, at + i, s.d[i] - s.d[i - 1])
+    for (let i = 1; i < s.d.length - 1; i++) runs.push({ at: [at + i - 1, at + i, at + i + 1], metres: (s.d[i + 1] - s.d[i - 1]) / 2 })
     for (const r of s.on) {
       const o = first.get(r.deck)
       if (o === undefined) continue
@@ -98,18 +123,26 @@ function net<R extends Ramp>(decks: R[]) {
       join(end, o + segment - (t < 0.5 ? 1 : 0), metres * Math.min(t, 1 - t))
     }
   }
-  return { first, links, count }
+  return { first, links, runs, count }
 }
 
-/** The correction at each sample: as given where `known`, else as even as it can be along the links while it fades. */
-function faded(links: Link[][], known: Float64Array): Float64Array {
+/** The correction at each sample: as given where `known`, else as even as it can be along the links while it fades, without a sharp bend. */
+function faded(links: Link[][], runs: Run[], known: Float64Array): Float64Array {
   const n = known.length
   const free = (i: number) => Number.isNaN(known[i])
   const x = known.map(v => (Number.isNaN(v) ? 0 : v))
   const mass = links.map(l => l.reduce((sum, { metres }) => sum + metres / 2, 0) / (FADE * FADE))
   const diagonal = links.map((l, i) => l.reduce((sum, { metres }) => sum + 1 / metres, mass[i]) || 1)
+  const stiff = runs.map(({ metres }) => BEND ** 2 / Math.max(NEAR, metres) ** 3)
+  runs.forEach(({ at: [a, b, c] }, k) => [a, b, b, b, b, c].forEach(i => (diagonal[i] += stiff[k])))
   const apply = (v: Float64Array, out: Float64Array) => {
     for (let i = 0; i < n; i++) out[i] = free(i) ? links[i].reduce((sum, { to, metres }) => sum + (v[i] - v[to]) / metres, mass[i] * v[i]) : 0
+    runs.forEach(({ at: [a, b, c] }, k) => {
+      const by = stiff[k] * (v[a] - 2 * v[b] + v[c])
+      if (free(a)) out[a] += by
+      if (free(b)) out[b] -= 2 * by
+      if (free(c)) out[c] += by
+    })
   }
   // Conjugate gradients.
   const [r, z, p, q] = [0, 1, 2, 3].map(() => new Float64Array(n))
@@ -134,19 +167,25 @@ function faded(links: Link[][], known: Float64Array): Float64Array {
   return x
 }
 
-/** The least each sample may stand at to be reached from `start` within RUN_OUT, through none that is `held`. */
-function reach(links: Link[][], start: Float64Array, held: boolean[]): Float64Array {
+/** The least each sample may stand at to be reached from `start`, falling as `falls` says, through none that is `held`. */
+function reach(links: Link[][], start: Float64Array, held: boolean[], falls = runsOut): Float64Array {
   const out = start.slice()
+  // How far each is from where it is reached from, and how high that is.
+  const metres = new Float64Array(start.length)
+  const from = start.slice()
   const heap = new Heap()
   start.forEach((z, i) => z > -Infinity && heap.push(z, i))
   for (let next = heap.pop(); next; next = heap.pop()) {
     const [z, i] = next
     if (z < out[i]) continue
-    for (const { to, metres } of links[i]) {
-      const there = z - RUN_OUT * metres
-      if (held[to] || there <= out[to] + 1e-9) continue
-      out[to] = there
-      heap.push(there, to)
+    for (const link of links[i]) {
+      const far = metres[i] + link.metres
+      const there = from[i] - falls(far)
+      if (held[link.to] || there <= out[link.to] + 1e-9) continue
+      out[link.to] = there
+      metres[link.to] = far
+      from[link.to] = from[i]
+      heap.push(there, link.to)
     }
   }
   return out
@@ -158,7 +197,7 @@ function reach(links: Link[][], start: Float64Array, held: boolean[]): Float64Ar
  * stand; `floor` the least it may be lowered to.
  */
 export function runOut<R extends Ramp>(decks: R[], without: (s: R) => number[] | null, floor: (s: R) => number[], short: (s: R) => Array<{ at: number; height: number }>) {
-  const { first, links, count } = net(decks)
+  const { first, links, runs, count } = net(decks)
   const known = new Float64Array(count).fill(NaN)
   const surveyed = new Float64Array(count).fill(-Infinity)
   const held: boolean[] = []
@@ -178,28 +217,48 @@ export function runOut<R extends Ramp>(decks: R[], without: (s: R) => number[] |
       } else if ((i === 0 && s.grounded[0]) || (i === last && s.grounded[1])) known[at + i] = 0
     })
   }
-  const fade = faded(links, known)
+  const fading = () => {
+    const even = faded(links, [], known)
+    return faded(links, runs, known).map((v, i) => Math.max(even[i] - LEAN, Math.min(even[i] + LEAN, v)))
+  }
+  let fade = fading()
   const most = reach(links, surveyed.map(z => (z === -Infinity ? z : -z)), held)
   const set = (least: Float64Array) => {
     for (const s of decks) {
       const at = first.get(s)!
       const low = floor(s)
-      const z = s.z.map((v, i) => (held[at + i] ? v : Math.max(least[at + i], Math.min(plain[at + i] + fade[at + i], Math.max(-most[at + i], low[i])))))
+      // Ground far over what the survey can reach is a cliff the way goes into, or a terrain that is wrong.
+      const roof = (i: number) => (low[i] > -most[at + i] + CLIFF ? -most[at + i] : Math.max(-most[at + i], low[i]))
+      const z = s.z.map((v, i) => (held[at + i] ? v : Math.max(least[at + i], Math.min(plain[at + i] + fade[at + i], roof(i)))))
       // Only where the correction bends it: heights without a survey near keep to the centimetre.
       s.z = eased(z, i => held[at + i] || [i - 1, i, i + 1].every(k => !(Math.abs(z[k] - plain[at + k]) > 0.05)))
     }
   }
-  set(reach(links, surveyed, held))
-  // What a deck now lacks over one the survey raised, it climbs to, no steeper than it may from a survey.
-  const least = surveyed.slice()
-  for (const s of decks)
-    for (const n of short(s)) {
-      const at = first.get(s)!
-      s.d.forEach((d, i) => {
-        if (Math.abs(d - n.at) <= s.d[1] - s.d[0] && !held[at + i]) least[at + i] = Math.max(least[at + i], Math.min(n.height, -most[at + i]))
-      })
-    }
-  if (least.some((z, i) => z !== surveyed[i])) set(reach(links, least, held))
+  // Only to land does it leave the survey at once as steeply as it may.
+  const steep = (metres: number) => RUN_OUT * metres
+  const lands = plain.map((z, i) => (known[i] === 0 && !held[i] ? z : NaN))
+  const down = reach(links, lands.map(z => (Number.isNaN(z) ? -Infinity : -z)), held, steep)
+  const straight = reach(links, surveyed, held, steep)
+  const near = reach(links, surveyed, held).map((z, i) => Math.max(straight[i], Math.min(z, -down[i])))
+  set(near)
+  // What a deck now lacks over one the survey raised is one more correction: it climbs to it as evenly as to a survey,
+  // no steeper than it may from a survey or from where it lands.
+  const landed = reach(links, lands.map(z => (Number.isNaN(z) ? -Infinity : -z)), held)
+  for (let round = 0; round < LIFTS; round++) {
+    let more = false
+    for (const s of decks)
+      for (const n of short(s)) {
+        const at = first.get(s)!
+        const i = s.d.reduce((b, d, k) => (Math.abs(d - n.at) < Math.abs(s.d[b] - n.at) ? k : b), 0)
+        const height = Math.min(n.height, -most[at + i], -landed[at + i])
+        if (held[at + i] || known[at + i] === 0 || !(height > s.z[i] + 0.05)) continue
+        known[at + i] = height - plain[at + i]
+        more = true
+      }
+    if (!more) break
+    fade = fading()
+    set(near)
+  }
 }
 
 /** Heights with the bends at the samples not `kept` rounded; the ends stay. */
@@ -207,4 +266,33 @@ function eased(z: number[], kept: (i: number) => boolean): number[] {
   const keep = z.map((_, i) => i === 0 || i === z.length - 1 || kept(i))
   for (let round = 0; round < EASE; round++) z = z.map((v, i) => (keep[i] ? v : (z[i - 1] + 2 * v + z[i + 1]) / 4))
   return z
+}
+
+/** Heights `z` at `d` without the bends sharper than SHARP that they did not have `before`, moved as little as that takes; the ends stay. */
+export function unbent(z: number[], d: number[], before: number[] | null): number[] {
+  const out = z.slice()
+  const bend = (h: number[], i: number) => h[i - 1] - 2 * h[i] + h[i + 1]
+  const last = z.length - 1
+  const most = z.map((_, i) => {
+    if (i === 0 || i === last) return Infinity
+    if (before && [i - 1, i, i + 1].every(k => Math.abs(z[k] - before[k]) <= 0.05)) return Infinity
+    return Math.max((SHARP * (d[i + 1] - d[i - 1])) / 2, before ? Math.abs(bend(before, i)) : 0)
+  })
+  for (let round = 0; round < STRAIGHTEN; round++) {
+    let sharp = false
+    for (let i = 1; i < last; i++) {
+      const by = bend(out, i)
+      const over = Math.abs(by) - most[i]
+      if (!(over > 0.005)) continue
+      sharp = true
+      // The nearest heights that bend no more than this here: each of the three gives its share, ends none.
+      const free = [i > 1 ? 1 : 0, 4, i < last - 1 ? 1 : 0]
+      const share = (Math.sign(by) * over) / (free[0] + free[1] + free[2])
+      out[i - 1] -= free[0] * share
+      out[i] += 2 * share
+      out[i + 1] -= free[2] * share
+    }
+    if (!sharp) break
+  }
+  return out
 }
