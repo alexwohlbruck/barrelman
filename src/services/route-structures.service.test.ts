@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { mercator } from '../lib/bridge-mesh/decks'
 import type { Carrier } from '../lib/route-structures/profile'
-import { deckCarrier, getRouteStructures, type RouteStructureSource } from './route-structures.service'
+import { AREA_PATH_WAY_ID_BASE } from '../lib/area-paths/round-path'
+import { deckCarrier, getRouteStructures, routeStructureSource, type RouteStructureSource } from './route-structures.service'
 
 const metre = 1 / 111_320
 /** Points due north, so many metres on. */
@@ -71,4 +72,48 @@ describe('getRouteStructures', () => {
     expect(await getRouteStructures({ ...input, distances: [0, 100, 300, 300_001] }, source())).toBeUndefined()
     expect(await getRouteStructures(input, source({ tags: async () => { throw new Error('down') } }))).toBeUndefined()
   })
+})
+
+describe('routeStructureSource', () => {
+  const row = {
+    id: 'b/2', layer: 1, kind: 'road', ways: ['2', '3'], edges: [4, 4], step: 50, heights: [200, 206, 200], ground: [200, 199, 200],
+    coords: north(100, 150, 200).map(c => c.slice(0, 2)), known: ['2'],
+  }
+  const box: [number, number, number, number] = [-81, 35, -80, 36]
+  const answering = (...answers: unknown[][]) => {
+    let asked = 0
+    return { source: routeStructureSource(async () => answers[asked++] as any[]), asked: () => asked }
+  }
+
+  test('asks for the tags of a way once', async () => {
+    const { source, asked } = answering([{ id: '1', bridge: 'yes' }], [{ id: '2', bridge: null }])
+    await source.tags([1])
+    expect([...(await source.tags([1, 2])).keys()]).toEqual([1, 2])
+    expect((await source.tags([2, 1])).get(1)).toEqual({ bridge: 'yes' })
+    expect(asked()).toBe(2)
+  })
+
+  test('asks for the decks of a way once, also where it has none', async () => {
+    const { source, asked } = answering([row], [{ id: null, known: ['5'] }])
+    expect((await source.decks([2], [box])).map(d => d.id)).toEqual(['b/2'])
+    expect((await source.decks([2, 5], [box])).map(d => d.id)).toEqual(['b/2'])
+    expect(await source.decks([5], [box])).toEqual([])
+    expect(asked()).toBe(2)
+  })
+
+  test('a query cut short is asked again', async () => {
+    const { source, asked } = answering([], [], [{ id: '2', bridge: 'yes' }], [row])
+    expect((await source.tags([2])).size).toBe(0)
+    expect(await source.decks([2], [box])).toEqual([])
+    expect((await source.tags([2])).size).toBe(1)
+    expect(await source.decks([2], [box])).toHaveLength(1)
+    expect(asked()).toBe(4)
+  })
+})
+
+test('the paths across a plaza are not looked up', async () => {
+  let asked: number[] = []
+  const plaza = AREA_PATH_WAY_ID_BASE + 7
+  await getRouteStructures({ ...input, details: { ...details, osm_way_id: [[0, 1, plaza], [1, 2, 2], [2, 3, 3]] } }, source({ tags: async ids => (asked = ids, new Map()) }))
+  expect(asked).toEqual([2, 3])
 })

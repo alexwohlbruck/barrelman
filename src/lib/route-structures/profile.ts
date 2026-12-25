@@ -109,17 +109,60 @@ export function stations({ distances }: PathLine, from: number, to: number): num
   return out
 }
 
+type Box = [minX: number, minY: number, maxX: number, maxY: number]
+
+/** What is worked out once for a carrier, however many paths are read off it: its lengths, and boxes around it and each run of its segments. */
+type Shape = { lengths: number[]; box: Box; runs: Box[] }
+const shapes = new WeakMap<Carrier, Shape>()
+/** Segments to a run. */
+const RUN = 16
+
+function boxAround(points: Point[], from: number, to: number): Box {
+  const box: Box = [Infinity, Infinity, -Infinity, -Infinity]
+  for (let i = from; i <= to; i++) {
+    const [x, y] = points[i]
+    if (x < box[0]) box[0] = x
+    if (y < box[1]) box[1] = y
+    if (x > box[2]) box[2] = x
+    if (y > box[3]) box[3] = y
+  }
+  return box
+}
+
+function shapeOf(carrier: Carrier): Shape {
+  const known = shapes.get(carrier)
+  if (known) return known
+  const { points } = carrier
+  const last = points.length - 1
+  const runs: Box[] = []
+  for (let i = 0; i < last; i += RUN) runs.push(boxAround(points, i, Math.min(last, i + RUN)))
+  const shape = { lengths: lengthsOf(points), box: boxAround(points, 0, last), runs }
+  shapes.set(carrier, shape)
+  return shape
+}
+
+/** Units within which a point may touch a carrier. A little over, as it only spares the exact distance. */
+const reachOf = (carrier: Carrier, metres: number) => (1.01 * (carrier.half + SLACK)) / metres
+
+const near = (box: Box, p: Point, reach: number) =>
+  p[0] >= box[0] - reach && p[0] <= box[2] + reach && p[1] >= box[1] - reach && p[1] <= box[3] + reach
+
 type Hit = { off: number; along: number; height: number | null; lift: number }
 
 /**
  * Where a point lies on a carrier: the nearest place on its line, or, where the
  * line passes close by twice (a spiral), the one next to `last`.
  */
-function hitOn(carrier: Carrier, lengths: number[], p: Point, last: number | null): Hit | null {
+function hitOn(carrier: Carrier, { lengths, runs }: Shape, p: Point, last: number | null): Hit | null {
   const metres = metresPerUnit(p[1])
+  const reach = reachOf(carrier, metres)
   const hits: Hit[] = []
   for (let i = 1; i < carrier.points.length; i++) {
-    const [a, b] = [carrier.points[i - 1], carrier.points[i]]
+    if (i % RUN === 1 && !near(runs[(i - 1) / RUN], p, reach)) {
+      i += RUN - 1
+      continue
+    }
+    const a = carrier.points[i - 1], b = carrier.points[i]
     const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
     const square = dx * dx + dy * dy
     const t = square ? Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / square)) : 0
@@ -143,11 +186,13 @@ function lengthsOf(points: Point[]): number[] {
 
 /** Heights at `at` read off one carrier, or null when the path leaves it anywhere there. */
 export function readAlong(path: PathLine, at: number[], carrier: Carrier): { off: number; profile: ProfilePoint[] } | null {
-  const lengths = lengthsOf(carrier.points)
+  const shape = shapeOf(carrier)
+  const places = at.map(d => positionAt(path, d))
+  for (const p of [places[0], places[places.length - 1]]) if (!near(shape.box, p, reachOf(carrier, metresPerUnit(p[1])))) return null
   const profile: ProfilePoint[] = []
   let [last, off]: [number | null, number] = [null, 0]
-  for (const d of at) {
-    const hit = hitOn(carrier, lengths, positionAt(path, d), last)
+  for (const [k, d] of at.entries()) {
+    const hit = hitOn(carrier, shape, places[k], last)
     if (!hit) return null
     last = hit.along
     off = Math.max(off, hit.off)
@@ -274,7 +319,8 @@ const round = (value: number | null, digits: number) => (value === null ? null :
  */
 export function pathStructures(path: PathLine, tagged: TaggedStretch[], carriers: Carrier[]): PathStructure[] {
   const byWay = new Map<number, Carrier[]>()
-  for (const carrier of carriers) for (const way of carrier.ways) byWay.set(way, [...(byWay.get(way) ?? []), carrier])
+  for (const { way } of tagged) if (way !== undefined) byWay.set(way, [])
+  for (const carrier of carriers) for (const way of carrier.ways) byWay.get(way)?.push(carrier)
   const found = tagged
     .filter(s => s.endDistance > s.startDistance)
     .sort((a, b) => a.startDistance - b.startDistance)
