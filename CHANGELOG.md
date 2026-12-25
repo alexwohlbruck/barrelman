@@ -10,15 +10,21 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* A transit search no longer comes back empty, or with a poor trip, where an agency has renumbered its stops and the MOTIS timetable was built from another edition of its feed than the database holds. One stop id then names two places, and MOTIS put riders across town for the price of a short walk; those trips pushed out every real one and were then dropped. Stops MOTIS has more than 500 m from where `gtfs_stops` has them are now left out and the search is run again. The log names the agency and how many of its stops are affected; `scripts/rebuild-motis.sh` is still the cure.
+
+## [0.10.90] - 2026-12-25
+
 ### Added
 
 * **Driving corridors.** `POST /route/corridor` takes a route as `[lng, lat]` points and returns the drivable streets around it and its destination as a street graph package with `profile: "driving"`: car access, one-way direction, road class and `maxspeed` on each edge, and turn restrictions. Turn restrictions come from a new `turn_restrictions` table that fills at the next full OSM import; until then the list is empty.
+* Vehicle positions carry `stopId` and `stopStatus` when the feed places a vehicle by its stop, and `estimated: true` where the position is worked out rather than measured, as for the NYC subway.
 
 ### Fixed
 
 * **`POST /match` can no longer fill GraphHopper's cores.** GraphHopper has no time limit for map matching and goes on with a trace after the caller has given up, for hours where two neighbouring points have no way between them. Each search inside the matcher now stops after 3000 visited nodes and the stretch is routed instead, at most `MATCH_CONCURRENCY` calls (6) run at once, counted until GraphHopper has really finished, with clients taking turns when all are busy, and a trace may be at most 5000 km long.
 * Transit searches no longer fail after a restart near places with several stops the timetable lacks. MOTIS refuses a search for the first stop it does not know and names only that one; Barrelman dropped them one by one and gave up after five. It now goes on for as many as there are, a few milliseconds each, once after a restart.
-* A transit search no longer comes back empty, or with a poor trip, where an agency has renumbered its stops and the MOTIS timetable was built from another edition of its feed than the database holds. One stop id then names two places, and MOTIS put riders across town for the price of a short walk; those trips pushed out every real one and were then dropped. Stops MOTIS has more than 500 m from where `gtfs_stops` has them are now left out and the search is run again. The log names the agency and how many of its stops are affected; `scripts/rebuild-motis.sh` is still the cure.
 
 ## [0.10.89] - 2026-12-24
 
