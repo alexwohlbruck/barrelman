@@ -10,8 +10,12 @@ import { crowdedSpaces, type Crowded } from '../lib/area-paths/crowded'
 
 const RECHECK_MS = 60_000
 const MAX_CACHED = 2_000
-/** Paths across one space from which on the map matcher gets lost in them. */
-const CROWDED_PATHS = 100
+/**
+ * Paths across one space above which the map matcher can run away in them.
+ * Walks beside spaces of up to 25 match in about two seconds at most; beside
+ * 26 to 100, one in seven ran past its ten seconds.
+ */
+const CROWDED_PATHS = 25
 
 type Entry = [first: number, last: number, offset: number, length: number]
 

@@ -43,12 +43,25 @@ import { parseArgs } from 'util'
 import { existsSync, renameSync, unlinkSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import JSZip from 'jszip'
-import { serviceDaysOfFile } from '../src/lib/gtfs-service-days'
+import { serviceDaysOfFile, tripsAhead } from '../src/lib/gtfs-service-days'
+import { LOOKAHEAD_DAYS, MAX_LOST_TRIP_SHARE } from '../src/lib/motis-build-check'
 
 /** The last days of two zips when the first ends sooner than the second, which it would replace. */
 export async function endsSooner(src: string, dest: string): Promise<{ src: string | null; dest: string } | null> {
   const [a, b] = await Promise.all([src, dest].map(path => serviceDaysOfFile(path).catch(() => null)))
   return a && b?.last && (a.last ?? '') < b.last ? { src: a.last, dest: b.last } : null
+}
+
+/** Why an export may not replace the feed in place, or null when it may: it would take service away. */
+export async function losesService(src: string, dest: string, now = new Date()): Promise<string | null> {
+  if (!existsSync(dest)) return null
+  const sooner = await endsSooner(src, dest)
+  if (sooner) return `it ends ${sooner.src ?? 'before it starts'}, the feed in place ${sooner.dest}`
+  // The same last day says nothing of the days before: an old edition may have
+  // fewer trips, and the next season's begins later.
+  const [after, before] = await Promise.all([src, dest].map(path => tripsAhead(path, LOOKAHEAD_DAYS, now).catch(() => null)))
+  if (!before || after === null || after >= before * (1 - MAX_LOST_TRIP_SHARE)) return null
+  return `it runs ${after} trips in the next ${LOOKAHEAD_DAYS} days, the feed in place ${before}`
 }
 
 // ── The RESULT contract ─────────────────────────────────────────────
@@ -358,7 +371,7 @@ if (import.meta.main) {
     let imported = 0
     // Feeds whose re-import threw. The run carries on and fails at the end.
     const failedImports: string[] = []
-    // Exports older than the feed they would replace.
+    // Exports with less service than the feed they would replace.
     const staleExports: string[] = []
     if (result.exported.length > 0) {
       // Deferred so `--check` runs that found nothing stay DB-free and cheap.
@@ -406,10 +419,10 @@ if (import.meta.main) {
         // Portolan exports from its own copy of the feed. If that is an older
         // edition, landing it would take service away and leave the feed's
         // recorded version claiming it is current.
-        const sooner = await endsSooner(src, dest)
-        if (sooner) {
+        const loss = await losesService(src, dest)
+        if (loss) {
           staleExports.push(m.key)
-          console.error(`  ✗ skipping ${m.zip}: it ends ${sooner.src ?? 'before it starts'}, the feed in place ${sooner.dest}`)
+          console.error(`  ✗ skipping ${m.zip}: ${loss}`)
           continue
         }
 
@@ -576,7 +589,7 @@ if (import.meta.main) {
 
     console.log(`\n=== Portolan sync complete: ${imported} feed(s) re-imported ===`)
     if (staleExports.length > 0) {
-      console.error(`⚠ ${staleExports.length} export(s) older than the feed in place were left out: ${staleExports.join(', ')}. Refresh portolan's own copies with --check.`)
+      console.error(`⚠ ${staleExports.length} export(s) with less service than the feed in place were left out: ${staleExports.join(', ')}. Refresh portolan's own copies with --check.`)
     }
     if (failedImports.length > 0) {
       console.error(`✗ ${failedImports.length} feed(s) failed to import: ${failedImports.join(', ')}`)

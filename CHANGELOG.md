@@ -13,7 +13,15 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * A transit search no longer comes back empty, or with a poor trip, where an agency has renumbered its stops and the MOTIS timetable was built from another edition of its feed than the database holds. One stop id then names two places, and MOTIS put riders across town for the price of a short walk; those trips pushed out every real one and were then dropped. Stops MOTIS has more than 500 m from where `gtfs_stops` has them are now left out and the search is run again. The log names the agency and how many of its stops are affected; `scripts/rebuild-motis.sh` is still the cure.
+* `POST /match` on foot or by bike also routes across spaces that 26 to 100 paths cross, such as the one at Grand Central, instead of matching in them. A 160 m walk there kept the matcher busy past its ten seconds and answered only after that; it now takes under half a second and gives the same route.
+
+## [0.10.93] - 2026-12-25
+
+### Fixed
+
 * `POST /match` on foot or by bike routes across big plazas instead of matching in them, and marks the stretch `plaza`. The routing graph joins the corners of a plaza by up to 1900 paths, and the matcher tried every pair of those near two points: millions of searches, which kept a GraphHopper core busy long after the answer.
+* A feed keeps its timetable until the next one begins. Agencies publish the next season days or weeks ahead, often without what is left of this one; importing it at once took the agency off the timetable until then.
+* A Portolan sync no longer replaces a feed with an export that runs over a quarter fewer trips in the next 14 days, or that has yet to begin.
 
 ## [0.10.92] - 2026-12-25
 
