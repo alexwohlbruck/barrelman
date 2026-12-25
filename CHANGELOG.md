@@ -14,6 +14,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Driving corridors.** `POST /route/corridor` takes a route as `[lng, lat]` points and returns the drivable streets around it and its destination as a street graph package with `profile: "driving"`: car access, one-way direction, road class and `maxspeed` on each edge, and turn restrictions. Turn restrictions come from a new `turn_restrictions` table that fills at the next full OSM import; until then the list is empty.
 
+### Fixed
+
+* Transit searches no longer fail after a restart near places with several stops the timetable lacks. MOTIS refuses a search for the first stop it does not know and names only that one; Barrelman dropped them one by one and gave up after five. It now goes on for as many as there are, a few milliseconds each, once after a restart.
+
 ## [0.10.89] - 2026-12-24
 
 ### Added
