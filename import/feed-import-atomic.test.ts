@@ -118,12 +118,12 @@ describe('complete GTFS feed replacement', () => {
       delete: () => write,
       insert: () => ({ values: () => write }),
       update: () => ({ set: (values: any) => { updates.push(values); return write } }),
-      execute: async () => [{ feed_version_sha: 'imported-last-week', feed_version_fetched_at: null }],
+      execute: async () => [{ feed_version_sha: 'imported-last-week', feed_version_fetched_at: null, feed_service_print: 'calendar-of-last-week' }],
     }))
     try {
       const upstream = { sha1: 'published-today', fetchedAt: null }
       await importFeedFile(await fixture(), { ...feed, version: upstream }, { deferLabels: true })
-      expect(updates.filter(u => 'feedVersionSha' in u)).toEqual([{ feedVersionSha: 'imported-last-week', feedVersionFetchedAt: null }])
+      expect(updates.filter(u => 'feedVersionSha' in u)).toEqual([{ feedVersionSha: 'imported-last-week', feedVersionFetchedAt: null, feedServicePrint: 'calendar-of-last-week' }])
     } finally { transaction.mockRestore() }
   })
 

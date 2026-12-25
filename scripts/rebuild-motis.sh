@@ -23,10 +23,10 @@ set -euo pipefail
 #         rebuild the timetable while leaving the match index stale, which
 #         silently breaks routing to every stop.)
 #   [3/3] Verify data.next (the import exited 0, tt.bin is there, the import's
-#         timetable_metrics.json counts trips, and optionally a trial server
-#         loads it), then swap: data -> data.prev, data.next -> data, and
-#         restart the server. Built alongside, transit is down only for that
-#         restart.
+#         timetable_metrics.json counts trips, it does not lose the service
+#         the live one has, and optionally a trial server loads it), then
+#         swap: data -> data.prev, data.next -> data, and restart the server.
+#         Built alongside, transit is down only for that restart.
 #
 # Run after a GTFS download/import (feeds changed → timetable must rebuild):
 #   ./scripts/rebuild-motis.sh
@@ -42,6 +42,8 @@ set -euo pipefail
 #                       the live dataset is serving; no build
 #   --verify-server     load the new dataset in a trial server before the swap
 #   --no-verify-server  never start the trial server
+#   --accept-loss       swap the new dataset in even if feeds or many trips are
+#                       lost, after removing feeds or a region on purpose
 #   --stop-server       stop the server during the import, whatever
 #                       MOTIS_BUILD_ALONGSIDE says
 #
@@ -90,6 +92,7 @@ log() { echo "[$(date '+%H:%M:%S')] [motis] $*"; }
 ROLLBACK=0
 EXPIRE_ONLY=0
 FORCE_STOP=0
+ACCEPT_LOSS=""
 PREV_KEEP_DAYS="${MOTIS_PREV_KEEP_DAYS:-2}"
 ALONGSIDE="${MOTIS_BUILD_ALONGSIDE:-false}"
 VERIFY="${MOTIS_VERIFY_SERVER:-auto}"
@@ -101,6 +104,7 @@ for arg in "$@"; do
     --verify-server) VERIFY=1 ;;
     --no-verify-server) VERIFY=0 ;;
     --stop-server) FORCE_STOP=1 ;;
+    --accept-loss) ACCEPT_LOSS=" --accept-loss" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -565,6 +569,20 @@ if [ "${TRIPS:-0}" -le 0 ]; then
 fi
 NEW_KB="$(size_kb data.next)"; NEW_KB="${NEW_KB:-0}"
 log "  tt.bin present, $TRIPS trips across all feeds, $(staged_human_kb "$NEW_KB")"
+
+# A dataset built from old feed files imports cleanly and has trips, only none
+# in the coming days. The verdict stays on the gtfs-data volume for /health.
+# The feeds stay marked as pending, so the next GTFS check builds again.
+CHECK_RC=0
+docker exec barrelman sh -lc "cd /app && bun run import/check-motis-build.ts --serving /gtfs-data/data --built /gtfs-data/data.next$ACCEPT_LOSS" || CHECK_RC=$?
+if [ "$CHECK_RC" = 3 ]; then
+  log "ERROR: the new dataset loses too much service, so the live one stays. If the feeds above were" >&2
+  log "  removed on purpose, run this again with --accept-loss; otherwise their files are out of date." >&2
+  exit 1
+elif [ "$CHECK_RC" != 0 ]; then
+  log "ERROR: could not compare the new dataset with the live one (exit $CHECK_RC); the live one stays." >&2
+  exit 1
+fi
 
 # Optionally load the dataset in a second MOTIS. This catches a dataset the
 # server rejects at load time (a version mismatch, a damaged file) while the
