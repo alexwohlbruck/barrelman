@@ -10,6 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* `/health` says when a transit rebuild was held back: `timetable` in the transit section carries the last rebuild's verdict and the number of feeds it would have lost.
+
+### Fixed
+
+* **A transit rebuild can no longer take away service that is running.** `scripts/rebuild-motis.sh` compares the new dataset with the one being served before the swap. It keeps the old one and lists the feeds when 10 or more of them (and at least 5%) would have no service in the next 14 days, or when over a quarter of the trips would go. `--accept-loss` lets such a build through where the feeds were removed on purpose.
+* The nightly feed check fetches a feed again when the timetable on disk has run out, is not the one its recorded version was imported from, or ends more than a week before the current version does. Before, it only looked at the version number, so an old file under a current number stayed. Where the agency's own file has run out and Transitland's copy has not, the import takes that copy.
+* A Portolan sync no longer replaces a feed with an export whose service ends sooner.
+
 ## [0.10.91] - 2026-12-25
 
 ### Fixed

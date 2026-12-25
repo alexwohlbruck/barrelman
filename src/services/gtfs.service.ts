@@ -72,13 +72,23 @@ export interface GtfsFeedInfo {
 export interface FeedVersion {
   sha1: string
   fetchedAt: Date | null
+  /** Its last service day, `YYYY-MM-DD`, where Transitland lists one. */
+  lastDay?: string
+  /** The calendar the import left in the feed's zip (`ServiceDays.print`). Left as it is on record when undefined. */
+  servicePrint?: string | null
 }
 
 export function parseFeedVersion(record: any): FeedVersion | undefined {
   const version = record?.feed_state?.feed_version
   if (typeof version?.sha1 !== 'string' || !version.sha1) return undefined
   const fetchedAt = version.fetched_at ? new Date(version.fetched_at) : null
-  return { sha1: version.sha1, fetchedAt: fetchedAt && !Number.isNaN(fetchedAt.getTime()) ? fetchedAt : null }
+  const listed = Array.isArray(record.feed_versions) ? record.feed_versions.find((v: any) => v?.sha1 === version.sha1) : undefined
+  const lastDay = /^\d{4}-\d{2}-\d{2}/.exec(String(listed?.latest_calendar_date ?? ''))?.[0]
+  return {
+    sha1: version.sha1,
+    fetchedAt: fetchedAt && !Number.isNaN(fetchedAt.getTime()) ? fetchedAt : null,
+    ...(lastDay && { lastDay }),
+  }
 }
 
 export interface ImportResult {
@@ -1746,12 +1756,13 @@ export async function recordFeed(feed: GtfsFeedInfo, stopCount: number, routeCou
 /** The upstream version a feed's rows were last imported from, if one is on record. */
 export async function storedVersion(feedId: string, reader: GtfsWriter = db): Promise<FeedVersion | null> {
   const [row] = (await reader.execute(sql`
-    SELECT feed_version_sha, feed_version_fetched_at FROM gtfs_feeds WHERE feed_id = ${feedId} LIMIT 1
+    SELECT feed_version_sha, feed_version_fetched_at, feed_service_print FROM gtfs_feeds WHERE feed_id = ${feedId} LIMIT 1
   `)) as any[]
   if (!row?.feed_version_sha) return null
   return {
     sha1: row.feed_version_sha,
     fetchedAt: row.feed_version_fetched_at ? new Date(row.feed_version_fetched_at) : null,
+    servicePrint: row.feed_service_print ?? null,
   }
 }
 
@@ -1762,7 +1773,11 @@ export async function storedVersion(feedId: string, reader: GtfsWriter = db): Pr
 export async function recordFeedVersion(feedId: string, version: FeedVersion, writer: GtfsWriter = db): Promise<void> {
   await writer
     .update(gtfsFeeds)
-    .set({ feedVersionSha: version.sha1, feedVersionFetchedAt: version.fetchedAt })
+    .set({
+      feedVersionSha: version.sha1,
+      feedVersionFetchedAt: version.fetchedAt,
+      ...(version.servicePrint !== undefined && { feedServicePrint: version.servicePrint }),
+    })
     .where(eq(gtfsFeeds.feedId, feedId))
 }
 
