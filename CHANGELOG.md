@@ -10,6 +10,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* `POST /match` on foot or by bike routes across big plazas instead of matching in them, and marks the stretch `plaza`. The routing graph joins the corners of a plaza by up to 1900 paths, and the matcher tried every pair of those near two points: millions of searches, which kept a GraphHopper core busy long after the answer.
+
+## [0.10.92] - 2026-12-25
+
 ### Added
 
 * `/health` says when a transit rebuild was held back: `timetable` in the transit section carries the last rebuild's verdict and the number of feeds it would have lost.
