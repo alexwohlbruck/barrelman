@@ -2,7 +2,7 @@
  * The queries behind a path's structures, against a few ways and decks in a
  * throwaway schema. Opt-in: `bun run test:integration`.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 import { deckHeightSources, getRouteStructures, routeStructureSource, type RouteStructureSource } from './route-structures.service'
@@ -14,6 +14,7 @@ const run = DATABASE_URL ? describe : describe.skip
 let client: postgres.Sql
 let source: RouteStructureSource
 let execute: Parameters<typeof routeStructureSource>[0]
+let fresh: () => RouteStructureSource
 
 run('route structure queries', () => {
   beforeAll(async () => {
@@ -23,9 +24,10 @@ run('route structure queries', () => {
     client = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
     const line = (...lngs: number[]) => `ST_GeomFromText('LINESTRING(${lngs.map(lng => `${lng} 35.2`).join(', ')})', 4326)`
     await client.unsafe(`
-      CREATE TABLE geo_places (osm_type char(1), osm_id bigint, tags jsonb);
+      CREATE TABLE geo_places (osm_type char(1), osm_id bigint, tags jsonb, geom geometry(LineString, 4326));
       INSERT INTO geo_places VALUES
-        ('W', 1, '{"highway": "primary"}'), ('W', 2, '{"highway": "primary", "bridge": "yes", "layer": "2"}'), ('N', 2, '{"tunnel": "yes"}');
+        ('W', 1, '{"highway": "primary"}', ${line(-80.852, -80.849)}), ('W', 2, '{"highway": "primary", "bridge": "yes", "layer": "2"}', ${line(-80.849, -80.847)}),
+        ('N', 2, '{"tunnel": "yes"}', NULL);
       CREATE TABLE bridge_decks (id text, layer int, kind text, ways bigint[], edges real[], heights real[], ground real[], step real, geom geometry(LineString, 4326));
       INSERT INTO bridge_decks VALUES
         ('here', 2, 'road', '{2}', '{4,4}', '{210,215,210}', '{205,205,205}', 91, ${line(-80.849, -80.848, -80.847)}),
@@ -33,8 +35,13 @@ run('route structure queries', () => {
         ('far', 2, 'road', '{2}', '{4,4}', '{210,210}', '{205,205}', 182, ${line(-81.849, -81.847)});
     `)
     const db = drizzle(client)
-    execute = query => db.execute(query).then(rows => Array.from(rows) as any[], () => [])
-    source = { ...routeStructureSource(execute), tunnels: async () => [] }
+    execute = query => db.execute(query).then(rows => Array.from(rows) as any[])
+    fresh = () => ({ ...routeStructureSource(execute), tunnels: async () => [] })
+  })
+
+  // Each test asks anew: a source remembers what it was told.
+  beforeEach(() => {
+    source = fresh()
   })
 
   afterAll(async () => {
@@ -60,6 +67,8 @@ run('route structure queries', () => {
     expect((await source.decks([2], [box]))[0]).not.toHaveProperty('source')
     expect(await deckHeightSources(['here'], execute)).toEqual(new Map())
     await client.unsafe(`ALTER TABLE bridge_decks ADD COLUMN height_source text; UPDATE bridge_decks SET height_source = 'surveyed' WHERE id = 'here'`)
+    expect((await source.decks([2], [box]))[0]).not.toHaveProperty('source')
+    source = fresh()
     expect((await source.decks([2], [box]))[0].source).toBe('surveyed')
     expect(await deckHeightSources(['here', 'over', 'none'], execute)).toEqual(new Map([['here', 'surveyed']]))
     expect((await source.decks([9], [box]))[0]).not.toHaveProperty('source')
