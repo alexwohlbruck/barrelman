@@ -1003,8 +1003,11 @@ export function skipDetourRides(
 /** Stop ids GTFS has but the MOTIS bake doesn't, learned from its 404s. */
 const unbakedStops = new Set<string>()
 const UNBAKED_STOP = /timetable location \\?"([^"\\]+)/
-/** Unbaked stops one search drops and retries past before giving up. */
-const MAX_UNBAKED_RETRIES = 5
+/**
+ * How long one search goes on dropping unbaked stops. MOTIS refuses within
+ * milliseconds, before it searches, so this is room for thousands.
+ */
+const UNBAKED_BUDGET_MS = 10_000
 
 /** Station search radius for a walk of up to `seconds`. */
 const walkRadius = (seconds = 900) =>
@@ -1019,7 +1022,8 @@ const walkOffsets = (stops: Station[], at: { lat: number; lng: number }, factor 
 /**
  * One MOTIS search between the request's coordinates, starting and ending at
  * the given stops. A stop the bake lacks 404s the whole search, so it is
- * remembered, dropped and the search retried.
+ * remembered, dropped and the search retried, for as many as there are:
+ * nothing is remembered after a restart, and MOTIS names one at a time.
  */
 async function searchBetween(
   request: IntermodalRouteRequest,
@@ -1036,7 +1040,8 @@ async function searchBetween(
   for (const [key, value] of Object.entries(extraParams)) params.set(key, value)
 
   const baked = (list: StopOffset[]) => list.filter((o) => !unbakedStops.has(o.stopId))
-  for (let attempt = 0; ; attempt++) {
+  const giveUpAt = Date.now() + UNBAKED_BUDGET_MS
+  for (;;) {
     const known = { fromOffsets: baked(offsets.fromOffsets), toOffsets: baked(offsets.toOffsets) }
     // An empty list asks MOTIS to compute that side itself.
     if (!known.fromOffsets.length || !known.toOffsets.length) return []
@@ -1044,7 +1049,9 @@ async function searchBetween(
       return (await motisPlan(params, request, fetchFn, known)).itineraries
     } catch (err) {
       const stop = err instanceof MotisError && err.statusCode === 404 ? UNBAKED_STOP.exec(err.body)?.[1] : undefined
-      if (!stop || attempt === MAX_UNBAKED_RETRIES) throw err
+      // Only a stop that was sent can be dropped; for any other the next answer would be the same.
+      const sent = stop && [...known.fromOffsets, ...known.toOffsets].some((o) => o.stopId === stop)
+      if (!sent || Date.now() > giveUpAt) throw err
       // A search running alongside may have learned it first.
       if (unbakedStops.has(stop)) continue
       unbakedStops.add(stop)

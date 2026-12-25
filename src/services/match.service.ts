@@ -21,6 +21,11 @@
  *   - a chunk the matcher rejects ("Sequence is broken…") or does not finish in
  *     time is routed through its own points instead, so one bad stretch never
  *     fails the whole trace.
+ *
+ * GraphHopper has no time limit for matching and goes on with a call its
+ * caller has given up on. Three limits keep that from filling its cores:
+ * MATCH_MAX_VISITED_NODES bounds each search inside the matcher, a call keeps
+ * its slot until GraphHopper has really answered, and there are few slots.
  */
 
 import {
@@ -38,11 +43,15 @@ import {
 } from './route.service'
 import type { PathStructure } from '../lib/route-structures/profile'
 import { dbRouteStructureSource, getRouteStructures, type RouteStructureSource } from './route-structures.service'
+import { envNumber } from '../config/env'
 import { graphHopperTimeoutMs, graphHopperUrl, isTimeoutError } from '../lib/graphhopper'
+import { createSlots, type Slots } from '../lib/slots'
 
 // ── Limits and defaults ─────────────────────────────────────────────
 
 export const MAX_POINTS = 2000
+/** Length of a trace, straight from point to point: as far as a drive across the continent. */
+export const MAX_TRACE_METERS = 5_000_000
 
 /**
  * Candidate radius in metres. GraphHopper defaults to 40, which on bike/foot
@@ -70,6 +79,17 @@ const UPSTREAM_CONCURRENCY = 4
  * a second, so waiting longer only delays an answer that exists.
  */
 const MATCH_CHUNK_TIMEOUT_MS = 10_000
+/**
+ * Nodes one search between two candidates may visit. Unlimited by default in
+ * GraphHopper, so where two neighbouring points have no way between them, each
+ * pair of their candidates searches the whole graph. Real traces need under
+ * 1000, points 3 km apart under 3000. Past it the stretch is routed instead.
+ */
+const MATCH_MAX_VISITED_NODES = 3000
+/** A call GraphHopper has not answered by now gives its slot back all the same. */
+const MATCH_ABANDON_MS = 5 * 60_000
+/** /match calls GraphHopper works on at once. */
+const matchSlots = createSlots(Math.max(1, envNumber('MATCH_CONCURRENCY', 6)))
 /** Routed fallback for a failed chunk keeps points at least this far apart. */
 const FALLBACK_MIN_SPACING_METERS = 30
 
@@ -93,6 +113,12 @@ export interface MatchRequest {
   snapPrevention?: string[]
   maxGapMeters?: number
   maxGapSeconds?: number
+}
+
+/** Whose trace it is, so that waiting clients take turns. */
+export interface MatchCaller {
+  client: string
+  slots: Slots
 }
 
 /** One planned piece of a trace, by inclusive input-point index. Neighbours share their boundary point. */
@@ -330,21 +356,39 @@ function toGpx(points: TracePoint[]): string {
   return `<?xml version="1.0"?><gpx version="1.1" creator="barrelman"><trk><trkseg>${pts}</trkseg></trk></gpx>`
 }
 
-function matchPiece(fetchFn: FetchFn, details: string[], profile: string, gpsAccuracy: number, points: TracePoint[]) {
+/** Matches one dense chunk, or fails with a GraphHopperTimeoutError after `timeoutMs`, waiting for a slot included. */
+async function matchPiece(
+  fetchFn: FetchFn,
+  details: string[],
+  profile: string,
+  gpsAccuracy: number,
+  points: TracePoint[],
+  { client, slots }: MatchCaller,
+  timeoutMs: number,
+): Promise<PieceGeometry> {
+  const until = Date.now() + timeoutMs
+  const release = await slots.take(client, timeoutMs)
+  if (!release) throw new GraphHopperTimeoutError()
   const qs = new URLSearchParams({
     profile,
     gps_accuracy: String(gpsAccuracy),
     points_encoded: 'false',
     elevation: 'true',
     instructions: 'false',
+    max_visited_nodes: String(MATCH_MAX_VISITED_NODES),
   })
   for (const key of details) qs.append('details', key)
-  return callGraphHopper(
+  const answer = callGraphHopper(
     fetchFn,
     `${graphHopperUrl()}/match?${qs}`,
     { method: 'POST', headers: { 'content-type': 'application/gpx+xml' }, body: toGpx(points) },
-    Math.min(MATCH_CHUNK_TIMEOUT_MS, graphHopperTimeoutMs()),
-  )
+    MATCH_ABANDON_MS,
+  ).finally(release)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new GraphHopperTimeoutError()), Math.max(0, until - Date.now()))
+  })
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer))
 }
 
 /** waypoints are [lon, lat]. */
@@ -490,6 +534,11 @@ export function validateMatchRequest(req: MatchRequest): ResolvedMatchRequest {
   if (!req.profile || typeof req.profile !== 'string') throw new MatchRequestError('profile is required')
   if (req.points.length < 2) throw new MatchRequestError('At least 2 points are required')
   if (req.points.length > MAX_POINTS) throw new MatchRequestError(`At most ${MAX_POINTS} points per request`)
+  let meters = 0
+  for (let i = 1; i < req.points.length; i++) {
+    meters += haversine(req.points[i - 1].lat, req.points[i - 1].lon, req.points[i].lat, req.points[i].lon)
+  }
+  if (meters > MAX_TRACE_METERS) throw new MatchRequestError(`A trace may be at most ${MAX_TRACE_METERS / 1000} km long`)
 
   const gpsAccuracy = req.gpsAccuracy ?? DEFAULT_GPS_ACCURACY
   if (!Number.isFinite(gpsAccuracy) || gpsAccuracy < MIN_GPS_ACCURACY || gpsAccuracy > MAX_GPS_ACCURACY) {
@@ -509,7 +558,7 @@ export function validateMatchRequest(req: MatchRequest): ResolvedMatchRequest {
 export async function matchTrace(
   request: MatchRequest,
   fetchFn: FetchFn = (url, init) => fetch(url, init),
-  structureSource: RouteStructureSource = dbRouteStructureSource,
+  { client = '', slots = matchSlots, structureSource = dbRouteStructureSource }: Partial<MatchCaller> & { structureSource?: RouteStructureSource } = {},
 ): Promise<MatchResponse> {
   const req = validateMatchRequest(request)
   const { points, profile } = req
@@ -530,8 +579,11 @@ export async function matchTrace(
     const piece = pieces[i]
     const slice = points.slice(piece.start, piece.end + 1)
     try {
-      if (Date.now() > deadline) throw new GraphHopperTimeoutError()
-      results[i] = await matchPiece(fetchFn, detailKeys, profile, req.gpsAccuracy, slice)
+      const left = deadline - Date.now()
+      if (left < 0) throw new GraphHopperTimeoutError()
+      results[i] = await matchPiece(
+        fetchFn, detailKeys, profile, req.gpsAccuracy, slice, { client, slots }, Math.min(MATCH_CHUNK_TIMEOUT_MS, graphHopperTimeoutMs(), left),
+      )
     } catch (err) {
       const timedOut = err instanceof GraphHopperTimeoutError
       // GraphHopper answers an unmatchable trace with a 400 ("Sequence is
