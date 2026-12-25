@@ -58,6 +58,7 @@ import {
   type Way,
 } from './profile'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
+import { pinnedSamples, runOut } from './runout'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
 import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
@@ -1123,11 +1124,11 @@ function scrap(s: Solved, solved: Solved[]): boolean {
 
 /** A deck's nodes tagged `ele`, at their places along it, those it can believe (see `trustedPins`). */
 function pinsAlong(chain: Chain, d: number[], g: number[]): Pin[] {
-  const pins = (chain.pins ?? []).flatMap(({ point, height, under }) => {
+  const pins = (chain.pins ?? []).flatMap(({ point, height, under, surveyed }) => {
     const near = beside(chain.points, point)
     // A pin's node is on the way; off it, it is a way folded into another deck.
     if (near.distance > 1) return []
-    return [{ at: d[near.segment - 1] + (d[near.segment] - d[near.segment - 1]) * near.t, height, ...(under ? { under } : {}) }]
+    return [{ at: d[near.segment - 1] + (d[near.segment] - d[near.segment - 1]) * near.t, height, ...(under ? { under } : {}), ...(surveyed ? { surveyed } : {}) }]
   })
   return trustedPins(pins, d, g)
 }
@@ -1202,7 +1203,8 @@ function pinnedUnder(ways: Way[]): Way[] {
   })
 }
 
-export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
+/** The decks of `input`, each settled against its ground, what it crosses, its pins and the decks it meets. */
+async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
   const ways = pinnedUnder(input.ways)
   const decks = absorbTracks(absorbPaths(fitted(parted(chains(ways), ways, input.outlines), input.outlines, input.kerbs))) as Fitted[]
   // An end lands where a road on the ground meets it, rests where it meets
@@ -1317,6 +1319,45 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
   for (let pass = 0; pass < SETTLE; pass++) for (const s of solved) meetRests(s)
   // Bringing ends onto what they rest on and merges may have moved a pinned deck a little off its pins: put back.
   for (const s of solved) repinned(s)
+  return solved
+}
+
+/** The decks a survey holds, and the rest as they stand without it but for what it corrects near them (see runout.ts). */
+async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
+  const whole = (s: Solved) => s.pins.some(p => p.surveyed) && pinnedSamples(s).every(Boolean)
+  // Two surveyed ends and nothing between: straight, whatever it was bent to under them.
+  for (const s of solved) if (whole(s) && s.pins.length === 2) s.z = s.d.map(d => heightAt(s.pins.map(p => p.at), s.pins.map(p => p.height), d))
+  const same = (s: Solved) => `${s.chain.kind}/${s.chain.ways}/${s.z.length}`
+  const bare = input.ways.map(w => (w.pins?.some(p => p.surveyed) ? { ...w, pins: w.pins.filter(p => !p.surveyed) } : w))
+  const without = new Map((await settled({ ...input, ways: bare }, ground)).map(s => [same(s), s.z]))
+  runOut(solved, s => without.get(same(s)) ?? null, s => floors(s), s => {
+    if (s.chain.kind === 'path') return []
+    const before = without.get(same(s))
+    return solved.filter(o => o.chain.layer < s.chain.layer && meet(box(s.chain.points), box(o.chain.points))).flatMap(o => {
+      const under = without.get(same(o))
+      return over(s, o).flatMap(({ at, segment, t, clear }) => {
+        const there = o.d[segment - 1] + (o.d[segment] - o.d[segment - 1]) * t
+        const height = heightAt(o.d, o.z, there) + clear
+        const room = (z: number[], low: number[]) => heightAt(s.d, z, at) - heightAt(o.d, low, there)
+        // Only what the survey took: decks that stood closer before are left so.
+        return !before || !under || room(s.z, o.z) < Math.min(clear, room(before, under)) - 0.5 ? [{ at, height }] : []
+      })
+    })
+  })
+  // An end the survey leaves above the ground no longer lands on it.
+  for (const s of solved)
+    s.grounded = s.grounded.map((g, i) => {
+      const k = i ? s.z.length - 1 : 0
+      return g && s.z[k] - Math.max(s.g[k], s.lands[i]?.height ?? -Infinity, without.get(same(s))?.[k] ?? -Infinity) <= LANDED
+    }) as [boolean, boolean]
+  // A deck surveyed from end to end meets its neighbours where the survey has it.
+  for (let pass = 0; pass < SETTLE; pass++) for (const s of solved) if (!whole(s)) meetRests(s)
+  for (const s of solved) repinned(s)
+}
+
+export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
+  const solved = await settled(input, ground)
+  if (solved.some(s => s.pins.some(p => p.surveyed))) await ranOut(input, solved, ground)
   // A scrap of footbridge meeting nothing at either end would stand alone in mid air.
   const scraps = solved.filter(s => scrap(s, solved))
   for (const s of scraps.filter(s => !solved.some(o => !scraps.includes(o) && o.on.some(r => r.deck === s)))) solved.splice(solved.indexOf(s), 1)

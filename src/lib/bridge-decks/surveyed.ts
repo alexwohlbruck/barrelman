@@ -111,7 +111,7 @@ export function surveyedWays(ways: Way[], surveyed: Surveyed[], landed: Set<stri
     spots.forEach(({ point, own, at }, i) => {
       const height = at >= free[0] && at <= free[1] ? best[i] : null
       if (height === null && !own) return
-      if (height !== null) pins.push({ vertex: points.length, height, ...(under ? { under } : {}) })
+      if (height !== null) pins.push({ vertex: points.length, height, surveyed: true, ...(under ? { under } : {}) })
       points.push(point)
     })
     return pins.length ? { ...way, points, pins } : way
