@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* `POST /match` on foot or by bike also routes across spaces that 26 to 100 paths cross, such as the one at Grand Central, instead of matching in them. A 160 m walk there kept the matcher busy past its ten seconds and answered only after that; it now takes under half a second and gives the same route.
+
 ## [0.10.93] - 2026-12-25
 
 ### Fixed
