@@ -32,15 +32,19 @@
 
 import {
   DETAIL_KEYS,
+  OPTIONAL_DETAIL_KEYS,
   GraphHopperError,
   buildCumulativeDistances,
   buildEdgeSegments,
   computeElevationStats,
+  graphEncodedValues,
   haversine,
   type ElevationStats,
   type FetchFn,
   type RouteEdgeSegment,
 } from './route.service'
+import type { PathStructure } from '../lib/route-structures/profile'
+import { dbRouteStructureSource, getRouteStructures, type RouteStructureSource } from './route-structures.service'
 import { envNumber } from '../config/env'
 import { graphHopperTimeoutMs, graphHopperUrl, isTimeoutError } from '../lib/graphhopper'
 import type { Crowded } from '../lib/area-paths/crowded'
@@ -164,6 +168,8 @@ export interface MatchResponse {
     elevation_stats: ElevationStats
     snapped_points: SnappedPoint[]
     segments: MatchSegment[]
+    /** Bridges, tunnels and covered ways along the path, as on /route. */
+    structures?: PathStructure[]
   }>
   map_matching: {
     input_points: number
@@ -362,6 +368,7 @@ function toGpx(points: TracePoint[]): string {
 /** Matches one dense chunk, or fails with a GraphHopperTimeoutError after `timeoutMs`, waiting for a slot included. */
 async function matchPiece(
   fetchFn: FetchFn,
+  details: string[],
   profile: string,
   gpsAccuracy: number,
   points: TracePoint[],
@@ -379,7 +386,7 @@ async function matchPiece(
     instructions: 'false',
     max_visited_nodes: String(MATCH_MAX_VISITED_NODES),
   })
-  for (const key of MATCH_DETAIL_KEYS) qs.append('details', key)
+  for (const key of details) qs.append('details', key)
   const answer = callGraphHopper(
     fetchFn,
     `${graphHopperUrl()}/match?${qs}`,
@@ -395,7 +402,7 @@ async function matchPiece(
 }
 
 /** waypoints are [lon, lat]. */
-function routePiece(fetchFn: FetchFn, profile: string, waypoints: number[][], snapPrevention?: string[]) {
+function routePiece(fetchFn: FetchFn, details: string[], profile: string, waypoints: number[][], snapPrevention?: string[]) {
   return callGraphHopper(fetchFn, `${graphHopperUrl()}/route`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -405,7 +412,7 @@ function routePiece(fetchFn: FetchFn, profile: string, waypoints: number[][], sn
       points_encoded: false,
       elevation: true,
       instructions: false,
-      details: MATCH_DETAIL_KEYS,
+      details,
       ...(snapPrevention?.length ? { snap_preventions: snapPrevention } : {}),
     }),
   })
@@ -561,13 +568,17 @@ export function validateMatchRequest(req: MatchRequest): ResolvedMatchRequest {
 export async function matchTrace(
   request: MatchRequest,
   fetchFn: FetchFn = (url, init) => fetch(url, init),
-  { client = '', slots = matchSlots, plazas = crowdedNear }: Partial<MatchCaller> & { plazas?: () => Promise<Crowded> } = {},
+  {
+    client = '', slots = matchSlots, plazas = crowdedNear, structureSource = dbRouteStructureSource,
+  }: Partial<MatchCaller> & { plazas?: () => Promise<Crowded>; structureSource?: RouteStructureSource } = {},
 ): Promise<MatchResponse> {
   const req = validateMatchRequest(request)
   const { points, profile } = req
   const crowded = profile === 'car' ? null : await plazas().catch(() => null)
   // The matcher takes its candidates from a box of twice the accuracy to each side.
   const pieces = planTrace(points, { ...req, inPlaza: (p) => crowded?.(p.lon, p.lat, 2 * Math.SQRT2 * req.gpsAccuracy) ?? false })
+  const available = await graphEncodedValues(fetchFn)
+  const detailKeys = [...MATCH_DETAIL_KEYS, ...OPTIONAL_DETAIL_KEYS.filter(key => available.has(key))]
   // Past this, chunks not yet started are routed without trying the matcher,
   // so a long trace on a slow engine still answers in bounded time.
   const deadline = Date.now() + graphHopperTimeoutMs()
@@ -585,7 +596,7 @@ export async function matchTrace(
       const left = deadline - Date.now()
       if (left < 0) throw new GraphHopperTimeoutError()
       results[i] = await matchPiece(
-        fetchFn, profile, req.gpsAccuracy, slice, { client, slots }, Math.min(MATCH_CHUNK_TIMEOUT_MS, graphHopperTimeoutMs(), left),
+        fetchFn, detailKeys, profile, req.gpsAccuracy, slice, { client, slots }, Math.min(MATCH_CHUNK_TIMEOUT_MS, graphHopperTimeoutMs(), left),
       )
     } catch (err) {
       const timedOut = err instanceof GraphHopperTimeoutError
@@ -595,7 +606,7 @@ export async function matchTrace(
       if (!timedOut && !(err instanceof GraphHopperError && err.statusCode === 400)) throw err
       const waypoints = thin(slice, FALLBACK_MIN_SPACING_METERS).map((p) => [p.lon, p.lat])
       results[i] = {
-        ...(await routePiece(fetchFn, profile, waypoints, req.snapPrevention)),
+        ...(await routePiece(fetchFn, detailKeys, profile, waypoints, req.snapPrevention)),
         fallback: timedOut ? 'match_timeout' : 'match_failed',
       }
     }
@@ -612,7 +623,10 @@ export async function matchTrace(
     const after = results[i + 1]?.coordinates
     if (before?.length) waypoints[0] = before[before.length - 1].slice(0, 2)
     if (after?.length) waypoints[waypoints.length - 1] = after[0].slice(0, 2)
-    results[i] = { ...(await routePiece(fetchFn, profile, waypoints, req.snapPrevention)), ...(piece.plaza && { fallback: 'plaza' as const }) }
+    results[i] = {
+      ...(await routePiece(fetchFn, detailKeys, profile, waypoints, req.snapPrevention)),
+      ...(piece.plaza && { fallback: 'plaza' as const }),
+    }
   })
 
   // Stitch.
@@ -643,6 +657,7 @@ export async function matchTrace(
   // GraphHopper's own distances, summed, as /route reports them. Edge segments
   // and distance_along use the haversine cumulative, also as /route does.
   const cumulative = buildCumulativeDistances(coords)
+  const structures = await getRouteStructures({ coordinates: coords, distances: cumulative, details }, structureSource)
   const matchedPoints = new Set<number>()
   for (const s of segments) {
     if (s.type !== 'matched') continue
@@ -662,6 +677,7 @@ export async function matchTrace(
       elevation_stats: computeElevationStats(coords),
       snapped_points: snapPoints(points, coords, cumulative, ranges),
       segments,
+      ...(structures && { structures }),
     }],
     map_matching: {
       input_points: points.length,
