@@ -288,7 +288,9 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
     out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth })
   }
   const water = input.water.filter(ring => meet(own, box(ring)))
-  const level = still(s.d, s.g)
+  // Not under a low boardwalk or trestle, which stands in the shallows of it.
+  const tall = s.chain.kind === 'road' || s.chain.layer > 1
+  const level = tall ? still(s.d, s.g) : []
   if (water.length || level.some(Boolean))
     s.chain.points.forEach((p, i) => {
       if (level[i] || water.some(ring => inside(p, ring))) out!.push({ at: s.d[i], height: s.g[i] + CLEARANCE.water, span: true })
@@ -304,7 +306,7 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   out.push(...wayEle(s, input))
   // Nothing says how high it is: over wide water, high enough for ships, but for a bridge that opens for them.
   const opens = input.ways.some(w => w.movable && s.chain.ways.includes(w.id))
-  if ((s.chain.kind === 'road' || s.chain.layer > 1) && !base && !opens && !out.some(n => !n.span && n.exact)) sailed(out, s.d)
+  if (tall && !base && !opens && !out.some(n => !n.span && n.exact)) sailed(out, s.d)
   return out
 }
 
