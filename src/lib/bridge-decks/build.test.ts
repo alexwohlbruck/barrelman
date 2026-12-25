@@ -172,14 +172,24 @@ describe('buildDecks', () => {
     expect(far.heights[0]).toBe(200)
   })
 
+  it('lands on the road past lost fill only where a deck can climb between its ends', async () => {
+    // A step up of 5 m, 60 m past the end.
+    const walled = (to: number) => ({ async load() {}, at: ([x]: Point) => (x > east(to + 60)[0] ? 205 : 200) })
+    const end = (to: number) => buildDecks(input({ ways: [way(1, 0, to)], onGround: new Set([key(east(0)), key(east(to))]) }), walled(to)).then(([deck]) => deck.heights.at(-1)!)
+    expect(await end(200)).toBeCloseTo(205, 0)
+    expect(await end(30)).toBeCloseTo(200, 0)
+  })
+
   it('leaves room for ships over a tidal river mapped by its coast alone, and none over a road as level', async () => {
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
     const middle = (level: number, over: Partial<Way> = {}) => buildDecks(input({
       ways: [{ ...way(1, 0, 700), ...over }], onGround: new Set([key(east(0)), key(east(700))]),
     }), river(level)).then(([deck]) => deck.heights[Math.round(350 / STEP)] - level)
     expect(await middle(-1)).toBeGreaterThan(15)
-    // A boardwalk or a trestle with a movable span stays low.
+    // A boardwalk stays low.
     expect(await middle(-1, { kind: 'path', width: 3 })).toBeLessThan(13)
+    // So does a bridge that opens for ships.
+    expect(await middle(-1, { movable: true })).toBeLessThan(13)
     expect(await middle(40)).toBeLessThan(13)
   })
 

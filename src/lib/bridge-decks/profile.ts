@@ -29,6 +29,8 @@ export type Way = {
   /** OSM `layer`, at least 1; `untagged` where the way has none and 1 is assumed. */
   layer: number
   untagged?: boolean
+  /** Whether it is a span that opens for ships. */
+  movable?: boolean
   /** Carriageway width in metres. */
   width: number
   /** The road it carries, by class and ref or name, so a junction carries the road on rather than a ramp that happens to run straighter. */
@@ -586,12 +588,13 @@ export function landing(beyond: number[], end: number): Landing | null {
 /**
  * An approach between walls is often lost from bare-earth terrain together with
  * its bridge. Its far edge is a step up along the road: `steep` is a rise per
- * metre no road climbs, `rise` and `most` the metres it may come to. Past it the
- * road must run on for `over` metres (at least `least` of them read) no steeper
- * than `level` and within `rough` metres of a line, which is carried back to the
- * deck's end at up to `grade`.
+ * metre no road climbs, `rise` the least metres it comes to. Past it the road
+ * must run on for `over` metres (at least `least` of them read) no steeper than
+ * `level` and within `rough` metres of a line, which is carried back to the
+ * deck's end at up to `grade`: it must reach it `lift` to `most` metres over the
+ * terrain there. A smaller step is most often a kerb or another road's wall.
  */
-export const WALL = { far: 100, steep: 0.25, rise: 1.5, most: 10, level: 0.08, over: 20, least: 10, rough: 0.4, grade: 0.05 }
+export const WALL = { far: 100, steep: 0.25, rise: 1.5, lift: 2.7, most: 10, level: 0.08, over: 20, least: 10, rough: 0.4, grade: 0.05 }
 
 /** Far edge of a hole wider than a hollow: a step up in the ground along the road, which no road climbs, onto road that runs on level. */
 function walled(beyond: number[], end: number): Landing | null {
@@ -618,7 +621,7 @@ function walled(beyond: number[], end: number): Landing | null {
     const run = from * LANDING.step
     const top = mean - grade * m * LANDING.step
     const height = top - Math.max(-WALL.grade, Math.min(WALL.grade, grade)) * run
-    return height - end < LANDING.hole || height - end > WALL.most ? null : { height, run, bank: false, far: true }
+    return height - end < WALL.lift || height - end > WALL.most ? null : { height, run, bank: false, far: true }
   }
   return null
 }
@@ -714,47 +717,16 @@ export function arch(d: number[], lower: number[]): number[] {
  * but never below the straight line between its ends, which it takes where
  * they lie farther apart in height than MAX_GRADE allows.
  */
-export function align(d: number[], lower: number[], anchors: [number | null, number | null], el = false, over?: { ground: number[]; span: boolean[]; rail: boolean; layer: number }): number[] {
+export function align(d: number[], lower: number[], anchors: [number | null, number | null], el = false): number[] {
   const n = lower.length
   const total = d[n - 1] || 1
   const steep = Math.abs(lower[n - 1] - lower[0]) > MAX_GRADE * total
   const taut = arch(d, lower)
-  return (el ? sagged(d, lower, taut) : over ? draped(d, lower, taut, over) : taut).map((z, i) => {
+  return (el ? sagged(d, lower, taut) : taut).map((z, i) => {
     if (anchors[0] !== null) z = Math.min(z, anchors[0] + MAX_GRADE * d[i])
     if (anchors[1] !== null) z = Math.min(z, anchors[1] + MAX_GRADE * (total - d[i]))
     return steep ? Math.max(z, lower[0] + ((lower[n - 1] - lower[0]) * d[i]) / total) : z
   })
-}
-
-/**
- * A viaduct follows the ground it crosses rather than running straight between
- * its ends. It stands `rise` metres up, `layer` more for each layer over the
- * first, reached from its ends at `climb`; it comes down at most `grade` steep
- * and bends upward by at most `sag` (slope per metre), a railway less of both.
- * Heights are close to the medians lidar shows in thirteen cities.
- */
-export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002 }
-
-/** The lowest line over a deck's needs that bends upward no more than a road does, straight over water, and never above the taut one. */
-
-function draped(d: number[], lower: number[], taut: number[], { ground, span, rail, layer }: { ground: number[]; span: boolean[]; rail: boolean; layer: number }): number[] {
-  const n = d.length
-  const total = d[n - 1]
-  const grade = rail ? DRAPE.railGrade : DRAPE.grade
-  const least = lower.map((v, i) => Math.max(v, Math.min(ground[i] + DRAPE.rise + DRAPE.layer * (layer - 1), lower[0] + DRAPE.climb * d[i], lower[n - 1] + DRAPE.climb * (total - d[i]))))
-  least[0] = lower[0]
-  least[n - 1] = lower[n - 1]
-  for (let i = 1; i < n; i++) least[i] = Math.max(least[i], least[i - 1] - grade * (d[i] - d[i - 1]))
-  for (let i = n - 2; i >= 0; i--) least[i] = Math.max(least[i], least[i + 1] - grade * (d[i + 1] - d[i]))
-  const bent = [0]
-  let slope = 0
-  for (let i = 1; i < n; i++) {
-    const step = d[i] - d[i - 1]
-    const by = span[i] || span[i - 1] ? 0 : rail ? DRAPE.railSag : DRAPE.sag
-    bent.push(bent[i - 1] + slope * step + (by * step * step) / 2)
-    slope += by * step
-  }
-  return arch(d, least.map((v, i) => v - bent[i])).map((v, i) => Math.min(taut[i], v + bent[i]))
 }
 
 /** Metres an elevated line's grade line is drawn taut across: a few blocks, so it runs level from street to street and comes down between. */
@@ -928,7 +900,7 @@ function lifts(d: number[], short: number[], marks: number[]): number[] {
  * those pins show it overstated; a pin at an end is that end's height.
  */
 export function solve(
-  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; el?: boolean; kind?: Kind },
+  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; el?: boolean },
   ground: number[],
   needs: Need[],
   resting: [number | null, number | null] = [null, null],
@@ -954,12 +926,7 @@ export function solve(
   lower[0] = za
   lower[n - 1] = zb
   const heldEnds: [number | null, number | null] = [anchored[0] ? za : null, anchored[1] ? zb : null]
-  if (!inner.length) {
-    const span = d.map(s => needs.some(need => need.span && Math.abs(s - need.at) <= CURVE / 2))
-    // A recorded height already says how the deck runs.
-    const drape = needs.some(n => n.exact) ? undefined : { ground: steady(ground, d), span, rail: chain.kind === 'rail', layer: chain.layer }
-    return align(d, lower, heldEnds, chain.el, drape)
-  }
+  if (!inner.length) return align(d, lower, heldEnds, chain.el)
   const base = pinned(d, inner, heldEnds)
   const marks = [0, ...inner.map(p => p.at), total]
   // A pin below what the deck is said to clear at it shows that clearance overstated: between pins it is eased by what the pins either side show.

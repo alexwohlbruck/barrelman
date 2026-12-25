@@ -68,9 +68,7 @@ export const STEP = 6
 /** What a row holds: 2 adds each side's edge at every sample, and its end caps, where a deck follows its outline. */
 export const FORMAT = 2
 /** Room a deck's underside leaves over what it crosses, plus the slab, in metres. */
-export const CLEARANCE = { road: 6.5, rail: 8, path: 4, water: 4, deck: 6.5, beside: 3 } as const
-/** Metres more each layer over the first leaves over a road or a track: stacked decks stand on taller frames. */
-const LAYER_CLEARANCE = 1
+export const CLEARANCE = { road: 6, rail: 8, path: 4, water: 4, deck: 6.5, beside: 3 } as const
 /** Metres a track's girders, ties and rail stand deeper than a road deck's slab, which CLEARANCE allows for. */
 export const TRACK_DEPTH = 2
 /** Metres past a lower roadway's edge within which a walkway on a higher layer is carried above it. */
@@ -287,7 +285,7 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   const depth = s.chain.kind === 'rail' ? TRACK_DEPTH : 0
   for (const { kind, at, level, covered } of crossedBy.get(s.chain) ?? []) {
     const under = heightAt(s.d, s.g, at)
-    out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth + (kind === 'road' || kind === 'rail' ? LAYER_CLEARANCE * (s.chain.layer - 1) : 0) })
+    out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth })
   }
   const water = input.water.filter(ring => meet(own, box(ring)))
   const level = still(s.d, s.g)
@@ -304,8 +302,9 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   if (base) out.push(...levelNeeds(s.chain.points, s.chain.points.map(p => within(p, outline!.rings)), outline!, base.ground).map(n => (hung !== null ? { ...n, height: n.height - hung } : { ...n, exact: n.exact && s.chain.layer === base.layer })))
   if (input.seamarks?.length) out.push(...clearanceNeeds(s.chain.points, s.d, s.g.map(surface), input.seamarks.filter(m => covers(grow(own, SEAMARK_REACH), m.point))))
   out.push(...wayEle(s, input))
-  // Nothing says how high it is: over wide water, high enough for ships.
-  if ((s.chain.kind === 'road' || s.chain.layer > 1) && !base && !out.some(n => !n.span && n.exact)) sailed(out, s.d)
+  // Nothing says how high it is: over wide water, high enough for ships, but for a bridge that opens for them.
+  const opens = input.ways.some(w => w.movable && s.chain.ways.includes(w.id))
+  if ((s.chain.kind === 'road' || s.chain.layer > 1) && !base && !opens && !out.some(n => !n.span && n.exact)) sailed(out, s.d)
   return out
 }
 
@@ -932,6 +931,12 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
         const junction = junctionAhead(shaped[k].points, end as 0 | 1, onward, road, road ? roadsOnly : onward) - JUNCTION_ROOM
         return land.bank || land.run <= junction ? land : null
       }) as [Landing | null, Landing | null]
+      // No deck climbs so between its ends: the far edge found is another road's.
+      const level = [g[0], g[g.length - 1]]
+      const [a, b] = lands[k].map((l, end) => l?.height ?? level[end])
+      const length = along(shaped[k].points)[g.length - 1]
+      if (grounded[k][0] && grounded[k][1] && Math.abs(a - b) > Math.max(MAX_GRADE * length, Math.abs(level[0] - level[1])))
+        lands[k] = lands[k].map(l => (l?.far ? null : l)) as [Landing | null, Landing | null]
     }
   }
   return { under: out, lands, roads }

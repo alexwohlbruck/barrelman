@@ -4,7 +4,7 @@ import {
   fair,
   VERTICAL_CURVE,
   PINNED,
-  absorbPaths, absorbTracks, along, beside, clearOfWalkways, closeVerges, detab, GORE_GAP, holdGores, landing, LANDING, arch, chains, crossings, DRAPE, fitEdges, joinNeighbours, MAX_GRADE, mercator, paveGores, pinned, resample, sideAt, smooth, solve, steady, WALL, widen,
+  absorbPaths, absorbTracks, along, beside, clearOfWalkways, closeVerges, detab, GORE_GAP, holdGores, landing, LANDING, arch, chains, crossings, fitEdges, joinNeighbours, MAX_GRADE, mercator, paveGores, pinned, resample, sideAt, smooth, solve, steady, WALL, widen,
   type Chain, type Pin, type Point, type Way,
 } from './profile'
 
@@ -199,6 +199,8 @@ describe('landing', () => {
     expect(landing(far(s => (s < 60 ? 201 : 207 + (s - 60) * 0.3)), 201)).toBeNull()
     expect(landing(far(s => (s < 60 ? 201 : 215)), 201)).toBeNull()
     expect(landing(far(s => (s < 60 ? 201 : 195)), 201)).toBeNull()
+    // Nor is a low one, which is most often a kerb or the wall of another road.
+    expect(landing(far(s => (s < 60 ? 201 : 203)), 201)).toBeNull()
   })
 
   it('leaves an end alone where the road beyond carries on at its height, or a long way down', () => {
@@ -373,19 +375,8 @@ describe('an elevated line', () => {
     for (const at of [1500, 3700]) expect(z[Math.round(at / 6)]).toBeCloseTo(106, 1)
   })
 
-  it('brings a mainline viaduct down over the ground it crosses too, higher and more gently', () => {
-    const z = solve({ ...line, el: false }, ground, streets, [130, null])
-    for (const v of middle(z).slice(0, -80)) expect(Math.abs(v - 100 - DRAPE.rise)).toBeLessThan(1)
-    // No sharper upward bend than a road's own.
-    for (let i = 60; i < z.length - 60; i++) expect((z[i + 1] - 2 * z[i] + z[i - 1]) / 36).toBeLessThan(DRAPE.sag * 1.5)
-  })
-
-  it('keeps a viaduct straight over water, and never above the line between its ends', () => {
-    const wet = [2000, 2500, 3000].map(at => ({ at, height: 112, span: true }))
-    const z = solve({ ...line, el: false }, ground, wet, [130, null])
-    const taut = solve({ ...line, el: false }, ground, wet.map(({ at, height }) => ({ at, height, exact: false })), [130, null])
-    for (const { at, height } of wet) expect(z[Math.round(at / 6)]).toBeGreaterThan(height - 0.5)
-    for (const [i, v] of z.entries()) expect(v).toBeLessThan(Math.max(taut[i], 100 + DRAPE.rise) + 1)
+  it('leaves a mainline viaduct as high as its ends hold it', () => {
+    expect(solve({ ...line, el: false }, ground, streets, [130, null])[500]).toBeGreaterThan(115)
   })
 })
 
