@@ -4,7 +4,7 @@ import {
   fair,
   VERTICAL_CURVE,
   PINNED,
-  absorbPaths, absorbTracks, along, beside, clearOfWalkways, closeVerges, detab, GORE_GAP, holdGores, landing, LANDING, arch, chains, crossings, fitEdges, joinNeighbours, MAX_GRADE, mercator, paveGores, pinned, resample, sideAt, smooth, solve, steady, WALL, widen,
+  absorbPaths, align, absorbTracks, along, beside, clearOfWalkways, closeVerges, detab, GORE_GAP, holdGores, landing, LANDING, arch, chains, crossings, fitEdges, joinNeighbours, MAX_GRADE, mercator, paveGores, pinned, resample, sideAt, smooth, solve, steady, WALL, widen,
   type Chain, type Pin, type Point, type Way,
 } from './profile'
 
@@ -665,4 +665,13 @@ describe('clearOfWalkways', () => {
     const [deck] = clearOfWalkways([road(2), walkway(-8, 1)])
     expect(deck.sides).toBeUndefined()
   })
+})
+
+it('an elevated line coming off a high bridge runs down to the streets, it does not drop to them', () => {
+  const d = Array.from({ length: 94 }, (_, i) => i * 6)
+  // 40 m up where it leaves the bridge, over streets it need only clear by 8 m.
+  const lower = d.map((_, i) => (i === 0 ? 40 : 10))
+  const z = align(d, lower, [null, null], true)
+  for (let i = 1; i < z.length; i++) expect(z[i - 1] - z[i]).toBeLessThanOrEqual(MAX_GRADE * 6 + 1e-6)
+  expect(z[93]).toBeCloseTo(10)
 })

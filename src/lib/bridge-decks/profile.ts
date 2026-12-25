@@ -735,13 +735,19 @@ const EL_REACH = 300
 /** Rapid transit carried over the streets, by its `road`, whose grade line follows them rather than running taut between its ends. */
 export const EL = /^(subway|light_rail)\//
 
-/** An arch over `lower` drawn taut across EL_REACH about each sample, no higher than `z`. */
+/**
+ * An arch over `lower` drawn taut across EL_REACH about each sample, no higher
+ * than `z`, and no lower than MAX_GRADE down from either end: a line coming off
+ * a high bridge runs down to the streets, it does not drop to them.
+ */
 function sagged(d: number[], lower: number[], z: number[]): number[] {
   let [from, to] = [0, 0]
+  const end = d.length - 1
   return z.map((v, i) => {
+    const least = Math.max(lower[0] - MAX_GRADE * d[i], lower[end] - MAX_GRADE * (d[end] - d[i]))
     while (d[i] - d[from] > EL_REACH / 2) from++
     while (to < d.length - 1 && d[to + 1] - d[i] <= EL_REACH / 2) to++
-    return Math.min(v, arch(d.slice(from, to + 1), lower.slice(from, to + 1))[i - from])
+    return Math.min(v, Math.max(least, arch(d.slice(from, to + 1), lower.slice(from, to + 1))[i - from]))
   })
 }
 
