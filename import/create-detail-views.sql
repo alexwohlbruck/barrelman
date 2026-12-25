@@ -956,6 +956,49 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   END
 $$;
 
+-- Playgrounds and outdoor seating: what a client needs to stand equipment and
+-- tables on. `kind` is `playground` or `seating` for a mapped place, `venue` for
+-- a café or the like that says it has outdoor seating without a place of its
+-- own mapped, and `equipment` for one piece, whose `playground=*` value is
+-- `item`. `place` is where a venue's tables stand (`sidewalk`, `patio`, ...),
+-- `covered` whether there is a roof over them, and `direction` the bearing in
+-- degrees that a piece faces, where mapped.
+--
+-- What is indoors or on a roof is left out: a client has no height to stand it
+-- at. So are paint and water (`hopscotch`, `map`, `splash_pad`) of the
+-- equipment, which are nothing to stand.
+DROP VIEW IF EXISTS play_seating_live;
+CREATE VIEW play_seating_live AS
+SELECT * FROM (
+  SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+         id, geom,
+         CASE
+           WHEN tags->>'leisure' = 'playground' THEN 'playground'
+           WHEN tags->>'leisure' = 'outdoor_seating' THEN 'seating'
+           WHEN tags ? 'playground' AND osm_word(tags->>'playground') NOT IN
+             ('yes', 'no', 'hopscotch', 'map', 'splash_pad', 'water') THEN 'equipment'
+           WHEN osm_word(tags->>'outdoor_seating') NOT IN
+             ('no', 'none', 'separate', 'roof', 'rooftop', 'balcony') THEN 'venue'
+         END as kind,
+         CASE WHEN COALESCE(tags->>'leisure', '') NOT IN ('playground', 'outdoor_seating')
+              THEN left(osm_word(tags->>'playground'), 40) END as item,
+         CASE WHEN osm_word(tags->>'outdoor_seating') IN
+                ('sidewalk', 'street', 'parklet', 'pedestrian_zone', 'garden', 'patio', 'terrace',
+                 'veranda', 'backyard', 'courtyard', 'deck')
+              THEN osm_word(tags->>'outdoor_seating') END as place,
+         CASE WHEN COALESCE(tags->>'covered', 'no') NOT IN ('no', 'partial')
+                OR tags->>'building' IN ('roof', 'canopy') OR tags->>'shelter' = 'yes'
+              THEN true END as covered,
+         osm_bearing(tags->>'direction') as direction
+  FROM geo_places
+  WHERE geom_type IN ('point', 'line', 'area')
+    AND (tags->>'leisure' IN ('playground', 'outdoor_seating') OR tags ? 'playground' OR tags ? 'outdoor_seating')
+    AND COALESCE(tags->>'indoor', 'no') = 'no'
+    AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop')
+) places
+WHERE kind IS NOT NULL;
+SELECT ensure_stored_layer('play_seating', 'v1');
+
 -- Materials worth a colour of their own. A fixed list, so free text does not
 -- fill a tile's dictionary.
 CREATE OR REPLACE FUNCTION building_material(value text) RETURNS text

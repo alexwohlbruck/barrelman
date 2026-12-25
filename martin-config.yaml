@@ -590,6 +590,28 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    # Playgrounds, their equipment and outdoor seating, from `play_seating` (see
+    # import/create-detail-views.sql). Whole outlines in every tile they touch,
+    # so that a client lays one out the same from each.
+    play_seating:
+      schema: public
+      table: play_seating
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        id: id
+        kind: kind
+        item: item
+        place: place
+        covered: covered
+        direction: direction
+      buffer: 64
+      clip_geom: false
+
     # Golf course surfaces, hole lines, hole numbers and pins, from
     # `golf_features` (see import/create-detail-views.sql).
     golf_features:

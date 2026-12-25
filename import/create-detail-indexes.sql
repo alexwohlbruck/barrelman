@@ -94,6 +94,11 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_object_areas_geom_idx
                OR tags->>'natural' IN ('scrub', 'shrubbery')))
          OR (geom_type = 'point' AND tags->>'natural' = 'shrub'));
 
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_play_seating_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type IN ('point', 'line', 'area')
+  AND (tags->>'leisure' IN ('playground', 'outdoor_seating') OR tags ? 'playground' OR tags ? 'outdoor_seating');
+
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_golf_geom_idx
   ON geo_places USING gist (geom)
   WHERE (geom_type = 'area'

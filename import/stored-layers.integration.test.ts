@@ -27,6 +27,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  play_seating: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -125,6 +126,18 @@ const features: Feature[] = [
   ring(-71.3, 42.39, 0.001, { leisure: 'track', sport: 'running;athletics', lanes: 'eight' }),
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
+
+  area(-73.97, 40.77, 0.0004, { leisure: 'playground', playground: 'swing;slide' }),
+  point(-73.97, 40.77, { playground: 'Swing; slide', direction: 'SW' }),
+  line(-73.96, 40.77, { playground: 'slide', direction: 'down' }),
+  point(-73.95, 40.77, { playground: 'hopscotch' }),
+  point(-73.94, 40.77, { leisure: 'playground', indoor: 'yes' }),
+  area(-73.93, 40.77, 0.0002, { leisure: 'outdoor_seating', covered: 'yes', outdoor_seating: 'yes' }),
+  point(-73.92, 40.77, { amenity: 'cafe', outdoor_seating: 'sidewalk;street' }),
+  area(-73.91, 40.77, 0.0002, { amenity: 'restaurant', building: 'yes', outdoor_seating: 'yes' }),
+  point(-73.9, 40.77, { amenity: 'cafe', outdoor_seating: 'no' }),
+  point(-73.89, 40.77, { amenity: 'cafe', outdoor_seating: 'separate' }),
+  point(-73.88, 40.77, { amenity: 'bar', outdoor_seating: 'roof' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -250,6 +263,20 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('play_seating tells places, equipment and venues apart', async () => {
+    const rows = await sql`SELECT kind, item, place, covered, direction FROM play_seating_live ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ kind, item: null, place: null, covered: null, direction: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('playground'),
+      row('equipment', { item: 'swing', direction: 225 }),
+      row('equipment', { item: 'slide' }),
+      row('seating', { covered: true }),
+      row('venue', { place: 'sidewalk' }),
+      row('venue'),
+    ])
+  })
 
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {
     const colour = async () => (await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`)[0].colour

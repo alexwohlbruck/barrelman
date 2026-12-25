@@ -429,6 +429,7 @@ export const SCRIPTS: ScriptDef[] = [
           { label: 'Fences, walls and power lines', value: 'object_lines' },
           { label: 'Steps', value: 'stairs' },
           { label: 'Solar arrays, scrub and planting', value: 'object_areas' },
+          { label: 'Playgrounds and outdoor seating', value: 'play_seating' },
           { label: 'Tree rows', value: 'tree_rows' },
           { label: 'Woods', value: 'woods' },
           { label: 'Golf courses', value: 'golf_features' },
