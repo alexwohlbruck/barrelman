@@ -4,7 +4,7 @@ import {
   fair,
   VERTICAL_CURVE,
   PINNED,
-  absorbPaths, align, absorbTracks, along, beside, clearOfWalkways, closeVerges, detab, GORE_GAP, holdGores, landing, LANDING, arch, chains, crossings, fitEdges, joinNeighbours, MAX_GRADE, mercator, paveGores, pinned, resample, sideAt, smooth, solve, steady, WALL, widen,
+  absorbPaths, absorbTracks, align, along, beside, clearOfWalkways, closeVerges, detab, GORE_GAP, holdGores, landing, LANDING, arch, chains, crossings, DRAPE, fitEdges, joinNeighbours, MAX_GRADE, mercator, paveGores, pinned, resample, sideAt, smooth, solve, steady, turns, WALL, widen,
   type Chain, type Pin, type Point, type Way,
 } from './profile'
 
@@ -375,8 +375,31 @@ describe('an elevated line', () => {
     for (const at of [1500, 3700]) expect(z[Math.round(at / 6)]).toBeCloseTo(106, 1)
   })
 
-  it('leaves a mainline viaduct as high as its ends hold it', () => {
-    expect(solve({ ...line, el: false }, ground, streets, [130, null])[500]).toBeGreaterThan(115)
+  it('brings a mainline viaduct down over the ground it crosses too, higher and more gently', () => {
+    const z = solve({ ...line, el: false }, ground, streets, [130, null])
+    for (const v of middle(z).slice(0, -80)) expect(Math.abs(v - 100 - DRAPE.rise)).toBeLessThan(1)
+    // No sharper upward bend than a road's own.
+    for (let i = 60; i < z.length - 60; i++) expect((z[i + 1] - 2 * z[i] + z[i - 1]) / 36).toBeLessThan(DRAPE.sag * 1.5)
+  })
+
+  it('leaves a mainline viaduct straight where that is not far too high', () => {
+    const low = solve({ ...line, el: false }, ground, streets, [113, null])
+    expect(low[250]).toBeGreaterThan(110)
+    for (let i = 1; i < low.length - 1; i++) expect(low[i + 1] - 2 * low[i] + low[i - 1]).toBeLessThan(0.01)
+  })
+
+  it('runs a viaduct over open water as if there were no ground to follow', () => {
+    const wet = [2000, 2500, 3000].map(at => ({ at, height: 112, span: true }))
+    expect(solve({ ...line, el: false }, ground, wet, [130, null])[500]).toBeGreaterThan(114)
+  })
+
+  it('lets no viaduct rise and fall more often than its length allows', () => {
+    // Hills 14 m high every 500 m.
+    const hills = ground.map((_, i) => 100 + 7 * (1 - Math.cos((i * 6 * 2 * Math.PI) / 500)))
+    const total = (hills.length - 1) * 6
+    const z = solve({ ...line, el: false }, hills, [], [130, null])
+    expect(turns(hills, DRAPE.swell)).toBeGreaterThan(1 + total / DRAPE.per)
+    expect(turns(z, DRAPE.swell)).toBeLessThanOrEqual(1 + total / DRAPE.per)
   })
 })
 

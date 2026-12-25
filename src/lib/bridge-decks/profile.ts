@@ -717,16 +717,65 @@ export function arch(d: number[], lower: number[]): number[] {
  * but never below the straight line between its ends, which it takes where
  * they lie farther apart in height than MAX_GRADE allows.
  */
-export function align(d: number[], lower: number[], anchors: [number | null, number | null], el = false): number[] {
+export function align(d: number[], lower: number[], anchors: [number | null, number | null], el = false, over?: { ground: number[]; rail: boolean; layer: number }): number[] {
   const n = lower.length
   const total = d[n - 1] || 1
   const steep = Math.abs(lower[n - 1] - lower[0]) > MAX_GRADE * total
   const taut = arch(d, lower)
-  return (el ? sagged(d, lower, taut) : taut).map((z, i) => {
+  return (el ? sagged(d, lower, taut) : over ? draped(d, lower, taut, over) : taut).map((z, i) => {
     if (anchors[0] !== null) z = Math.min(z, anchors[0] + MAX_GRADE * d[i])
     if (anchors[1] !== null) z = Math.min(z, anchors[1] + MAX_GRADE * (total - d[i]))
     return steep ? Math.max(z, lower[0] + ((lower[n - 1] - lower[0]) * d[i]) / total) : z
   })
+}
+
+/**
+ * A viaduct follows the ground it crosses rather than running straight between
+ * its ends. It stands `rise` metres up, `layer` more for each layer over the
+ * first, reached from its ends at `climb`; it comes down at most `grade` steep
+ * and bends upward by at most `sag` (slope per metre), a railway less of both.
+ * Heights are close to the medians lidar shows in thirteen cities. It rises
+ * and falls once, and once more for every `per` metres, as decks do in lidar:
+ * a change of `swell` metres or more counts. One over open water runs straight
+ * between its needs, for the ground under it is the river's bed or its surface.
+ * Only where the straight line would stand over `much` metres too high: nearer
+ * than that, either may be right.
+ */
+export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6 }
+
+/** How often a line turns from climbing to falling or back, by at least `least` metres. */
+export function turns(z: number[], least: number): number {
+  let [count, going, low, high] = [0, 0, z[0], z[0]]
+  for (const v of z) {
+    low = Math.min(low, v)
+    high = Math.max(high, v)
+    const now = going >= 0 && high - v >= least ? -1 : going <= 0 && v - low >= least ? 1 : 0
+    if (!now) continue
+    if (going) count++
+    going = now
+    low = high = v
+  }
+  return count
+}
+
+/** The lowest line over a deck's needs that bends upward no more than a road does, and turns no more often, never above the taut one. */
+function draped(d: number[], lower: number[], taut: number[], { ground, rail, layer }: { ground: number[]; rail: boolean; layer: number }): number[] {
+  const n = d.length
+  const total = d[n - 1]
+  const [grade, sag, per] = rail ? [DRAPE.railGrade, DRAPE.railSag, DRAPE.railPer] : [DRAPE.grade, DRAPE.sag, DRAPE.per]
+  const least = lower.map((v, i) => Math.max(v, Math.min(ground[i] + DRAPE.rise + DRAPE.layer * (layer - 1), lower[0] + DRAPE.climb * d[i], lower[n - 1] + DRAPE.climb * (total - d[i]))))
+  least[0] = lower[0]
+  least[n - 1] = lower[n - 1]
+  for (let i = 1; i < n; i++) least[i] = Math.max(least[i], least[i - 1] - grade * (d[i] - d[i - 1]))
+  for (let i = n - 2; i >= 0; i--) least[i] = Math.max(least[i], least[i + 1] - grade * (d[i + 1] - d[i]))
+  // Bent ever less until it turns no more often than a deck of its length does.
+  for (let by = sag; by > sag / 10; by /= 1.5) {
+    const bent = d.map(s => (by * s * s) / 2)
+    const z = arch(d, least.map((v, i) => v - bent[i])).map((v, i) => Math.min(taut[i], v + bent[i]))
+    if (turns(z, DRAPE.swell) <= Math.max(turns(taut, DRAPE.swell), 1 + Math.floor(total / per)))
+      return z.some((v, i) => taut[i] - v > DRAPE.much) ? z : taut
+  }
+  return taut
 }
 
 /** Metres an elevated line's grade line is drawn taut across: a few blocks, so it runs level from street to street and comes down between. */
@@ -906,7 +955,7 @@ function lifts(d: number[], short: number[], marks: number[]): number[] {
  * those pins show it overstated; a pin at an end is that end's height.
  */
 export function solve(
-  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; el?: boolean },
+  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; el?: boolean; kind?: Kind },
   ground: number[],
   needs: Need[],
   resting: [number | null, number | null] = [null, null],
@@ -932,7 +981,11 @@ export function solve(
   lower[0] = za
   lower[n - 1] = zb
   const heldEnds: [number | null, number | null] = [anchored[0] ? za : null, anchored[1] ? zb : null]
-  if (!inner.length) return align(d, lower, heldEnds, chain.el)
+  if (!inner.length) {
+    // A recorded height already says how the deck runs, and over open water there is no ground to follow.
+    const drape = needs.some(n => n.exact || n.span) ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
+    return align(d, lower, heldEnds, chain.el, drape)
+  }
   const base = pinned(d, inner, heldEnds)
   const marks = [0, ...inner.map(p => p.at), total]
   // A pin below what the deck is said to clear at it shows that clearance overstated: between pins it is eased by what the pins either side show.
