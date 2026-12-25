@@ -42,6 +42,7 @@ const CELL_DEGREES = 0.02
 const gtfsDir = () => process.env.GTFS_DATA_DIR || '/gtfs-zips'
 
 const rows = async <T>(query: ReturnType<typeof sql>): Promise<T[]> => Array.from((await db.execute(query)) as unknown as T[])
+type Rows = typeof rows
 const envelope = ([w, s, e, n]: PackageBounds) => sql`ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
 
 /** Run package builds one at a time, so a burst of downloads can't exhaust memory. */
@@ -156,8 +157,8 @@ const carHighways = highwayList(CAR_HIGHWAYS)
 const majorHighways = highwayList(MAJOR_HIGHWAYS)
 const geography = (geometry: object) => sql`ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometry)}), 4326)::geography`
 
-function drivableWaysNear(bounds: PackageBounds, near: ReturnType<typeof sql>, radius: ReturnType<typeof sql>) {
-  return rows<WayRow>(sql`
+function drivableWaysNear(run: Rows, bounds: PackageBounds, near: ReturnType<typeof sql>, radius: ReturnType<typeof sql>) {
+  return run<WayRow>(sql`
     SELECT id, tags, (ST_AsGeoJSON(geom, 7)::json)->'coordinates' AS coords
     FROM geo_places
     WHERE geom && ${envelope(bounds)} AND geom_type = 'line' AND tags ? 'highway'
@@ -166,13 +167,13 @@ function drivableWaysNear(bounds: PackageBounds, near: ReturnType<typeof sql>, r
   `)
 }
 
-async function turnRestrictions(wayIds: Iterable<string>): Promise<WayRestriction[]> {
-  const [{ present }] = await rows<{ present: boolean }>(sql`SELECT to_regclass('turn_restrictions') IS NOT NULL AS present`)
+async function turnRestrictions(run: Rows, wayIds: Iterable<string>): Promise<WayRestriction[]> {
+  const [{ present }] = await run<{ present: boolean }>(sql`SELECT to_regclass('turn_restrictions') IS NOT NULL AS present`)
   if (!present) return []
   const ids = [...wayIds].filter(id => id.startsWith('way/')).map(id => id.slice(4))
   if (!ids.length) return []
   const list = `{${ids.join(',')}}`
-  const found = await rows<{ restriction: string; fromWay: string; toWay: string }>(sql`
+  const found = await run<{ restriction: string; fromWay: string; toWay: string }>(sql`
     SELECT restriction, from_way::text AS "fromWay", to_way::text AS "toWay"
     FROM turn_restrictions
     WHERE from_way = ANY(${list}::bigint[]) AND to_way = ANY(${list}::bigint[])
@@ -187,22 +188,23 @@ const corridorKey = ({ line, radius, majorRadius, destinationRadius }: CorridorP
   `corridor:${Bun.hash(JSON.stringify(line)).toString(36)}:${radius}:${majorRadius}:${destinationRadius}`
 
 /** Every drivable way near a route and its destination, as a driving street graph with turn restrictions. */
-export function buildCorridorPackage(params: CorridorParams): Promise<StreetsPackage> {
+export function buildCorridorPackage(params: CorridorParams, run: Rows = rows): Promise<StreetsPackage> {
   return cached(corridorKey(params), async () => {
     const { line, radius, majorRadius, destinationRadius } = params
-    const reach = sql`CASE WHEN tags->>'highway' IN (${majorHighways}) THEN ${majorRadius} ELSE ${radius} END`
+    const reach = sql`CASE WHEN tags->>'highway' IN (${majorHighways}) THEN ${majorRadius}::float8 ELSE ${radius}::float8 END`
     const ways = new Map<string, StreetWay>()
     const add = (found: WayRow[]) => { for (const way of found) if (!ways.has(way.id)) ways.set(way.id, way) }
     for (const chunk of chunkLine(line, CORRIDOR_CHUNK_M)) {
-      add(await drivableWaysNear(expandedBounds(chunk, majorRadius), geography({ type: 'LineString', coordinates: chunk }), reach))
+      add(await drivableWaysNear(run, expandedBounds(chunk, majorRadius), geography({ type: 'LineString', coordinates: chunk }), reach))
     }
     const destination: LngLat = line[line.length - 1]
     add(await drivableWaysNear(
+      run,
       expandedBounds([destination], destinationRadius),
       geography({ type: 'Point', coordinates: destination }),
-      sql`${destinationRadius}`,
+      sql`${destinationRadius}::float8`,
     ))
-    const restrictions = await turnRestrictions(ways.keys())
+    const restrictions = await turnRestrictions(run, ways.keys())
     const bounds = expandedBounds(line, Math.max(majorRadius, destinationRadius)).map(round6) as PackageBounds
     const crossed: StructureEdge[] = []
     const graph = buildStreetGraph([...ways.values()], {

@@ -5,13 +5,18 @@
  * exercised by running the wrapper itself.
  */
 
-import { describe, test, expect } from 'bun:test'
+import { afterAll, describe, test, expect } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import JSZip from 'jszip'
 import {
   parseResultLine,
   buildSyncArgs,
   keyToOnestopFromConfig,
   mapExportedZips,
   freshExports,
+  endsSooner,
 } from './portolan-sync'
 
 // ── RESULT parsing ───────────────────────────────────────────────────────────
@@ -248,5 +253,27 @@ describe('the wrapper runs portolan in the workspace', () => {
     const seen = readFileSync(witness, 'utf8').trim()
     const { realpathSync } = await import('fs')
     expect(realpathSync(seen)).toBe(realpathSync(workspace))
+  })
+})
+
+describe('endsSooner', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ends-sooner-'))
+  afterAll(() => rmSync(dir, { recursive: true }))
+  const feed = async (name: string, end: string) => {
+    const zip = new JSZip()
+    zip.file('calendar_dates.txt', `service_id,date,exception_type\na,${end},1\n`)
+    writeFileSync(join(dir, name), await zip.generateAsync({ type: 'uint8array' }))
+    return join(dir, name)
+  }
+
+  test('an export of an older edition does not replace the feed in place', async () => {
+    const [old, current] = [await feed('old.zip', '20261211'), await feed('current.zip', '20270403')]
+    expect(await endsSooner(old, current)).toEqual({ src: '2026-12-11', dest: '2027-04-03' })
+    expect(await endsSooner(current, old)).toBeNull()
+    expect(await endsSooner(current, current)).toBeNull()
+  })
+
+  test('a feed that is not there yet, or unreadable, stands in no export\'s way', async () => {
+    expect(await endsSooner(await feed('new.zip', '20261211'), join(dir, 'missing.zip'))).toBeNull()
   })
 })
