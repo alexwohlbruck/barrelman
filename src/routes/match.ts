@@ -1,5 +1,6 @@
 import Elysia from 'elysia'
 import { serverError, upstreamError } from '../lib/errors'
+import { clientIp } from '../lib/rate-limit'
 import { apiAuth, apiAuthAfter } from '../middleware/api-auth'
 import {
   matchTrace as _matchTrace,
@@ -11,6 +12,7 @@ import {
   DEFAULT_MAX_GAP_METERS,
   DEFAULT_MAX_GAP_SECONDS,
   MAX_POINTS,
+  MAX_TRACE_METERS,
   type MatchRequest,
 } from '../services/match.service'
 import { GraphHopperError, type FetchFn } from '../services/route.service'
@@ -111,7 +113,8 @@ which were routed, and why.
 \`gps_accuracy\` (metres, default ${DEFAULT_GPS_ACCURACY}, max 50) is the search radius
 around each point. Larger values tolerate noisier GPS but are much slower.
 \`snap_prevention\` (e.g. \`bridge,motorway\`) applies to routed stretches: it stops a point
-taken under an overpass from snapping onto the road above. At most ${MAX_POINTS} points.
+taken under an overpass from snapping onto the road above. At most ${MAX_POINTS} points
+and ${MAX_TRACE_METERS / 1000} km.
 
 \`snapped_points\` gives each input point's position on the returned path, how
 far it moved (\`offset\`) and how far along the path it lies.
@@ -135,7 +138,7 @@ export function createMatchRoutes(deps: { matchTrace?: typeof _matchTrace; fetch
       let req: MatchRequest
       try {
         req = parseMatchRequest(body as string, request.headers.get('content-type') ?? '', query)
-        return await matchTrace(req, deps.fetchFn)
+        return await matchTrace(req, deps.fetchFn, { client: clientIp(request) })
       } catch (err) {
         if (err instanceof MatchRequestError) {
           set.status = 400
