@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.91] - 2026-12-25
+
 ### Fixed
 
 * `POST /route/corridor` answers instead of failing with a 500 for every route.
