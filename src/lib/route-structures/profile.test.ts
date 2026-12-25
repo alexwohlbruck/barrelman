@@ -129,3 +129,15 @@ test('simplified keeps a bend and drops what lies on a line', () => {
   const line: ProfilePoint[] = [[0, 0, 0], [10, 1, 1], [20, 2, 2], [30, 1, 1], [40, 0, 0]]
   expect(simplified(line)).toEqual([line[0], line[2], line[4]])
 })
+
+test('a deck of many segments is read as one of few', () => {
+  const p = (m: number): Point => [0.3 + m / 40_000_000, 0.4]
+  const deck = (n: number): Carrier => {
+    const at = Array.from({ length: n + 1 }, (_, i) => (1000 * i) / n)
+    return { id: 'd', kind: 'bridge', ways: [1], points: at.map(p), heights: at.map(m => 10 + m / 100), lifts: at.map(m => m / 100), half: 5 }
+  }
+  const path = { points: [p(5), p(995)], distances: [0, 750] }
+  const read = (n: number) => pathStructures(path, [{ startDistance: 0, endDistance: 750, kind: 'bridge', way: 1 }], [deck(n)])[0].profile
+  expect(read(16 * 9 + 1)).toEqual(read(1))
+  expect(read(16)).toEqual(read(1))
+})

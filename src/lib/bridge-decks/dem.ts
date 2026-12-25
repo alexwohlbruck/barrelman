@@ -42,15 +42,27 @@ export function sampleHeights({ size, data }: Heights, u: number, v: number): nu
 
 export type TileLoader = (z: number, x: number, y: number) => Promise<Heights | null>
 
+/**
+ * Decoding a tile takes a processor for some milliseconds, and tiles fetched
+ * together arrive together: each waits for the one before, and lets other
+ * requests in between.
+ */
+let decoding: Promise<unknown> = Promise.resolve()
+function decoded(bytes: ArrayBuffer): Promise<Heights> {
+  const job = decoding.then(() => new Promise<void>(resolve => setImmediate(resolve))).then(async () => {
+    const image = await decode(bytes)
+    return decodeTerrarium(image.data, image.width)
+  })
+  decoding = job.catch(() => undefined)
+  return job
+}
+
 export const fetchTile: TileLoader = async (z, x, y) => {
   const url = DEM_TILES.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url).catch(() => null)
     if (res?.status === 404 || res?.status === 204) return null
-    if (res?.ok) {
-      const image = await decode(await res.arrayBuffer())
-      return decodeTerrarium(image.data, image.width)
-    }
+    if (res?.ok) return decoded(await res.arrayBuffer())
     if (attempt >= 4) throw new Error(`terrain tile ${z}/${x}/${y}: ${res?.status ?? 'network error'}`)
     await Bun.sleep(1000 * 2 ** attempt)
   }
