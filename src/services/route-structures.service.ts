@@ -69,6 +69,12 @@ const tunnelCarrier = ({ points, heights, lifts, relative, half, ways }: HeightS
 /** The decks and tunnels in a tile, kept between requests. */
 export const lineSources = cachedLineSources(readLineSources)
 
+/** Tunnels a path can run through, by tile. A day old at most: they change with an import only. */
+const tunnelSourcesIn = cachedLineSources(
+  async (z, x, y) => (await lineSources(z, x, y)).filter(s => s.kind !== 'rail' && !s.deck),
+  { ttl: 24 * 3_600_000 },
+)
+
 export const routeStructureSource = (execute: Execute): RouteStructureSource => ({
   async tags(ids) {
     const rows: Array<StructureTags & { id: string | number }> = await execute(sql`
@@ -94,7 +100,7 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
   },
 
   async tunnels([x, y]) {
-    return (await lineSources(TUNNEL_ZOOM, x, y)).filter(s => s.kind !== 'rail' && !s.deck).map(tunnelCarrier)
+    return (await tunnelSourcesIn(TUNNEL_ZOOM, x, y)).map(tunnelCarrier)
   },
 })
 
