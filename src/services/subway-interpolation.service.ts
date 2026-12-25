@@ -224,6 +224,9 @@ async function fetchAndInterpolate(
         bearing: result.bearing,
         speed: result.speed,
         timestamp: new Date(now * 1000).toISOString(),
+        stopId: `${SUBWAY_FEED_ID}_${result.stopId}`,
+        stopStatus: result.stopStatus,
+        estimated: true,
       })
     }
 

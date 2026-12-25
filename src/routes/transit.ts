@@ -660,6 +660,10 @@ export function createTransitRoutes(deps: {
       }),
       detail: {
         summary: 'Get all vehicles on specific routes (no bounding box)',
+        description:
+          'Each vehicle carries `stopId` (`{feedId}_{stopId}`) and `stopStatus` (`STOPPED_AT`, `INCOMING_AT` or '
+          + '`IN_TRANSIT_TO`) when the feed places it by stop. `estimated: true` marks a position worked out from that '
+          + 'stop and the trip\'s predicted times rather than measured, as for the NYC subway, whose feed has no coordinates.',
         tags: ['Transit'],
       },
     })

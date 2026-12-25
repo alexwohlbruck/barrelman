@@ -326,6 +326,27 @@ describe('getTransitRoute', () => {
     expect(retried.length).toBe(2)
   })
 
+  test('drops as many missing stops as there are, and remembers them', async () => {
+    const missing = Array.from({ length: 40 }, (_, i) => `gone${i}`)
+    dbRows = () => [...missing, 'there'].map((stop_id) => ({ feed_id: 'f', stop_id, stop_lat: 35.24, stop_lon: -80.83 }))
+    const fetchFn: any = mock(async (_url: string, init: any) => {
+      const first = /f_gone\d+/.exec(init.body)?.[0]
+      const body = first ? { error: `Could not find timetable location "${first}"` } : makeMotisResponse()
+      return { ok: !first, status: first ? 404 : 200, text: async () => JSON.stringify(body), json: async () => body }
+    })
+    expect((await getTransitRoute(baseRequest, fetchFn)).itineraries).toHaveLength(1)
+    fetchFn.mockClear()
+    await getTransitRoute(baseRequest, fetchFn)
+    dbRows = null
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+  })
+
+  test('gives up when MOTIS refuses a stop it was not sent', async () => {
+    const fetchFn = mockFetch({ error: 'Could not find timetable location "f_other"' }, 404)
+    await expect(getTransitRoute(baseRequest, fetchFn)).rejects.toBeInstanceOf(MotisError)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+  })
+
   test('builds correct MOTIS URL with query parameters', async () => {
     const fetchFn = mockFetch(makeMotisResponse())
 

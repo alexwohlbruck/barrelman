@@ -64,6 +64,53 @@ local bicycle_routes = osm2pgsql.define_table({
     },
 })
 
+-- One row per from x to way pair of a type=restriction relation with a via node.
+local turn_restrictions = osm2pgsql.define_table({
+    name = 'turn_restrictions',
+    ids = { type = 'relation', id_column = 'relation_id' },
+    columns = {
+        { column = 'restriction', type = 'text', not_null = true },
+        { column = 'from_way', type = 'int8', not_null = true },
+        { column = 'via_node', type = 'int8', not_null = true },
+        { column = 'to_way', type = 'int8', not_null = true },
+    },
+})
+
+local function excepts_motorcar(except)
+    if not except then return false end
+    for value in string.gmatch(except, '[^;]+') do
+        if value:match('^%s*(.-)%s*$') == 'motorcar' then return true end
+    end
+    return false
+end
+
+local function insert_turn_restriction(object, tags)
+    local restriction = tags['restriction:motorcar'] or tags['restriction']
+    if not restriction or excepts_motorcar(tags['except']) then return end
+    local from, to, via = {}, {}, {}
+    for _, member in ipairs(object.members) do
+        if member.role == 'from' and member.type == 'w' then
+            from[#from + 1] = member.ref
+        elseif member.role == 'to' and member.type == 'w' then
+            to[#to + 1] = member.ref
+        elseif member.role == 'via' then
+            if member.type ~= 'n' then return end
+            via[#via + 1] = member.ref
+        end
+    end
+    if #via ~= 1 then return end
+    for _, from_way in ipairs(from) do
+        for _, to_way in ipairs(to) do
+            turn_restrictions:insert({
+                restriction = restriction,
+                from_way = from_way,
+                via_node = via[1],
+                to_way = to_way,
+            })
+        end
+    end
+end
+
 -- Classify the bicycle infrastructure type from OSM tags.
 -- Returns (infra_type, state) where state is nil, 'proposed', or 'construction'.
 -- Returns (nil, nil) if the way has no bicycle-relevant infrastructure.
@@ -578,6 +625,8 @@ function osm2pgsql.process_relation(object)
                 geom = line,
             })
         end
+    elseif rtype == 'restriction' then
+        insert_turn_restriction(object, tags)
     elseif rtype == 'site' or rtype == 'associatedStreet' or rtype == 'building' then
         -- Site relations (campuses, etc.) - use first member's location as centroid
         local polygon = object:as_multipolygon()
