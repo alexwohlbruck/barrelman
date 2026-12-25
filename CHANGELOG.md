@@ -14,6 +14,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Driving corridors.** `POST /route/corridor` takes a route as `[lng, lat]` points and returns the drivable streets around it and its destination as a street graph package with `profile: "driving"`: car access, one-way direction, road class and `maxspeed` on each edge, and turn restrictions. Turn restrictions come from a new `turn_restrictions` table that fills at the next full OSM import; until then the list is empty.
 
+### Fixed
+
+* **`POST /match` can no longer fill GraphHopper's cores.** GraphHopper has no time limit for map matching and goes on with a trace after the caller has given up, for hours where two neighbouring points have no way between them. Each search inside the matcher now stops after 3000 visited nodes and the stretch is routed instead, at most `MATCH_CONCURRENCY` calls (6) run at once and `MATCH_CONCURRENCY_PER_CLIENT` (4) for one client, counted until GraphHopper has really finished, and a trace may be at most 5000 km long.
+
 ## [0.10.89] - 2026-12-24
 
 ### Added

@@ -8,6 +8,7 @@ import {
   type TracePoint,
 } from './match.service'
 import type { FetchFn } from './route.service'
+import { createSlots } from '../lib/slots'
 
 /** ~11 m per 0.0001° of latitude — a dense run walks north in 10 s, ~22 m steps. */
 function denseRun(n: number, lat0: number, t0 = 0): TracePoint[] {
@@ -232,6 +233,49 @@ describe('matchTrace', () => {
     await expect(matchTrace({ profile: '', points }, fetchFn)).rejects.toThrow('profile is required')
     await expect(matchTrace({ profile: 'bike', points: points.slice(0, 1) }, fetchFn)).rejects.toThrow('At least 2')
     await expect(matchTrace({ profile: 'bike', points, gpsAccuracy: 500 }, fetchFn)).rejects.toThrow('gps_accuracy')
+    await expect(
+      matchTrace({ profile: 'bike', points: [{ lat: 60, lon: -170 }, { lat: -50, lon: 170 }, { lat: 60, lon: -170 }] }, fetchFn),
+    ).rejects.toThrow('5000 km')
     expect(calls).toHaveLength(0)
+  })
+
+  test('bounds every search the matcher makes', async () => {
+    const { fetchFn } = fakeGraphHopper()
+    const urls: string[] = []
+    await matchTrace({ profile: 'bike', points: denseRun(6, 35.2) }, (url, init) => (urls.push(url), fetchFn(url, init)))
+    expect(new URL(urls[0]).searchParams.get('max_visited_nodes')).toBe('3000')
+  })
+
+  test('a call GraphHopper still works on keeps its slot after the trace is answered', async () => {
+    const saved = process.env.GRAPHHOPPER_TIMEOUT_MS
+    process.env.GRAPHHOPPER_TIMEOUT_MS = '50'
+    try {
+      const { fetchFn, calls } = fakeGraphHopper()
+      const slots = createSlots(1, 1)
+      let finish = () => {}
+      const slow = new Promise<void>((resolve) => (finish = resolve))
+      const stuck: FetchFn = async (url, init) => {
+        if (new URL(url).pathname === '/match') await slow
+        return fetchFn(url, init)
+      }
+      const request = { profile: 'bike', points: denseRun(6, 35.2) }
+
+      const late = await matchTrace(request, stuck, { slots })
+      expect(late.paths[0].segments[0].fallback).toBe('match_timeout')
+      expect(slots.taken).toBe(1)
+
+      // No slot: routed, without another job for the matcher.
+      const refused = await matchTrace(request, fetchFn, { slots, client: 'other' })
+      expect(refused.paths[0].segments[0].fallback).toBe('match_timeout')
+      expect(calls.map((c) => c.path)).toEqual(['/route', '/route'])
+
+      finish()
+      await Bun.sleep(5)
+      expect(slots.taken).toBe(0)
+      expect((await matchTrace(request, fetchFn, { slots })).paths[0].segments[0].type).toBe('matched')
+    } finally {
+      if (saved === undefined) delete process.env.GRAPHHOPPER_TIMEOUT_MS
+      else process.env.GRAPHHOPPER_TIMEOUT_MS = saved
+    }
   })
 })
