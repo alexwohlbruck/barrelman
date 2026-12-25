@@ -451,8 +451,8 @@ export const modelPath = modelIndex.path
  * visible tiles hold, and de-duplicates by feature id.
  *
  * MVT has no array type, so `replaces` travels as a space-separated string
- * and `entrances` as JSON text. A landmark without an opening sends neither
- * `opening` nor `below`, so its feature is the same bytes as before them.
+ * and `entrances` as JSON text. A landmark without an opening has neither
+ * `opening` nor `below` among its properties.
  */
 export async function landmarkTile(z: number, x: number, y: number): Promise<Uint8Array> {
   if (z < LANDMARKS_MIN_TILE_ZOOM) return new Uint8Array()
