@@ -9,6 +9,10 @@
  * (gtfs_feeds.feed_version_sha); this script compares that against
  * Transitland's current sha and reports which feeds drifted.
  *
+ * A sha on record only says which version was imported once. The zip MOTIS
+ * builds from can have been replaced since, and a feed can simply run out, so
+ * the calendar in each zip is checked too: see staleReason in feed-drift.ts.
+ *
  * Modes:
  *   --check    (default) Compare stored vs upstream sha. Prints a human summary
  *              plus machine-readable lines scripts/gtfs-watch.sh parses:
@@ -22,13 +26,17 @@
  *   --pending  Print MOTIS_PENDING=1 when a feed has been imported since the
  *              MOTIS dataset was last rebuilt, MOTIS_PENDING=0 otherwise.
  *
- * Env: DATABASE_URL (required), TRANSITLAND_API_KEY (required except --pending).
+ * Env: DATABASE_URL (required), TRANSITLAND_API_KEY (required except --pending),
+ * GTFS_DATA_DIR (default ./data/gtfs).
  */
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { db, ensureGtfsSchema } from '../src/db'
 import { gtfsFeeds } from '../src/schema/gtfs'
-import { changedByRegion, changedFeedLines, feedDrift, type WatchedFeed } from '../src/lib/feed-drift'
+import { changedByRegion, changedFeedLines, feedDrift, staleReason, type StaleReason, type WatchedFeed } from '../src/lib/feed-drift'
+import { lastDayNotOver, serviceDaysOfFile } from '../src/lib/gtfs-service-days'
 import { parseTransitlandLicense, type FeedLicense } from '../src/lib/feed-license'
 import {
   licenseColumns,
@@ -41,6 +49,7 @@ import {
 const MODE = (['record', 'pending'] as const).find(mode => process.argv.includes(`--${mode}`)) ?? 'check'
 const API_KEY = process.env.TRANSITLAND_API_KEY ?? ''
 const BATCH = 8
+const GTFS_DIR = process.env.GTFS_DATA_DIR || './data/gtfs'
 const LOOKUP_TIMEOUT_MS = 30_000
 
 if (!process.env.DATABASE_URL) { console.error('gtfs-watch: DATABASE_URL is required'); process.exit(2) }
@@ -61,6 +70,32 @@ async function upstreamVersion(onestopId: string): Promise<Upstream | null> {
   return version ? { version, license: parseTransitlandLicense(feed) } : null
 }
 
+const WHY: Record<StaleReason, string> = {
+  ended: 'its service has ended',
+  altered: 'its file is not the one that was imported',
+  behind: 'its file ends before the version on record does',
+}
+
+/** Feeds upstream has nothing new for, but whose zip on disk is not to be relied on. */
+async function staleFeeds(feeds: WatchedFeed[], upstream: ReadonlyMap<string, Upstream>) {
+  const today = lastDayNotOver()
+  const stale: { feed: WatchedFeed; reason: StaleReason; last: string | null }[] = []
+  for (const feed of feeds) {
+    const current = upstream.get(feed.onestopId)
+    const path = join(GTFS_DIR, `${feed.feedId.replace(/[^a-zA-Z0-9_-]/g, '_')}.zip`)
+    // No zip is a feed the licence policy withholds, or a check run away from the data.
+    if (!current || !existsSync(path)) continue
+    try {
+      const file = await serviceDaysOfFile(path)
+      const reason = staleReason(feed, file, current.version.lastDay, today)
+      if (reason) stale.push({ feed, reason, last: file.last })
+    } catch (err) {
+      console.error(`  ✗ ${feed.feedId}: can't read its calendar: ${err instanceof Error ? err.message : err}`)
+    }
+  }
+  return stale
+}
+
 async function main() {
   await ensureGtfsSchema()
 
@@ -71,7 +106,8 @@ async function main() {
   }
 
   const feeds = (await db.execute(sql`
-    SELECT feed_id AS "feedId", onestop_id AS "onestopId", region, feed_version_sha AS sha
+    SELECT feed_id AS "feedId", onestop_id AS "onestopId", region, feed_version_sha AS sha,
+           feed_service_print AS "servicePrint", imported_at AS "importedAt"
     FROM gtfs_feeds
     WHERE onestop_id IS NOT NULL AND onestop_id <> ''
     ORDER BY region, feed_id
@@ -132,8 +168,15 @@ async function main() {
     console.log(`  changed: ${feed.feedId} [${feed.region ?? 'no region, cannot re-import'}] ${feed.sha?.slice(0, 8) ?? 'none'} -> ${to}`)
   }
 
+  const changed = new Set(drift.changed)
+  const stale = drift.baseline ? [] : await staleFeeds(feeds.filter(f => !changed.has(f)), upstream)
+  if (stale.length) console.log(`gtfs-watch: ${stale.length} more to fetch again, though their version is current`)
+  for (const { feed, reason, last } of stale) {
+    console.log(`  stale: ${feed.feedId} [${feed.region ?? 'no region, cannot re-import'}] ${WHY[reason]} (last day ${last ?? 'none'})`)
+  }
+
   console.log(`BASELINE=${drift.baseline ? 1 : 0}`)
-  for (const line of changedFeedLines(changedByRegion(drift.changed))) console.log(line)
+  for (const line of changedFeedLines(changedByRegion([...drift.changed, ...stale.map(s => s.feed)]))) console.log(line)
 }
 
 main()

@@ -531,6 +531,7 @@ export async function ensureGtfsSchema() {
     -- against Transitland's, and whether MOTIS has yet to be rebuilt with it.
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS feed_version_sha TEXT;
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS feed_version_fetched_at TIMESTAMPTZ;
+    ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS feed_service_print TEXT;
     ALTER TABLE gtfs_feeds ADD COLUMN IF NOT EXISTS motis_pending BOOLEAN NOT NULL DEFAULT FALSE;
 
     CREATE TABLE IF NOT EXISTS gtfs_stops (

@@ -43,6 +43,13 @@ import { parseArgs } from 'util'
 import { existsSync, renameSync, unlinkSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import JSZip from 'jszip'
+import { serviceDaysOfFile } from '../src/lib/gtfs-service-days'
+
+/** The last days of two zips when the first ends sooner than the second, which it would replace. */
+export async function endsSooner(src: string, dest: string): Promise<{ src: string | null; dest: string } | null> {
+  const [a, b] = await Promise.all([src, dest].map(path => serviceDaysOfFile(path).catch(() => null)))
+  return a && b?.last && (a.last ?? '') < b.last ? { src: a.last, dest: b.last } : null
+}
 
 // ── The RESULT contract ─────────────────────────────────────────────
 //
@@ -351,6 +358,8 @@ if (import.meta.main) {
     let imported = 0
     // Feeds whose re-import threw. The run carries on and fails at the end.
     const failedImports: string[] = []
+    // Exports older than the feed they would replace.
+    const staleExports: string[] = []
     if (result.exported.length > 0) {
       // Deferred so `--check` runs that found nothing stay DB-free and cheap.
       const { ensureGtfsSchema } = await import('../src/db')
@@ -391,6 +400,16 @@ if (import.meta.main) {
 
         if (!existsSync(src)) {
           console.error(`  ✗ exported zip missing on disk: ${src}`)
+          continue
+        }
+
+        // Portolan exports from its own copy of the feed. If that is an older
+        // edition, landing it would take service away and leave the feed's
+        // recorded version claiming it is current.
+        const sooner = await endsSooner(src, dest)
+        if (sooner) {
+          staleExports.push(m.key)
+          console.error(`  ✗ skipping ${m.zip}: it ends ${sooner.src ?? 'before it starts'}, the feed in place ${sooner.dest}`)
           continue
         }
 
@@ -556,6 +575,9 @@ if (import.meta.main) {
     }
 
     console.log(`\n=== Portolan sync complete: ${imported} feed(s) re-imported ===`)
+    if (staleExports.length > 0) {
+      console.error(`⚠ ${staleExports.length} export(s) older than the feed in place were left out: ${staleExports.join(', ')}. Refresh portolan's own copies with --check.`)
+    }
     if (failedImports.length > 0) {
       console.error(`✗ ${failedImports.length} feed(s) failed to import: ${failedImports.join(', ')}`)
     }
