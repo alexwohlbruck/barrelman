@@ -47,7 +47,7 @@ export async function sourcesIn(box: Bounds): Promise<HeightSource[]> {
   const sunk = tunnelSources(ways, tunnels.bounds, portals)
   const points = sunk.flatMap(t => t.points)
   const loaded = await dem.load(points).then(() => true, error => (console.warn('[line elevation] terrain:', error), false))
-  return [...fromDecks, ...(loaded ? settledTunnels(sunk, p => dem.at(p)) : sunk)]
+  return [...fromDecks, ...(loaded ? await settledTunnels(sunk, p => dem.at(p)) : sunk)]
 }
 
 export const readLineSources: LineSources = (z, x, y) => sourcesIn(tileBounds(z, x, y))
