@@ -320,6 +320,10 @@ export function ensureLandmarksSchema(): Promise<void> {
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS detail_zoom real`
     // Points in the model's own axes where a lit entrance glows at night.
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS entrances jsonb`
+    // Where the landmark goes below the ground, and the model to draw while a
+    // client leaves that ground out.
+    await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS opening text`
+    await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS below_model_id text REFERENCES landmark_models(id)`
     // The landmark's id in its source, when that differs from ours.
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS source_id text`
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true`
@@ -447,7 +451,8 @@ export const modelPath = modelIndex.path
  * visible tiles hold, and de-duplicates by feature id.
  *
  * MVT has no array type, so `replaces` travels as a space-separated string
- * and `entrances` as JSON text.
+ * and `entrances` as JSON text. A landmark without an opening has neither
+ * `opening` nor `below` among its properties.
  */
 export async function landmarkTile(z: number, x: number, y: number): Promise<Uint8Array> {
   if (z < LANDMARKS_MIN_TILE_ZOOM) return new Uint8Array()
@@ -460,11 +465,12 @@ export async function landmarkTile(z: number, x: number, y: number): Promise<Uin
              -- raised or sunk by its elevation reaches that much higher or lower.
              round((m.height_m * l.scale + l.elevation)::numeric, 1)::real AS height,
              array_to_string(l.replaces, ' ') AS replaces, l.wikidata, m.attribution,
-             l.entrances::text AS entrances, l.origin AS source,
+             l.entrances::text AS entrances, l.opening, b.file AS below, l.origin AS source,
              ST_AsMVTGeom(ST_Transform(l.geom, 3857), bounds.env, 4096, 4096, true) AS geom
       FROM landmarks l
       JOIN landmark_models m ON m.id = l.model_id
       LEFT JOIN landmark_models d ON d.id = l.detail_model_id
+      LEFT JOIN landmark_models b ON b.id = l.below_model_id
       CROSS JOIN bounds
       WHERE l.reach && bounds.env AND l.active
     ) t

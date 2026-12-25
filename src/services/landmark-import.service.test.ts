@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { landmarkRow, landmarkSources, type LandmarkAsset, type LandmarkSource } from './landmark-import.service'
+import { landmarkRow, landmarkSources, openingText, type LandmarkAsset, type LandmarkSource } from './landmark-import.service'
 import { landmarkSourcePriority } from './landmarks.service'
 
 const sha = (c: string) => c.repeat(64)
@@ -146,6 +146,29 @@ describe('landmarkRow', () => {
     })
     expect('skip' in landmarkRow(ours, asset({ elevation: Number.NaN }))).toBe(true)
     expect('skip' in landmarkRow(ours, asset({ elevation: '10' as unknown as number }))).toBe(true)
+  })
+
+  it('takes an opening in the ground with the model for what is below', () => {
+    const ours = source('barrelman')
+    const outline: [number, number][][] = [[[-5, -5], [5.126, -5], [5, 5]], [[-1, -1], [1, -1], [0, 1]]]
+    const below = { url: '/models/arc/c/below.glb', bytes: 300, sha256: sha('c') }
+    const open = row(ours, asset({ opening: { outline, below } }))
+    expect(open.opening).toBe('-5 -5 5.13 -5 5 5;-1 -1 1 -1 0 1')
+    expect(open.below).toEqual({ modelId: 'arc-de-triomphe-below', lod: below })
+    expect(row(ours, asset({ opening: { outline } }))).toMatchObject({ opening: open.opening, below: null })
+    expect(row(ours, asset())).toMatchObject({ opening: null, below: null })
+    // An unsound outline leaves the ground closed, so its model must not come alone.
+    expect(row(ours, asset({ opening: { outline: [], below } }))).toMatchObject({ opening: null, below: null })
+    expect(row(ours, asset({ opening: { outline, below: { ...below, sha256: 'nope' } } })).below).toBeNull()
+  })
+
+  it('refuses an outline with too few, too far or broken points', () => {
+    expect(openingText([[[0, 0], [1, 0]]])).toBeNull()
+    expect(openingText([[[0, 0], [1, 0], [0, 2001]]])).toBeNull()
+    expect(openingText([[[0, 0], [1, 0], [0, Number.NaN]]])).toBeNull()
+    expect(openingText([[[0, 0], [1, 0], '; DROP']])).toBeNull()
+    expect(openingText(Array(65).fill([[0, 0], [1, 0], [0, 1]]))).toBeNull()
+    expect(openingText('0 0 1 0 0 1')).toBeNull()
   })
 
   it('keeps only well-formed entrance points', () => {
