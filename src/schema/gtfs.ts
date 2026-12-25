@@ -91,6 +91,8 @@ export const gtfsFeeds = pgTable(
     licenseFetchedAt: timestamp('license_fetched_at', { withTimezone: true }),
     feedVersionSha: text('feed_version_sha'),
     feedVersionFetchedAt: timestamp('feed_version_fetched_at', { withTimezone: true }),
+    /** The calendar that import left in the feed's zip; see src/lib/gtfs-service-days.ts. */
+    feedServicePrint: text('feed_service_print'),
     /** Imported since the MOTIS dataset was last rebuilt. */
     motisPending: boolean('motis_pending').notNull().default(false),
   },
