@@ -80,11 +80,16 @@ _openapi:
           (`barrelman` or `openlandmarks`), `model` (a file name under
           /tiles/landmarks/models), `detail` and `detailzoom` (a finer model to
           switch to from that zoom, where there is one), `entrances` (JSON
-          [[x,y,z],…] in model axes: lit entrances to glow at night), `bearing`
-          (degrees clockwise from north), `scale`, `elevation` (metres, signed:
-          how far to raise the model, or sink it when negative, from where the
-          client stands it on its ground; apply it after grounding the model, as
-          a rigid offset, and hide what ends up below the ground; 0 for most
+          [[x,y,z],…] in model axes: lit entrances to glow at night), `opening`
+          (only on a landmark that goes below the ground: the ground a client
+          may leave out, as rings `x z x z …` in metres in model axes, parted by
+          `;`, a ring inside another being a hole in it) and `below` (the model
+          to draw instead of `model` and `detail` while that ground is left out;
+          a client that keeps its ground ignores both), `bearing` (degrees
+          clockwise from north), `scale`, `elevation` (metres, signed: how far
+          to raise the model, or sink it when negative, from where the client
+          stands it on its ground; apply it after grounding the model, as a
+          rigid offset, and hide what ends up below the ground; 0 for most
           landmarks), `height` (metres the model reaches above its ground,
           elevation included), `minzoom`, `wikidata`, `attribution` (a credit to
           show while the model is drawn, where its licence asks for one), and
