@@ -30,7 +30,10 @@ WHERE osm_type = 'W'
   AND tags->>'highway' NOT IN ('services', 'rest_area', 'escape', 'elevator', 'platform')
   AND COALESCE(tags->>'area', '') <> 'yes'
   AND NOT tags ?| array['building', 'building:part', 'indoor', 'landuse', 'leisure',
-                        'amenity', 'natural', 'man_made', 'tourism', 'shop'];
+                        'amenity', 'natural', 'man_made', 'tourism', 'shop',
+                        'place', 'area:highway', 'aeroway']
+  AND COALESCE(tags->>'railway', '') <> 'platform'
+  AND COALESCE(tags->>'public_transport', '') <> 'platform';
 
 -- area_m2 is generated from geom on a fresh import and a plain column on an
 -- older database, where it has to be cleared by hand.
