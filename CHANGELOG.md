@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.92] - 2026-12-25
+
 ### Added
 
 * `/health` says when a transit rebuild was held back: `timetable` in the transit section carries the last rebuild's verdict and the number of feeds it would have lost.
