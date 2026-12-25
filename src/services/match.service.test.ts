@@ -94,6 +94,18 @@ describe('planTrace', () => {
   })
 })
 
+describe('planTrace in a plaza', () => {
+  test('keeps the points in it from the matcher and matches the rest', () => {
+    const points = denseRun(12, 35.2)
+    const inPlaza = (p: TracePoint) => p.lat > points[4].lat && p.lat < points[8].lat
+    expect(planTrace(points, { inPlaza })).toEqual([
+      { kind: 'match', start: 0, end: 4 },
+      { kind: 'route', start: 4, end: 8, plaza: true },
+      { kind: 'match', start: 8, end: 11 },
+    ])
+  })
+})
+
 describe('input parsing', () => {
   test('GPX track points with times, self-closing points too', () => {
     const gpx = `<?xml version="1.0"?><gpx><trk><trkseg>
@@ -226,6 +238,19 @@ describe('matchTrace', () => {
   test('a GraphHopper outage fails the request rather than being papered over', async () => {
     const { fetchFn } = fakeGraphHopper({ matchStatus: 503 })
     await expect(matchTrace({ profile: 'bike', points: denseRun(6, 35.2) }, fetchFn)).rejects.toThrow('GraphHopper returned 503')
+  })
+
+  test('routes across a big plaza through points well apart, and says so', async () => {
+    const { fetchFn, calls } = fakeGraphHopper()
+    const points = denseRun(9, 35.2)
+    const res = await matchTrace({ profile: 'foot', points }, fetchFn, { plazas: async () => () => true })
+    expect(calls.map((c) => c.path)).toEqual(['/route'])
+    expect(JSON.parse(calls[0].body).points.length).toBeLessThan(6)
+    expect(res.paths[0].segments).toEqual([expect.objectContaining({ type: 'routed', fallback: 'plaza', from_point: 0, to_point: 8 })])
+
+    // No car drives there, so none of its paths are candidates.
+    await matchTrace({ profile: 'car', points }, fetchFn, { plazas: async () => () => true })
+    expect(calls.at(-1)!.path).toBe('/match')
   })
 
   test('validates its options', async () => {
