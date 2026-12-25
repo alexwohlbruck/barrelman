@@ -1946,6 +1946,15 @@ export const SCRIPTS: ScriptDef[] = [
         description: 'Build nothing: swap the live dataset with data.prev and restart. Run again to undo.',
       },
       {
+        name: 'accept-loss',
+        label: 'Accept lost service',
+        type: 'boolean',
+        apply: 'flag',
+        flag: '--accept-loss',
+        default: false,
+        description: 'Swap the new dataset in even if feeds or many trips are lost. For after removing feeds or a region on purpose.',
+      },
+      {
         name: 'expire-prev',
         label: 'Only release the old rollback copy',
         type: 'boolean',
@@ -1957,7 +1966,7 @@ export const SCRIPTS: ScriptDef[] = [
     ],
     source: 'scripts/rebuild-motis.sh',
     notes:
-      'REQUIRED after every GTFS import and after any MOTIS version bump — `motis server` only serves the pre-built dataset and never re-imports, so a plain restart keeps serving stale schedules. A dataset that fails its checks (no tt.bin, no trips) is discarded and the live one is left alone. The previous dataset is kept at /data/data.prev. Needs free space of about 1.2x the current dataset on the gtfs-data volume.',
+      'REQUIRED after every GTFS import and after any MOTIS version bump — `motis server` only serves the pre-built dataset and never re-imports, so a plain restart keeps serving stale schedules. A dataset that fails its checks (no tt.bin, no trips, or many feeds or trips fewer in the next 14 days than the live one) is discarded and the live one is left alone. The previous dataset is kept at /data/data.prev. Needs free space of about 1.2x the current dataset on the gtfs-data volume.',
   },
 
   // ── Database & Migration (in-process via existing admin service) ───────

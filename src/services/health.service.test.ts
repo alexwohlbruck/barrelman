@@ -243,3 +243,31 @@ test('speech health is reported without degrading routing', async () => {
   expect(result.status).toBe('ok')
   expect(endpoint(result, 'routing').status).toBe('ok')
 })
+
+describe('transit timetable', () => {
+  const check = (result: 'accepted' | 'refused') => async () => ({
+    result, checkedAt: '2026-12-25T06:23:00.000Z', reason: '250 of 1000 feeds would lose all service in the next 14 days',
+    serving: { feeds: 1000, tripDays: 9 }, built: { feeds: 750, tripDays: 5 },
+    lost: Array.from({ length: 250 }, (_, i) => ({ feedId: String(i), servedUntil: '2027-02-22' })),
+  })
+  const transitOf = (r: Awaited<ReturnType<typeof checkHealth>>) => r.endpoints.find((e) => e.group === 'transit')!
+
+  test('a refused rebuild shows on the public answer without failing the instance', async () => {
+    resetHealthCache()
+    const result = redactHealth(await checkHealth({ ...deps(), readBuildCheck: check('refused') }))
+    expect(result.timetable).toMatchObject({ status: 'held', lostFeeds: 250, checkedAt: '2026-12-25T06:23:00.000Z' })
+    expect(transitOf(result)).toMatchObject({ status: 'degraded' })
+    expect(transitOf(result).message).toContain('250 of 1000 feeds')
+    expect(result.status).toBe('ok')
+  })
+
+  test('an accepted one is ok, and none at all adds nothing', async () => {
+    resetHealthCache()
+    const accepted = await checkHealth({ ...deps(), readBuildCheck: check('accepted') })
+    expect(accepted.timetable).toMatchObject({ status: 'ok', lostFeeds: 250 })
+    expect(transitOf(accepted).status).toBe('ok')
+    resetHealthCache()
+    expect(await checkHealth({ ...deps(), readBuildCheck: async () => null })).not.toHaveProperty('timetable')
+    resetHealthCache()
+  })
+})
