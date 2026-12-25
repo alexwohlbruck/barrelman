@@ -57,9 +57,10 @@ import {
   type Point,
   type Way,
 } from './profile'
+import { bents, type Bent } from './bents'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
-import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
+import { bentPoints, blocked, housed, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
 /** Metres between height samples. */
 export const STEP = 6
@@ -107,6 +108,8 @@ export type DeckInput = {
   water: Point[][]
   /** Carriageways on the ground the decks pass over, outer ring then holes, which supports keep off. */
   surfaces?: Point[][][]
+  /** Buildings on the ground near the railways' decks, outer ring then holes, which their frames keep out of. */
+  buildings?: Point[][][]
   /** A wikidata id per way, where the bridge is tagged with one. */
   wikidata: Map<number, string>
   /** Seamarks charting a bridge's clearance, other than on its outline. */
@@ -134,6 +137,8 @@ export type Deck = {
   ground: number[]
   /** Distances along the deck in metres. */
   piers: number[]
+  /** Frames across a street under an elevated railway, where no pier may stand; not known of a deck read from tiles built before this was kept. */
+  bents?: Bent[]
   midpoint: Point
 }
 
@@ -501,9 +506,10 @@ function outlineOf(chain: Fitted, all: Outline[]): Outline | undefined {
  * beside one that already has piers takes the same row, so twin carriageways
  * and twin tracks stand on shared bents rather than two staggered sets. A
  * pier that would stand on a way or a deck below moves to the nearest clear
- * place, or is left out.
+ * place, or is left out. A railway left without piers by a street below
+ * stands on frames across it (see bents.ts).
  */
-function piers(solved: Solved[], input: DeckInput): number[][] {
+function supports(solved: Solved[], input: DeckInput): { piers: number[][]; bents: Bent[][] } {
   const out = solved.map(() => [] as number[])
   const order = solved.map((_, k) => k).sort((a, b) => solved[b].d[solved[b].d.length - 1] - solved[a].d[solved[a].d.length - 1])
   const high = (s: Solved, at: number) => heightAt(s.d, s.z, at) - heightAt(s.d, s.g, at) >= PIER_MIN
@@ -512,11 +518,13 @@ function piers(solved: Solved[], input: DeckInput): number[][] {
     input.surfaces ?? [],
     solved.map(o => ({ points: o.chain.points, half: Math.max(...o.chain.edges) })),
   )
+  const under = (s: Solved): Obstacles => ({ ...ground, decks: ground.decks.filter((_, j) => solved[j].chain.layer < s.chain.layer) })
+  const hangs = (s: Solved, at: number) => s.hung !== null && at > s.hung[0] && at < s.hung[1]
   for (const [n, k] of order.entries()) {
     const s = solved[k]
     const total = s.d[s.d.length - 1]
-    const below: Obstacles = { ...ground, decks: ground.decks.filter((_, j) => solved[j].chain.layer < s.chain.layer) }
-    const hung = (at: number) => s.hung !== null && at > s.hung[0] && at < s.hung[1]
+    const below = under(s)
+    const hung = (at: number) => hangs(s, at)
     const fits = (at: number) => high(s, at) && !hung(at) && !blocked(bentPoints(s.chain, s.d, at), below)
     const shared: number[] = []
     for (const j of order.slice(0, n)) {
@@ -544,7 +552,9 @@ function piers(solved: Solved[], input: DeckInput): number[][] {
     }
     out[k] = shared.sort((a, b) => a - b).map(x => Math.round(x * 10) / 10)
   }
-  return out
+  const buildings = housed(input.buildings ?? [])
+  const framed = solved.map((s, k) => ({ chain: s.chain, d: s.d, z: s.z, piers: out[k], high: (at: number) => high(s, at) && !hangs(s, at), below: { ...under(s), buildings } }))
+  return { piers: out, bents: bents(framed) }
 }
 
 /** The longest stretch of a deck between its piers, its ends or its hung span, and its middle, in metres along it. */
@@ -1321,7 +1331,7 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
   const scraps = solved.filter(s => scrap(s, solved))
   for (const s of scraps.filter(s => !solved.some(o => !scraps.includes(o) && o.on.some(r => r.deck === s)))) solved.splice(solved.indexOf(s), 1)
   holdGores(solved)
-  const rows = piers(solved, input)
+  const rows = supports(solved, input)
   // After the piers, which keep off what lies under a deck's carriageway, not under its gore.
   paveGores(solved)
   closeVerges(solved, (path, road) => {
@@ -1352,7 +1362,8 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
       points: s.chain.points,
       heights: s.z.map(round),
       ground: s.g.map(round),
-      piers: rows[k],
+      piers: rows.piers[k],
+      bents: rows.bents[k],
       midpoint,
     }
   })

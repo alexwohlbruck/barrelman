@@ -279,6 +279,18 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
     : []
   const groundSurfaces = surfaceRows.map(r => r.coords.map(ring => ring.map(([lng, lat]) => mercator(lng, lat))))
 
+  // Buildings the columns of a railway's frames would stand in: on the ground, not a roof on posts or one raised over a street.
+  const rails = rows.filter(r => r.kind === 'rail').map(r => r.id)
+  const buildingRows: Array<{ coords: number[][][][] }> = rails.length ? await sql`
+    WITH pieces AS MATERIALIZED (
+      SELECT ST_Expand(ST_Subdivide(geom, 8), ${SURFACE_REACH_DEG}) AS piece FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${rails}::bigint[]) AND geom_type = 'line')
+    SELECT DISTINCT ON (g.osm_type, g.osm_id) ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates' AS coords
+    FROM pieces JOIN geo_places g ON g.geom && piece
+    WHERE g.geom_type = 'area' AND GeometryType(g.geom) IN ('POLYGON', 'MULTIPOLYGON') AND COALESCE(g.tags->>'building', 'no') NOT IN ('no', 'roof', 'canopy', 'carport', 'bridge')
+      AND COALESCE(g.tags->>'location', '') <> 'underground' AND COALESCE(g.tags->>'layer', '0') ~ '^[+]?0+$'
+      AND COALESCE(g.tags->>'min_height', '0') ~ '^0+([.]0+)?( ?m)?$' AND COALESCE(g.tags->>'building:min_level', '0') ~ '^0+([.]0+)?$'` : []
+  const buildings = buildingRows.flatMap(r => r.coords.map(polygon => polygon.map(ring => ring.map(([lng, lat]) => mercator(lng, lat)))))
+
   // Clipped to the box rather than intersected with it: a river is one huge
   // polygon, and only whether a deck's samples lie in it is asked.
   const waterRows: Array<{ coords: number[][][][] }> = await sql`
@@ -298,7 +310,7 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   })
 
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks }
+  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, buildings, seamarks }
 }
 
 /**
@@ -359,7 +371,7 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
       // VALUES list cannot carry the arrays, and unnest would flatten them.
       const batch = mine.slice(i, i + INSERT_BATCH).map(({ d, at, lngLats }) => ({
         id: d.id, bridge: d.bridge, ways: d.ways, kind: d.kind, layer: d.layer, edges: d.edges, grounded: d.grounded,
-        length: d.length, heights: d.heights, ground: d.ground, piers: d.piers, x: at[0], y: at[1],
+        length: d.length, heights: d.heights, ground: d.ground, piers: d.piers, bents: d.bents?.flatMap(b => [b.at, b.left, b.right]) ?? null, x: at[0], y: at[1],
         left_edges: d.sides?.[0] ?? null, right_edges: d.sides?.[1] ?? null, caps: d.caps,
         line: `LINESTRING(${lngLats.map(p => p.join(' ')).join(',')})`,
       }))
@@ -367,13 +379,13 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
       // another box owns, under the same id: refuse rather than take it over.
       const stored: Array<{ id: string }> = await tx`
         INSERT INTO bridge_decks (id, bridge, ways, kind, layer, edges, grounded, step, length, heights, ground, piers, anchor, anchor_x, anchor_y, geom,
-          format, left_edges, right_edges, caps)
+          format, left_edges, right_edges, caps, bents)
         SELECT r.id, r.bridge, r.ways, r.kind, r.layer, r.edges, r.grounded, ${STEP}, r.length, r.heights, r.ground, r.piers,
                ST_SetSRID(ST_MakePoint(r.x / ${UNITS_PER_DEGREE}::float8, r.y / ${UNITS_PER_DEGREE}::float8), 4326), r.x, r.y,
-               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps
+               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.bents
         FROM jsonb_to_recordset(${tx.json(batch)}::jsonb) AS r(id text, bridge text, ways bigint[], kind text, layer int,
           edges real[], grounded boolean[], length real, heights real[], ground real[], piers real[], x int, y int, line text,
-          left_edges real[], right_edges real[], caps real[])
+          left_edges real[], right_edges real[], caps real[], bents real[])
         ON CONFLICT (id) DO NOTHING
         RETURNING id`
       if (stored.length < batch.length) {
