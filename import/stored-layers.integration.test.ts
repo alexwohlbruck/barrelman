@@ -27,6 +27,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  street_furniture: 'MATERIALIZED VIEW',
 }
 
 type Tags = Record<string, string>
@@ -125,6 +126,11 @@ const features: Feature[] = [
   ring(-71.3, 42.39, 0.001, { leisure: 'track', sport: 'running;athletics', lanes: 'eight' }),
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
+
+  point(-73.95, 40.7, { amenity: 'bench' }),
+  point(2.3, 48.87, { highway: 'street_lamp', direction: '90' }),
+  point(139.71, 35.61, { amenity: 'waste_basket' }),
+  line(13.41, 52.51, { amenity: 'bench' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
