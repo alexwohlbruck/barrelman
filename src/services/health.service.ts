@@ -33,6 +33,7 @@ import { sql } from 'drizzle-orm'
 import { checkMotisHealth as _checkMotisHealth } from './transit.service'
 import { CREDIT_COSTS, GROUP_PREFIXES, type EndpointGroup } from '../billing/plans'
 import { envNumber, envString } from '../config/env'
+import { readBuildCheck as _readBuildCheck, type BuildCheck } from '../lib/motis-build-check'
 
 export type DependencyKey = 'database' | 'graphhopper' | 'martin' | 'motis' | 'pelias' | 'tts'
 export type DependencyStatus = 'ok' | 'unavailable'
@@ -66,11 +67,23 @@ export interface EndpointHealth {
   message?: string
 }
 
+export interface TimetableHealth {
+  /** `held`: a new timetable was refused because it would have lost service, and the previous one still serves. */
+  status: 'ok' | 'held'
+  /** When the last new timetable was checked, ISO-8601. */
+  checkedAt: string
+  /** Feeds that would have lost all service in the coming days, or, with `ok`, did. */
+  lostFeeds: number
+  message?: string
+}
+
 export interface HealthResult {
   status: 'ok' | 'degraded' | 'error'
   /** Retained verbatim from the original response shape — probes still exist below. */
   database: 'connected' | 'disconnected'
   motis?: 'ok' | 'unavailable'
+  /** What the last rebuild did to the transit timetable. Absent when none has been checked. */
+  timetable?: TimetableHealth
   /** Seconds since this process started. */
   uptimeSeconds: number
   /** When the dependency probes last ran, ISO-8601. May be up to the cache TTL old. */
@@ -170,6 +183,7 @@ export async function probeDatabase(): Promise<DependencyHealth> {
 export interface HealthDeps {
   checkMotisHealth?: typeof _checkMotisHealth
   fetchFn?: typeof fetch
+  readBuildCheck?: typeof _readBuildCheck
 }
 
 /** Run every probe concurrently — a slow one must not serialise the rest. */
@@ -196,8 +210,22 @@ async function probeAll(deps: HealthDeps): Promise<Record<DependencyKey, Depende
   return { database, graphhopper, martin, motis, pelias: { ...pelias, optional: true }, tts: { ...tts, optional: true } }
 }
 
+function timetableHealth(check: BuildCheck | null): TimetableHealth | undefined {
+  if (!check) return undefined
+  const held = check.result === 'refused'
+  return {
+    status: held ? 'held' : 'ok',
+    checkedAt: check.checkedAt,
+    lostFeeds: check.lost.length,
+    ...(held && { message: `The new transit timetable was not taken, the previous one still serves: ${check.reason}` }),
+  }
+}
+
 /** Resolve each billing group's status from the probe results. */
-function resolveEndpoints(dependencies: Record<DependencyKey, DependencyHealth>): EndpointHealth[] {
+function resolveEndpoints(
+  dependencies: Record<DependencyKey, DependencyHealth>,
+  timetable: TimetableHealth | undefined,
+): EndpointHealth[] {
   return GROUP_PREFIXES.map(({ group }) => {
     const { dependsOn, enhancedBy, partialMessage } = ENDPOINT_DEPENDENCIES[group]
 
@@ -219,6 +247,9 @@ function resolveEndpoints(dependencies: Record<DependencyKey, DependencyHealth>)
     if (partial.length) {
       return { ...base, status: 'degraded', message: partialMessage ?? `${partial.join(' and ')} unreachable` }
     }
+    if (group === 'transit' && timetable?.status === 'held') {
+      return { ...base, status: 'degraded', message: timetable.message }
+    }
     return base
   })
 }
@@ -226,6 +257,7 @@ function resolveEndpoints(dependencies: Record<DependencyKey, DependencyHealth>)
 interface Snapshot {
   at: number
   dependencies: Record<DependencyKey, DependencyHealth>
+  timetable: TimetableHealth | undefined
 }
 
 let snapshot: Snapshot | null = null
@@ -245,9 +277,9 @@ async function currentSnapshot(deps: HealthDeps): Promise<Snapshot> {
   if (snapshot && Date.now() - snapshot.at < ttl) return snapshot
   if (inFlight) return inFlight
 
-  const probe: Promise<Snapshot> = probeAll(deps)
-    .then((dependencies) => {
-      snapshot = { at: Date.now(), dependencies }
+  const probe: Promise<Snapshot> = Promise.all([probeAll(deps), (deps.readBuildCheck ?? _readBuildCheck)()])
+    .then(([dependencies, check]) => {
+      snapshot = { at: Date.now(), dependencies, timetable: timetableHealth(check) }
       return snapshot
     })
     .finally(() => {
@@ -269,8 +301,8 @@ export function resetHealthCache(): void {
 }
 
 export async function checkHealth(deps: HealthDeps = {}): Promise<HealthResult> {
-  const { at, dependencies } = await currentSnapshot(deps)
-  const endpoints = resolveEndpoints(dependencies)
+  const { at, dependencies, timetable } = await currentSnapshot(deps)
+  const endpoints = resolveEndpoints(dependencies, timetable)
 
   const database = dependencies.database.status === 'ok' ? 'connected' : 'disconnected'
 
@@ -293,6 +325,7 @@ export async function checkHealth(deps: HealthDeps = {}): Promise<HealthResult> 
     status,
     database,
     motis: dependencies.motis.status,
+    ...(timetable && { timetable }),
     uptimeSeconds: Math.round(process.uptime()),
     checkedAt: new Date(at).toISOString(),
     dependencies,
