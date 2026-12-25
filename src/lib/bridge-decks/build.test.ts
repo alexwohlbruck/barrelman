@@ -497,12 +497,21 @@ describe('Dem', () => {
     const of = (decks: Awaited<ReturnType<typeof buildDecks>>, id: number) => decks.find(d => d.ways.includes(id))!
     const gone = (ways: Way[]) => ways.map(({ pins, ...w }) => w as Way)
 
-    it('a deck whose survey stops short of an end on lower ground ends in the air, not at a wall', async () => {
-      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 600, 220, [12, 588])], onGround: new Set([key(east(0)), key(east(600))]) }), ground(200)), 1)
+    it('a deck surveyed high over the road at its ends comes down to it by itself, and is as surveyed further on', async () => {
+      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 1000, 220, [12, 988])], onGround: new Set([key(east(0)), key(east(1000))]) }), ground(200)), 1)
       expect(steepest(deck)).toBeLessThan(0.12)
-      expect(deck.heights[0]).toBeGreaterThan(218)
+      for (const end of [deck.heights[0], deck.heights.at(-1)!]) expect(end).toBeLessThan(201.5)
+      expect(deck.grounded).toEqual([true, true])
+      for (const m of [260, 500, 740]) expect(deck.heights[Math.round(m / STEP)]).toBeCloseTo(220, 0)
+    })
+
+    it('a deck surveyed high over a gully keeps its survey, where the road beyond is soon at its height', async () => {
+      const bank = { async load() {}, at: ([x]: Point) => (x > east(1030)[0] || x < east(-30)[0] ? 220 : 200) }
+      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 1000, 220, [12, 988])], onGround: new Set([key(east(0)), key(east(1000))]) }), bank), 1)
+      // Past the last places surveyed, 12 and 28 m from the ends, it only starts to give way.
+      for (const h of deck.heights) expect(Math.abs(h - 220)).toBeLessThan(3.5)
+      expect(deck.heights[4]).toBeCloseTo(220, 1)
       expect(deck.grounded).toEqual([false, false])
-      expect(deck.heights[50]).toBeCloseTo(220, 1)
     })
 
     it('a deck whose survey comes down to the ground still lands on it', async () => {
