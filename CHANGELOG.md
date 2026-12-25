@@ -15,7 +15,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 * **Routes know their bridges and tunnels.** Each path of `/route` and `/match` carries `structures`: the bridges, tunnels and covered ways along it, with their OSM ways and layer, the bridge deck the path rides, and a height profile in metres above sea level and above the ground, taken from the same decks `/tiles/osm_roads` sends. A map can so lay a route on a bridge instead of under it. A height that is not known is left out, never 0. The third coordinate of a path's points is still the ground, and nothing else in the answer changes. `/match` also gives `osm_way_id` and `country` details, and `osmWayId` on its edge segments, where the graph has them, as `/route` does.
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` and `/route/graph` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
-* `/route/corridor` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
 
 ### Fixed
 
