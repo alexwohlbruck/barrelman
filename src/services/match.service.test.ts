@@ -149,6 +149,7 @@ function fakeGraphHopper(opts: { matchStatus?: number } = {}) {
   const calls: Array<{ path: string; body: string }> = []
   const fetchFn: FetchFn = async (url, init) => {
     const path = new URL(url).pathname
+    if (path === '/info') return Response.json({ encoded_values: {} })
     const body = String(init.body)
     calls.push({ path, body })
 

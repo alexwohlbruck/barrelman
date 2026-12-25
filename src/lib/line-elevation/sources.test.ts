@@ -75,9 +75,9 @@ describe('tunnelSources', () => {
 })
 
 describe('settledTunnels', () => {
-  test('runs a bore smooth under an island, no steeper than its grade, and up to the ground at its portals', () => {
+  test('runs a bore smooth under an island, no steeper than its grade, and up to the ground at its portals', async () => {
     const island = (p: number[]) => (Math.abs(p[0] - at(0, 0)[0]) < at(120, 0)[0] - at(0, 0)[0] ? 6 : 0)
-    const [source] = settledTunnels(tunnelSources([tunnel(1, -1500, 1500)], read, [at(-1500, 0), at(1500, 0)]), island)
+    const [source] = await settledTunnels(tunnelSources([tunnel(1, -1500, 1500)], read, [at(-1500, 0), at(1500, 0)]), island)
     const d = along(source.points)
     expect(source.relative).toBe(false)
     expect(source.heights[0]).toBeCloseTo(0, 0)
@@ -86,8 +86,18 @@ describe('settledTunnels', () => {
     expect(source.lifts[0]).toBeCloseTo(0, 5)
   })
 
-  test('leaves a tunnel over unknown ground relative to it', () => {
-    const [source] = settledTunnels(tunnelSources([tunnel(1, 0, 600)], read, portals), () => NaN)
+  test('lets other work run while it settles a city of subways', async () => {
+    const city = Array.from({ length: 40 }, (_, k) => tunnel(k + 1, -1500, 1500)).map((w, k) => ({ ...w, points: w.points.map(([x, y]): [number, number] => [x, y + (at(6 * k, 0)[0] - at(0, 0)[0])]) }))
+    let [last, longest] = [performance.now(), 0]
+    const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now() }, 1)
+    await settledTunnels(tunnelSources(city, read, []), () => 0)
+    clearInterval(beat)
+    longest = Math.max(longest, performance.now() - last)
+    expect(longest).toBeLessThan(250)
+  })
+
+  test('leaves a tunnel over unknown ground relative to it', async () => {
+    const [source] = await settledTunnels(tunnelSources([tunnel(1, 0, 600)], read, portals), () => NaN)
     expect(source.relative).toBe(true)
   })
 })
