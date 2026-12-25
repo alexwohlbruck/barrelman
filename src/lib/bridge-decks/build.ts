@@ -7,6 +7,7 @@
  * and can be repeated whenever the map changes. Where OSM gives a deck's
  * height outright, on its nodes' `ele`, the deck is pinned to it.
  */
+import { approachHeights, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
 import {
   absorbPaths,
   absorbTracks,
@@ -93,7 +94,7 @@ const GROUND_BATCH = 16
 export type Ground = { load(points: Point[]): Promise<void>; at(p: Point): number }
 
 /** `covered`: under a roof, as a road under a lid is, which the terrain reads as the ground. */
-export type Crossed = { kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean }
+export type Crossed = { id?: number; kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean }
 
 export type DeckInput = {
   ways: Way[]
@@ -105,7 +106,7 @@ export type DeckInput = {
   outlines: Outline[]
   /** Carriageway outline points, for a road deck with no bridge outline. */
   kerbs: Point[]
-  /** Ways on the ground a deck may pass over. */
+  /** Ways on the ground a deck may pass over, or carry on along. */
   crossed: Crossed[]
   /** Water areas, as outer rings. */
   water: Point[][]
@@ -139,6 +140,8 @@ export type Deck = {
   /** Distances along the deck in metres. */
   piers: number[]
   midpoint: Point
+  /** The road on from each end to where the terrain is the road's again, where the end stands over it. */
+  approaches?: Approach[]
 }
 
 const key = (p: Point) => `${p[0]},${p[1]}`
@@ -612,33 +615,6 @@ function longestGap(piers: number[], total: number, hung: [number, number] | nul
  * Points on the road beyond an end, every LANDING.step metres out: along the
  * way on the ground that carries on from it, or straight on where none does.
  */
-/** Least cosine between a deck's end and the way it reads the road beyond along. */
-const ONWARD_COS = Math.SQRT1_2
-
-/**
- * The way carrying on from a deck's end, from the end out: within about 45
- * degrees of it, else straight on. Null for a road whose end meets ways but
- * none carrying on, which is a junction.
- */
-function carriedOn(points: Point[], end: 0 | 1, roads: Point[][], road: boolean): { path: Point[]; way: Point[] | null } | null {
-  const [a, b] = end ? [points[points.length - 2], points[points.length - 1]] : [points[1], points[0]]
-  const out: [number, number] = [b[0] - a[0], b[1] - a[1]]
-  const scale = metresPerUnit(b[1])
-  const straight: Point[] = [b, [b[0] + out[0] * 1e3, b[1] + out[1] * 1e3]]
-  let [best, path, way] = [0, straight, null as Point[] | null]
-  for (const r of roads) {
-    const at = r.findIndex(p => Math.hypot(p[0] - b[0], p[1] - b[1]) * scale < 0.05)
-    if (at < 0) continue
-    for (const run of [r.slice(at), r.slice(0, at + 1).reverse()]) {
-      if (run.length < 2) continue
-      const [dx, dy] = [run[1][0] - b[0], run[1][1] - b[1]]
-      const cos = (dx * out[0] + dy * out[1]) / ((Math.hypot(dx, dy) * Math.hypot(...out)) || 1)
-      if (cos > best) [best, path, way] = [cos, run, r]
-    }
-  }
-  if (road && best < ONWARD_COS && (best > 0 || roads.some(r => r.some(p => Math.hypot(p[0] - b[0], p[1] - b[1]) * scale < 0.05)))) return null
-  return best < ONWARD_COS ? { path: straight, way: null } : { path, way }
-}
 
 /**
  * Metres from a deck's end, along the way carrying on from it, to the first
@@ -1528,6 +1504,41 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
   return new Map(solved.map(s => [s, without.get(same(s)) ?? null] as const).filter(([s, before]) => !before || s.z.some((v, i) => Math.abs(v - before[i]) > 0.05)))
 }
 
+/** The road on from each deck's ends that stand over the terrain; a road between two decks once, with the first. */
+async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground): Promise<Approach[][]> {
+  const roads = input.crossed.filter(c => c.kind === 'road')
+  const lines = roads.map(r => r.points)
+  const tops = new Map<string, number>()
+  for (const s of solved) if (s.chain.kind === 'road') for (const end of [0, 1] as const) tops.set(key(s.ends[end]), s.z[end ? s.z.length - 1 : 0])
+  const found = solved.flatMap((s, k) => (s.chain.kind !== 'road' ? [] : ([0, 1] as const).flatMap(end => {
+    if (!input.onGround.has(key(s.ends[end]))) return []
+    const road = followed(s.chain.points, end, roads)
+    return road ? [{ s, k, end, road }] : []
+  })))
+  const out: Approach[][] = solved.map(() => [])
+  const between = new Set<string>()
+  for (let i = 0; i < found.length; i += GROUND_BATCH) {
+    const batch = found.slice(i, i + GROUND_BATCH)
+    await ground.load(batch.flatMap(f => f.road.points))
+    for (const { s, k, end, road } of batch) {
+      const under = filled(road.points.map(p => ground.at(p)))
+      if (!under) continue
+      const meets = road.whole ? tops.get(key(road.points[road.points.length - 1])) ?? null : null
+      const room = junctionAhead(s.chain.points, end, lines) - JUNCTION_ROOM
+      const heights = approachHeights(s.z[end ? s.z.length - 1 : 0], under, along(road.points), { land: s.lands[end], meets, room: Math.max(0, room) || Infinity })
+      if (!heights) continue
+      const ways = road.ways.flatMap(w => (w.id === undefined ? [] : [w.id]))
+      const same = [...ways].sort((a, b) => a - b).join()
+      if (meets !== null && heights.length === road.points.length) {
+        if (ways.length && between.has(same)) continue
+        between.add(same)
+      }
+      out[k].push({ ways, points: road.points.slice(0, heights.length), heights, half: road.ways[0].half ?? 0 })
+    }
+  }
+  return out
+}
+
 export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
   const solved = await settled(input, ground)
   const moved = solved.some(s => s.pins.some(p => p.surveyed)) ? await ranOut(input, solved, ground) : null
@@ -1545,6 +1556,7 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
     return !!outline && inOutline(path.points, outline.rings)
   })
 
+  const approaches = await approachesOf(solved, input, ground)
   const wiki = (s: Solved) => s.chain.ways.map(w => input.wikidata.get(w)).find(Boolean)
   const placed = solved.map(s => {
     const midpoint = s.chain.points[Math.floor(s.chain.points.length / 2)]
@@ -1570,6 +1582,7 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
       ground: s.g.map(round),
       piers: rows[k],
       midpoint,
+      ...(approaches[k].length ? { approaches: approaches[k].map(a => ({ ...a, heights: a.heights.map(round) })) } : {}),
     }
   })
 }
