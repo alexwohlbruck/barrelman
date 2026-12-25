@@ -46,7 +46,7 @@ import { rtEgressProxy } from '../src/services/rt-url-selection'
 import { columnValues, selectRealtime } from './select-realtime'
 import { measureRtNormalize } from './measure-rt-normalize'
 import JSZip from 'jszip'
-import { lastDayNotOver, serviceDaysOfFile, serviceDaysOfZip } from '../src/lib/gtfs-service-days'
+import { lastDayNotOver, seasonStillRuns, serviceDaysOfFile, serviceDaysOfZip } from '../src/lib/gtfs-service-days'
 import { applyPortolanStopNames } from '../src/lib/portolan/stop-names'
 
 // ── CLI args ────────────────────────────────────────────────────────
@@ -325,6 +325,8 @@ async function main() {
   // keeps its previous database contents (importFeedFile is all-or-nothing).
   const failedFeeds: string[] = []
   let skippedFeeds = 0
+  // Feeds left on this season's file, as the agency already hands out the next one.
+  const heldFeeds: string[] = []
   const recordFailure = (feedId: string, err: unknown) => {
     if (err instanceof NoFixedRouteService) {
       skippedFeeds++
@@ -390,6 +392,14 @@ async function main() {
 
         console.log(`  ✓ Downloaded ${(rawBuffer.byteLength / 1024 / 1024).toFixed(1)} MB`)
 
+        // Its version stays off the record, so every check offers it again until it has begun.
+        const [placed, newer] = await Promise.all([serviceDaysOfFile(filepath), serviceDaysOfZip(rawBuffer)].map(days => days.catch(() => null)))
+        if (placed && newer && seasonStillRuns(placed, newer)) {
+          console.log(`  – Kept the timetable in place, which runs until ${placed.last}: the new one begins on ${newer.first}`)
+          heldFeeds.push(feed.feedId)
+          continue
+        }
+
         // Strip GTFS-Flex extension files that crash MOTIS
         const { buffer, removedFiles, repairedFiles } = await sanitizeGtfsZip(rawBuffer)
         if (removedFiles.length > 0) {
@@ -436,6 +446,7 @@ async function main() {
         recordFailure(feed.feedId, err)
       }
     }
+    attemptedFeeds -= heldFeeds.length
   } else {
     // Skip download — import existing files
     console.log('\nSkipping download, importing existing GTFS files...')
@@ -646,6 +657,7 @@ async function main() {
 
   console.log('\n=== Import Complete ===')
   console.log(`Processed ${feedFiles.length} feeds`)
+  if (heldFeeds.length > 0) console.log(`  ${heldFeeds.length} feed(s) kept until their next timetable begins: ${heldFeeds.join(', ')}`)
   if (skippedFeeds > 0) console.log(`  ${skippedFeeds} feed(s) had no fixed-route service to import`)
   console.log(`Output directory: ${outputDir}`)
   console.log(`MOTIS config: ${motisConfigPath}`)
