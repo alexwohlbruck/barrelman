@@ -35,6 +35,7 @@ import {
   holdGores,
   paveGores,
   landing,
+  WALL,
   LANDING,
   type Landing,
   MAX_GRADE,
@@ -67,7 +68,9 @@ export const STEP = 6
 /** What a row holds: 2 adds each side's edge at every sample, and its end caps, where a deck follows its outline. */
 export const FORMAT = 2
 /** Room a deck's underside leaves over what it crosses, plus the slab, in metres. */
-export const CLEARANCE = { road: 6, rail: 8, path: 4, water: 4, deck: 6.5, beside: 3 } as const
+export const CLEARANCE = { road: 6.5, rail: 8, path: 4, water: 4, deck: 6.5, beside: 3 } as const
+/** Metres more each layer over the first leaves over a road or a track: stacked decks stand on taller frames. */
+const LAYER_CLEARANCE = 1
 /** Metres a track's girders, ties and rail stand deeper than a road deck's slab, which CLEARANCE allows for. */
 export const TRACK_DEPTH = 2
 /** Metres past a lower roadway's edge within which a walkway on a higher layer is carried above it. */
@@ -284,12 +287,13 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   const depth = s.chain.kind === 'rail' ? TRACK_DEPTH : 0
   for (const { kind, at, level, covered } of crossedBy.get(s.chain) ?? []) {
     const under = heightAt(s.d, s.g, at)
-    out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth })
+    out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth + (kind === 'road' || kind === 'rail' ? LAYER_CLEARANCE * (s.chain.layer - 1) : 0) })
   }
   const water = input.water.filter(ring => meet(own, box(ring)))
-  if (water.length)
+  const level = still(s.d, s.g)
+  if (water.length || level.some(Boolean))
     s.chain.points.forEach((p, i) => {
-      if (water.some(ring => inside(p, ring))) out!.push({ at: s.d[i], height: s.g[i] + CLEARANCE.water })
+      if (level[i] || water.some(ring => inside(p, ring))) out!.push({ at: s.d[i], height: s.g[i] + CLEARANCE.water, span: true })
     })
   fixed.set(s.chain, out)
   if (s.pins.length) return out
@@ -300,7 +304,48 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   if (base) out.push(...levelNeeds(s.chain.points, s.chain.points.map(p => within(p, outline!.rings)), outline!, base.ground).map(n => (hung !== null ? { ...n, height: n.height - hung } : { ...n, exact: n.exact && s.chain.layer === base.layer })))
   if (input.seamarks?.length) out.push(...clearanceNeeds(s.chain.points, s.d, s.g.map(surface), input.seamarks.filter(m => covers(grow(own, SEAMARK_REACH), m.point))))
   out.push(...wayEle(s, input))
+  // Nothing says how high it is: over wide water, high enough for ships.
+  if ((s.chain.kind === 'road' || s.chain.layer > 1) && !base && !out.some(n => !n.span && n.exact)) sailed(out, s.d)
   return out
+}
+
+/** Metres of ground, how level, and at most how high above the sea, that make it water. */
+const STILL = { least: 100, by: 0.05, sea: 1 }
+
+/** Where the ground lies as level as only water does: the terrain has the sea and tidal rivers, which are mapped by their coast alone. */
+export function still(d: number[], g: number[]): boolean[] {
+  const out = g.map(() => false)
+  for (let i = 0; i < g.length; ) {
+    let [j, low, high] = [i, g[i], g[i]]
+    while (j + 1 < g.length && Math.max(high, g[j + 1]) - Math.min(low, g[j + 1]) <= STILL.by) {
+      j++
+      low = Math.min(low, g[j])
+      high = Math.max(high, g[j])
+    }
+    if (g[i] <= STILL.sea && d[j] - d[i] >= STILL.least) out.fill(true, i, j + 1)
+    i = j + 1
+  }
+  return out
+}
+
+/**
+ * Room for ships where nothing records it: `per` metre of water wider than
+ * `from`, up to `most`, reached from the banks at `bank`. Stretches less than
+ * `gap` apart, as at a pier's island, are one.
+ */
+const SAILED = { from: 100, per: 0.12, most: 20, bank: 0.08, gap: 5 * STEP }
+
+/** Raises the needs over each stretch of water by how wide it is, less toward its banks. */
+function sailed(needs: Need[], d: number[]) {
+  const wet = needs.filter(n => n.span).sort((a, b) => a.at - b.at)
+  for (let i = 0; i < wet.length; ) {
+    let j = i
+    while (j + 1 < wet.length && wet[j + 1].at - wet[j].at <= SAILED.gap) j++
+    const [a, b] = [wet[i].at, wet[j].at]
+    const more = Math.min(SAILED.most, CLEARANCE.water + SAILED.per * (b - a - SAILED.from)) - CLEARANCE.water
+    if (more > 0) for (let k = i; k <= j; k++) wet[k].height += Math.min(more, SAILED.bank * Math.min(wet[k].at - a, b - wet[k].at))
+    i = j + 1
+  }
 }
 
 /** Where each deck crosses a way below, and that way's own level there where it could be read. */
@@ -619,7 +664,7 @@ export function junctionAhead(points: Point[], end: 0 | 1, roads: Point[][] = []
   return Infinity
 }
 
-export function beyond(points: Point[], end: 0 | 1, roads: Point[][] = [], road = true): Point[] {
+export function beyond(points: Point[], end: 0 | 1, roads: Point[][] = [], road = true, reach: number = LANDING.reach): Point[] {
   const run = carriedOn(points, end, roads, road)
   if (!run) return []
   const scale = metresPerUnit(run.path[0][1])
@@ -629,7 +674,7 @@ export function beyond(points: Point[], end: 0 | 1, roads: Point[][] = [], road 
   path = [...path, [q[0] + (q[0] - p[0]) * 1e3, q[1] + (q[1] - p[1]) * 1e3]]
   const samples: Point[] = []
   let [k, travelled] = [1, 0]
-  for (let s = LANDING.step; s <= LANDING.reach; s += LANDING.step) {
+  for (let s = LANDING.step; s <= reach; s += LANDING.step) {
     while (k < path.length) {
       const seg = Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]) * scale
       if (travelled + seg >= s) break
@@ -666,7 +711,7 @@ function offLine(points: Point[], end: 0 | 1, beyondPts: Point[]): number {
  * hollow to the road it lands on.
  */
 function endsOf(s: Solved, round: (v: number) => number): Pick<Deck, 'sides' | 'caps'> {
-  const run = s.lands.map(l => l?.run ?? 0)
+  const run = s.lands.map(l => (l && !l.far ? l.run : 0))
   const caps = s.chain.caps ?? [0, 0, 0, 0]
   const ends = caps.map((c, k) => (s.grounded[k >> 1] ? Math.min(c, -run[k >> 1]) : c)) as Deck['caps'] & {}
   const sides = s.chain.sides ?? (ends.some(Boolean) ? (s.chain.edges.map(e => s.chain.points.map(() => e)) as [number[], number[]]) : null)
@@ -868,16 +913,18 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
   const read = (points: Point[]) => points.map(p => ground.at(p))
   for (let i = 0; i < order.length; i += GROUND_BATCH) {
     const batch = order.slice(i, i + GROUND_BATCH)
-    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road') : []))
+    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road', WALL.far) : []))
     await ground.load(batch.flatMap(k => [...shaped[k].points, ...edges[k][0], ...edges[k][1], ...out_(k).flat()]))
     for (const k of batch) {
       const g = filled(besideGround(read(shaped[k].points), read(edges[k][0]), read(edges[k][1]), along(shaped[k].points)))
       out[k] = g
       if (!g) continue
       const pts = out_(k)
-      roads[k] = pts.map(read) as [number[], number[]]
-      lands[k] = roads[k].map((r, end) => {
+      const far = pts.map(read)
+      roads[k] = far.map(r => r.slice(0, LANDING.reach / LANDING.step)) as [number[], number[]]
+      lands[k] = far.map((r, end) => {
         const land = r.length ? landing(r, g[end ? g.length - 1 : 0]) : null
+        if (land?.far) return land
         if (!land || offLine(shaped[k].points, end as 0 | 1, pts[end].slice(0, Math.round(land.run / LANDING.step))) > OFF_LINE) return null
         // A hollow reaching past the road's next junction is the junction's ground: the deck comes down to it rather than run on over it.
         // A bank climbing from the end is not: a junction on it lies at the bank's top.
@@ -972,6 +1019,12 @@ function dipped(s: Solved) {
   s.z = s.z.map((v, i) => Math.max(floor[i], Math.min(v, ...s.dips!.map(dip => dip.height + MAX_GRADE * Math.abs(s.d[i] - dip.at)))))
 }
 
+/** The lowest a deck may dip near an end that stands on fill: it comes down from there no steeper than it may. */
+function offFill(s: Solved, at: number): number {
+  const total = s.d[s.d.length - 1]
+  return Math.max(...([0, 1] as const).map(i => (s.held?.[i] ?? -Infinity) - MAX_GRADE * (i ? total - at : at)))
+}
+
 /**
  * Decks lowered so a road climbing from the ground can clear them where OSM
  * puts it over them: each dips under it on sag curves, above its own floors.
@@ -991,7 +1044,7 @@ function dipUnder(solved: Solved[]): Solved[] {
         const there = o.d[segment - 1] + (o.d[segment] - o.d[segment - 1]) * t
         const z = heightAt(o.d, o.z, there)
         const room = Math.min(heightAt(s.d, s.z, at), cap(at)) - clear
-        const floor = Math.max(heightAt(o.d, o.g, there) + DIP_FLOOR, floors(o)[Math.min(o.d.length - 1, Math.round(there / STEP))])
+        const floor = Math.max(heightAt(o.d, o.g, there) + DIP_FLOOR, offFill(o, there), floors(o)[Math.min(o.d.length - 1, Math.round(there / STEP))])
         // Not worth it, or not enough to clear it.
         if (z - room < DIP_MIN || floor > room + 0.1) continue
         // A metre under, so the sag curves eased in later still leave the room.
@@ -1082,6 +1135,46 @@ function merged(s: Solved) {
   if (delta.every(v => Math.abs(v) < 0.01)) return
   const eased = smooth(delta, s.d, delta.map(() => -Infinity), MERGE_EASE)
   s.z = s.z.map((v, i) => v + eased[i])
+}
+
+/**
+ * Shortest deck whose end may stand on lost fill, how steep the deck may come
+ * down to it, how far the terrain must lie below for it to count, and how near
+ * another deck's end shares the approach, all in metres.
+ */
+const FILL = { least: 60, grade: 0.035, rise: 2, twin: 30 }
+
+/** Height of an end standing on fill the terrain has lost with the bridge: too low by far for the deck to clear what it crosses. */
+function onFill(s: Solved, end: 0 | 1): number | null {
+  const total = s.d[s.d.length - 1]
+  if (s.chain.kind === 'path' || total < FILL.least || s.pins.length || Math.abs(s.g[s.g.length - 1] - s.g[0]) > MAX_GRADE * total) return null
+  const g = s.g[end ? s.g.length - 1 : 0]
+  const from = Math.max(-Infinity, ...(crossedBy.get(s.chain) ?? []).filter(c => c.kind === 'road' || c.kind === 'rail').map(c =>
+    (c.level ?? heightAt(s.d, s.g, c.at)) + CLEARANCE[c.kind as 'road' | 'rail'] - FILL.grade * (end ? total - c.at : c.at)))
+  return from - Math.max(g, s.lands[end]?.height ?? -Infinity) > FILL.rise ? from : null
+}
+
+/**
+ * Heights of the ends that stand on lost fill; null for the rest. Where the
+ * deck beside it lands on the terrain, so does this one: one approach carries
+ * both. Ends meeting at a point stand at one height.
+ */
+function onFills(solved: Solved[]): Array<Array<number | null>> {
+  const own = solved.map(s => ([0, 1] as const).map(i => (s.grounded[i] ? onFill(s, i) : null)))
+  const ends = solved.flatMap((s, k) => ([0, 1] as const).filter(i => s.grounded[i]).map(i => ({ s, i, at: s.ends[i], fill: own[k][i], long: s.d[s.d.length - 1] >= FILL.least })))
+  return solved.map((s, k) => own[k].map((fill, i) => {
+    if (fill === null) return null
+    const [x, y] = s.ends[i]
+    const near = FILL.twin / metresPerUnit(y)
+    let height = fill
+    for (const o of ends) {
+      if (o.s === s && o.i === i) continue
+      const apart = Math.hypot(o.at[0] - x, o.at[1] - y)
+      if (o.fill === null && (apart === 0 || (o.long && o.s !== s && o.s.chain.kind === s.chain.kind && apart < near))) return null
+      if (o.fill !== null && apart === 0) height = Math.max(height, o.fill)
+    }
+    return height
+  }))
 }
 
 /** The least height an end must start from to reach every need along its deck within MAX_GRADE. */
@@ -1293,8 +1386,15 @@ async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
   // An end meeting only ways on an embankment is on fill the bare-earth terrain
   // leaves out: it starts as high as it must to clear what it crosses just beyond,
   // and no lower than the road it lands on past a hollow the terrain blurs its end into.
-  for (const s of solved) {
-    const held = ([0, 1] as const).map(i => (s.grounded[i] && input.raised?.has(key(s.ends[i])) ? Math.max(s.g[i ? s.g.length - 1 : 0], reaching(s, i), s.lands[i]?.height ?? -Infinity) : null)) as [number | null, number | null]
+  const fills = onFills(solved)
+  for (const [k, s] of solved.entries()) {
+    const held = ([0, 1] as const).map(i => {
+      if (!s.grounded[i]) return null
+      const landed = s.lands[i]?.height ?? -Infinity
+      if (input.raised?.has(key(s.ends[i]))) return Math.max(s.g[i ? s.g.length - 1 : 0], reaching(s, i), landed)
+      const fill = fills[k][i]
+      return fill === null ? null : Math.max(fill, landed)
+    }) as [number | null, number | null]
     if (held.every(h => h === null)) continue
     s.held = held
     s.grounded = s.grounded.map((g, i) => g && held[i] === null) as [boolean, boolean]

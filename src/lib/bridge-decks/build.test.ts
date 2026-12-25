@@ -49,7 +49,7 @@ describe('buildDecks', () => {
     for (const at of deck.piers) {
       expect(Math.abs(at - 135)).toBeGreaterThan(4 + 1)
       expect(Math.abs(at - 75)).toBeGreaterThan(2 + 2.5)
-      expect(at < 193 - 1 || at > 197 + 1).toBe(true)
+      expect(at <= 193 - 1 || at >= 197 + 1).toBe(true)
     }
   })
 
@@ -153,6 +153,34 @@ describe('buildDecks', () => {
     // Square to the main line the ramp is nowhere within it but its end, and climbs straight to it.
     const climb = t.heights.slice(1).map((z, i) => z - t.heights[i])
     expect(Math.max(...climb) - Math.min(...climb.slice(2, -2))).toBeLessThan(0.5)
+  })
+
+  it('starts from fill the terrain has lost, high enough to clear the road it crosses', async () => {
+    const build = (from: number) => buildDecks(input({
+      ways: [way(1, 0, from + 300)],
+      onGround: new Set([key(east(0)), key(east(from + 300))]),
+      crossed: [{ kind: 'road', points: [east(from, -30), east(from, 30)] }],
+    }), ground(200)).then(([deck]) => deck)
+    // A road 12 m from the end: no ramp climbs over it in that length.
+    const near = await build(12)
+    expect(near.grounded).toEqual([false, true])
+    expect(near.heights[0]).toBeGreaterThan(205)
+    expect(near.heights[0]).toBeLessThan(200 + CLEARANCE.road + 0.5)
+    // One 200 m on can be cleared from the ground.
+    const far = await build(200)
+    expect(far.grounded[0]).toBe(true)
+    expect(far.heights[0]).toBe(200)
+  })
+
+  it('leaves room for ships over a tidal river mapped by its coast alone, and none over a road as level', async () => {
+    const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
+    const middle = (level: number, over: Partial<Way> = {}) => buildDecks(input({
+      ways: [{ ...way(1, 0, 700), ...over }], onGround: new Set([key(east(0)), key(east(700))]),
+    }), river(level)).then(([deck]) => deck.heights[Math.round(350 / STEP)] - level)
+    expect(await middle(-1)).toBeGreaterThan(15)
+    // A boardwalk or a trestle with a movable span stays low.
+    expect(await middle(-1, { kind: 'path', width: 3 })).toBeLessThan(13)
+    expect(await middle(40)).toBeLessThan(13)
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {
