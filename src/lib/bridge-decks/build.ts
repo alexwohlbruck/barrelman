@@ -58,7 +58,7 @@ import {
   type Way,
 } from './profile'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
-import { pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
+import { climbs, pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
 import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
@@ -1373,7 +1373,7 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const at = key(s.ends[end])
     if (!pin || !(s.grounded[end] || input.onGround.has(at))) return []
     const total = s.d[s.d.length - 1]
-    const off = (p: Pin) => (end ? total - p.at : p.at)
+    const off = (p: Pin) => (end ? total - p.at : p.at) * climbs(s)
     const most = foot(s, end) + (input.raised?.has(at) ? BANK : AIR)
     return pin.height > most + runsOut(off(pin)) ? [{ s, end, off, most, on: goingOn(s, end) }] : []
   }))

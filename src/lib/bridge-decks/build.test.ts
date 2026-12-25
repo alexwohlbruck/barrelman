@@ -555,6 +555,14 @@ describe('Dem', () => {
       expect(steepest(of(with_, 3))).toBeLessThan(steepest(of(without, 3)) + 0.01)
     })
 
+    it('stairs from a surveyed deck still reach the ground', async () => {
+      const stairs: Way = { ...way(2, 0, 0), kind: 'path', road: 'steps/', points: [east(300), east(300, 20)] }
+      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 600, 210), stairs], onGround: new Set([key(east(300, 20))]) }), ground(200)), 2)
+      expect(deck.heights[0]).toBeCloseTo(210, 0)
+      expect(deck.heights.at(-1)).toBeCloseTo(200, 1)
+      expect(deck.grounded[1]).toBe(true)
+    })
+
     it('a deck between two surveys runs from one to the other without sagging', async () => {
       const ways: Way[] = [surveyed(1, 0, 400, 230), { ...way(2, 400, 600), layer: 2 }, surveyed(3, 600, 1000, 230)]
       const deck = of(await buildDecks(input({ ways, onGround: new Set([key(east(0)), key(east(1000))]) }), ground(200)), 2)

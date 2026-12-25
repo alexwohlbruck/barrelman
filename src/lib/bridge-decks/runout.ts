@@ -17,6 +17,9 @@ import { beside, type Pin, type Point } from './profile'
 
 /** Steepest anything runs from a surveyed height, as a share: steeper than ramps are built, so only what cannot be right is moved. */
 export const RUN_OUT = 0.1
+/** How much more steeply stairs run than anything else, and the longest way that is taken for stairs alone, in metres. */
+const STAIRS = 6
+const STAIRS_LENGTH = 60
 /** How steeply it starts to, and over how many metres it gets that steep, so that a deck bends off its survey. */
 const SETS_OFF = 0.035
 const ROUNDED = 40
@@ -40,7 +43,7 @@ const LIFTS = 3
 const NEAR = 0.5
 
 export type Ramp = {
-  chain: { points: Point[] }
+  chain: { points: Point[]; road?: string }
   d: number[]
   z: number[]
   pins: Pin[]
@@ -65,7 +68,11 @@ export function runsOut(metres: number): number {
   return RUN_OUT * (metres - round) + SETS_OFF * round + ((RUN_OUT - SETS_OFF) * round * round) / (2 * ROUNDED)
 }
 
-type Link = { to: number; metres: number }
+/** How many metres of any other way a metre of this one climbs like. */
+export const climbs = (s: Pick<Ramp, 'chain' | 'd'>) => (s.chain.road?.startsWith('steps/') && s.d[s.d.length - 1] <= STAIRS_LENGTH ? STAIRS : 1)
+
+/** `climbs` is `metres` as far as steepness goes. */
+type Link = { to: number; metres: number; climbs: number }
 /** Three samples in a row along a deck, evenly apart. */
 type Run = { at: [number, number, number]; metres: number }
 
@@ -105,13 +112,13 @@ function net<R extends Ramp>(decks: R[]) {
   }
   const links: Link[][] = Array.from({ length: count }, () => [])
   const runs: Run[] = []
-  const join = (a: number, b: number, metres: number) => {
-    links[a].push({ to: b, metres: Math.max(NEAR, metres) })
-    links[b].push({ to: a, metres: Math.max(NEAR, metres) })
+  const join = (a: number, b: number, metres: number, times = 1) => {
+    links[a].push({ to: b, metres: Math.max(NEAR, metres), climbs: Math.max(NEAR, metres) * times })
+    links[b].push({ to: a, metres: Math.max(NEAR, metres), climbs: Math.max(NEAR, metres) * times })
   }
   for (const s of decks) {
     const at = first.get(s)!
-    for (let i = 1; i < s.d.length; i++) join(at + i - 1, at + i, s.d[i] - s.d[i - 1])
+    for (let i = 1; i < s.d.length; i++) join(at + i - 1, at + i, s.d[i] - s.d[i - 1], climbs(s))
     for (let i = 1; i < s.d.length - 1; i++) runs.push({ at: [at + i - 1, at + i, at + i + 1], metres: (s.d[i + 1] - s.d[i - 1]) / 2 })
     for (const r of s.on) {
       const o = first.get(r.deck)
@@ -179,7 +186,7 @@ function reach(links: Link[][], start: Float64Array, held: boolean[], falls = ru
     const [z, i] = next
     if (z < out[i]) continue
     for (const link of links[i]) {
-      const far = metres[i] + link.metres
+      const far = metres[i] + link.climbs
       const there = from[i] - falls(far)
       if (held[link.to] || there <= out[link.to] + 1e-9) continue
       out[link.to] = there
