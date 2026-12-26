@@ -168,12 +168,14 @@ describe('which ways are roads', () => {
     expect(roadReach({ 'area:highway': 'primary' }, true)).toBe('near')
   })
 
-  test('kerbs, rails, platforms and piers, open or closed', () => {
+  test('kerbs, rails, platforms, piers and runways, open or closed', () => {
     for (const closed of [false, true]) {
       for (const [key, value] of [
         ['barrier', 'kerb'], ['railway', 'tram'], ['railway', 'platform'], ['public_transport', 'platform'], ['man_made', 'pier'],
+        ['aeroway', 'runway'],
       ]) expect(roadReach({ [key]: value }, closed)).toBe('near')
       expect(roadReach({ barrier: 'fence' }, closed)).toBeNull()
+      expect(roadReach({ aeroway: 'taxiway' }, closed)).toBeNull()
       expect(roadReach({ railway: 'abandoned' }, closed)).toBeNull()
     }
   })

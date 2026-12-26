@@ -53,9 +53,12 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
   return wanted ? 'near' : null
 }
 
-/** Kerbs, rails, platforms and piers, as lines or closed: a traffic island's kerb is a ring. */
+/**
+ * Kerbs, rails, platforms and piers, as lines or closed: a traffic island's kerb is a ring.
+ * Runways too: a service road that crosses one is not paving of its own there.
+ */
 function isStructure(tags: NonNullable<RawTags>): boolean {
-  return tags.barrier === 'kerb' || railway.has(tags.railway) || tags.public_transport === 'platform' || tags.man_made === 'pier'
+  return tags.aeroway === 'runway' || tags.barrier === 'kerb' || railway.has(tags.railway) || tags.public_transport === 'platform' || tags.man_made === 'pier'
 }
 
 /** A closed way is a surface, except a road that only loops back to where it began. */

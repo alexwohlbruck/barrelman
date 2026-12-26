@@ -2,14 +2,14 @@
  * Which raw OSM tags an `osm_roads` tile carries.
  *
  * The tile is for drawing the street itself (carriageway, lanes, kerbs, paint)
- * and the paths, rails, platforms and piers beside it,
+ * the paths, rails, platforms and piers beside it, and the runways it crosses,
  * so tags that say nothing about its shape are left out: names in other
  * languages, TIGER and import bookkeeping, addresses. Values are never changed.
  * Adding a key is not a format change; a reader looks keys up by name.
  */
 
 const WAY_KEYS = new Set([
-  'access', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
+  'access', 'aeroway', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
   'busway', 'capacity', 'change', 'covered', 'crossing', 'cutting', 'cycleway', 'direction', 'divider', 'electrified',
   'embankment', 'embedded_rails', 'est_width', 'foot', 'footway', 'gauge', 'handrail', 'height', 'highway', 'incline',
   'indoor', 'junction', 'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location', 'man_made', 'maxspeed',

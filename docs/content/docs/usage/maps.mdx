@@ -95,7 +95,8 @@ finer detail. It owes the ESA WorldCover credit alone.
 streets, for a renderer that builds carriageways, lanes and junctions itself. It
 is not a vector tile and has no TileJSON, so MapLibre cannot read it. Each tile
 also holds the roads up to 250 m past its edges, so two neighbours can generate
-the same geometry along the edge they share. Where bridge decks have been built,
+the same geometry along the edge they share. Runways are in it too, so a service
+road that crosses one need not be drawn as paving of its own. Where bridge decks have been built,
 it ends with the height of every roadway, path and track on a bridge nearby, one
 about every 6 m. The [API reference](/api/tiles)
 describes the format. It owes the OpenStreetMap credit.

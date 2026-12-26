@@ -688,6 +688,33 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    # Runways, taxiways, aprons and what is painted on them, from `airfields`
+    # (see import/create-detail-views.sql).
+    airfields:
+      schema: public
+      table: airfields
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        kind: kind
+        ref: ref
+        surface: surface
+        width: width
+        hold: hold
+        length: length
+        a_ref: a_ref
+        b_ref: b_ref
+        a_lon: a_lon
+        a_lat: a_lat
+        b_lon: b_lon
+        b_lat: b_lat
+      buffer: 64
+      clip_geom: true
+
     object_lines:
       schema: public
       table: object_lines
