@@ -335,7 +335,11 @@ export async function storeRoadways(tx: typeof sql, origin: string, surveyed: Ma
   if (!moved.length) return 0
   const [{ queue }] = await tx`SELECT to_regclass('detail_dirty') IS NOT NULL AND to_regclass('bridge_deck_cells') IS NOT NULL AS queue`
   if (!queue) return 0
+  // One already waiting counts as queued now: Update Bridge Decks takes the newest first.
   const queued = await tx`
+    WITH again AS (
+      UPDATE detail_dirty q SET queued_at = now() FROM unnest(${moved.map(m => m.box)}::text[]) AS t(box)
+      WHERE q.layer = 'bridge_decks' AND q.box ~= t.box::geometry AND q.attempts = 0)
     INSERT INTO detail_dirty (layer, box)
     SELECT 'bridge_decks', b.box FROM unnest(${moved.map(m => m.box)}::text[]) AS t(box), LATERAL (SELECT t.box::geometry AS box) b
     WHERE EXISTS (SELECT 1 FROM bridge_deck_cells c WHERE c.box && b.box)
