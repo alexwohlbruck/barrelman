@@ -412,6 +412,10 @@ if [ "${REPLICATION_COUNT:-0}" -gt 1 ]; then
   echo "  The other regions stay at their last full import. Use UPDATE_MODE=full to refresh them all."
 fi
 
+# Before any diff: from here on the diffs keep the table current.
+db_exec -e DATABASE_URL="$DB_URL" barrelman-db bash /app/scripts/backfill-area-label-nodes.sh "$PBF_FILE" \
+  || echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: could not read where areas want their labels (see above); the next run retries." >&2
+
 if [ "$HAS_MIDDLE" != "t" ]; then
   # No middle tables: follow the diffs through the extract instead. See the
   # header of replicate-extract.sh for how, and why it needs no middle tables.
