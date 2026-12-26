@@ -435,6 +435,47 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    # The same buildings, each with its whole outline in every tile it reaches
+    # into, for a client that puts them on terrain: cut at the tile's edge, the
+    # pieces of one building stand on different ground and at different heights.
+    # Same table, layer name and fields; the client does the cutting. Not in the
+    # `detail` bundle, which would then carry every building twice.
+    buildings_3d_whole:
+      schema: public
+      table: buildings_3d
+      layer_id: buildings_3d
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        id: id
+        render_height: render_height
+        render_min_height: render_min_height
+        colour: colour
+        roof_colour: roof_colour
+        hide_3d: hide_3d
+        group_id: group_id
+        kind: kind
+        # Simple 3D Buildings roofs; absent on a building that maps none.
+        top_height: top_height
+        base_height: base_height
+        roof_shape: roof_shape
+        eaves_height: eaves_height
+        roof_height: roof_height
+        roof_angle: roof_angle
+        roof_direction: roof_direction
+        roof_across: roof_across
+        roof_ring: roof_ring
+        material: material
+        roof_material: roof_material
+        part: part
+        underground: underground
+      buffer: 64
+      clip_geom: false
+
     # Roller coaster tracks, from `coaster_tracks` (see
     # import/create-detail-views.sql). Lines only: a closed track is served as
     # its ring. `id` is there so a client can hide the tracks a 3D landmark
