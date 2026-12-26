@@ -15,6 +15,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 * **Airfields.** A new `airfields` detail source, in the `detail` bundle: runways, taxiways, aprons and helipads with their surface and width, whole runways with both thresholds and the numbers painted there, displaced thresholds, blast pads, stands, and holding positions turned across their taxiway. The basemap has only a class and a ref for these
 * **Runways in raw road tiles.** `osm_roads` also carries `aeroway=runway` ways near a tile, with their surface and width, so a renderer can leave a runway free of the service roads that cross it. The format is unchanged. An instance that serves these tiles from a file has them after the file is built again.
 
+### Fixed
+
+* **Bridges nobody has surveyed stand nearer their real height.** The rules, checked against lidar:
+  * Where the terrain has lost the walled fill of an approach together with its bridge, the deck starts from that fill: at the road's level past the step in the ground, or as high as it must to clear the road or track it crosses, unless the bank still stands over one close by. It no longer climbs from the bottom of the hole.
+  * A survey close to a deck's end counts for more than what the terrain has beyond it. A short link that lies on a raised deck rises with it, and a deck is not raised where a short road bridge joins it to low ground.
+  * A way mapped as a road's sidewalk ends level with that road's deck where the terrain at its own end lies over 2 m lower. It no longer comes down into the river its bridge crosses.
+  * A long viaduct that would stand more than 6 m too high on a straight line between its ends comes down over the ground it crosses, as real ones do, unless it is over open water. A bend is no sharper than a road's, and it does not rise and fall more often than decks of its length do.
+  * Over water wider than 100 m with no recorded height, a road stands higher, by up to 20 m, as ships need, unless one of its spans opens for them. Tidal rivers mapped only by their coast count as water.
+* **The road between a bridge and the ground runs evenly.** Where the terrain has lost the approach together with the bridge, the deck ended metres over a hole, and a map drew the road down into it and up again. The road on from such a deck now has heights of its own, for up to 150 m, to where the ground is the road's again. `/tiles/osm_roads` sends them as kind `3`, a road on the ground whose height is not the terrain's; readers pass over kinds they do not know. They appear once a bridge's deck is built again.
+
 ## [0.10.96] - 2026-12-26
 
 ### Added

@@ -59,8 +59,9 @@ export interface RoadRows {
 /** This instance has no raw ways and nodes to serve, in its database or in a file. */
 export class RawOsmUnavailable extends Error {}
 
-/** Postgres's code for a table that does not exist. */
+/** Postgres's codes for a table and a column that do not exist. */
 const UNDEFINED_TABLE = '42P01'
+const UNDEFINED_COLUMN = '42703'
 
 /**
  * Ways are found through geo_places' spatial indexes, then read whole from
@@ -165,6 +166,40 @@ export async function readDecks(near: Bounds, sql: Sql = connection, limitMs = D
       points: row.line, heights: row.heights, edges: sides ? row.lefts!.map((left, i) => [left, row.rights![i]] as const) : [row.edges],
     }, near)
     return deck ? [deck] : []
+  })
+}
+
+type ApproachRow = { layer: number; what: string | null; ways: number[]; line: [number, number][]; heights: number[]; half: number }
+
+/**
+ * The roads on from the decks near a tile, where a deck's end stands over the
+ * terrain: sent as roads on the ground whose height is not the terrain's. None
+ * where the decks were built before they had any.
+ */
+export async function readApproaches(near: Bounds, sql: Sql = connection, limitMs = DECKS_LIMIT_MS): Promise<TileDeck[]> {
+  const query = sql<ApproachRow[]>`
+    SELECT d.layer, w.what, a.ways, a.line, a.heights, a.half
+    FROM bridge_decks d
+    CROSS JOIN LATERAL jsonb_to_recordset(d.approaches) AS a(ways jsonb, line jsonb, heights jsonb, half float8)
+    LEFT JOIN LATERAL (
+      SELECT g.tags->>'highway' AS what FROM geo_places g
+      WHERE g.osm_type = 'W' AND g.osm_id = (a.ways->>0)::bigint LIMIT 1) w ON true
+    WHERE d.approaches IS NOT NULL
+      AND d.geom && ST_MakeEnvelope(${near[0]}::float8, ${near[1]}::float8, ${near[2]}::float8, ${near[3]}::float8, 4326)
+    ORDER BY d.id
+  `
+  const limit = setTimeout(() => query.cancel(), limitMs)
+  const rows = await query.catch((error) => {
+    if ([UNDEFINED_TABLE, UNDEFINED_COLUMN].includes((error as { code?: string }).code ?? '')) return []
+    throw error
+  }).finally(() => clearTimeout(limit))
+  return rows.flatMap((row) => {
+    if (row.line.length < 2 || row.heights.length !== row.line.length) return []
+    const road = deckWithin({
+      kind: 'road', onGround: true, layer: row.layer, grounded: [false, false], whole: [true, true], what: row.what ?? '', ways: row.ways,
+      points: row.line, heights: row.heights, edges: [[row.half, row.half]],
+    }, near)
+    return road ? [road] : []
   })
 }
 
@@ -340,5 +375,5 @@ export const roadFilePath = () => process.env.OSM_ROADS_FILE || '/data/osm-roads
 export const roadTile = createRoadTiles(
   readEither((near, far) => readRoadRows(near, far), createRoadFileReader(roadFilePath())),
   MAX_READS,
-  (near) => readDecks(near),
+  async (near) => (await Promise.all([readDecks(near), readApproaches(near)])).flat(),
 )
