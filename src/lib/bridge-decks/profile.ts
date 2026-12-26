@@ -239,7 +239,13 @@ export function chains(ways: Way[]): Chain[] {
     for (const m of members)
       for (const p of m.pins ?? []) {
         const at = key(m.points[p.vertex])
-        const under = p.under || shared.get(at)?.under
+        const known = shared.get(at)
+        const under = p.under || known?.under
+        // One way's survey of the node goes before another's tag.
+        if (known?.surveyed && !p.surveyed) {
+          if (under) known.under = true
+          continue
+        }
         shared.set(at, { point: m.points[p.vertex], height: p.height, ...(under ? { under: true } : {}), ...(p.surveyed ? { surveyed: true } : {}) })
       }
     const pins = [...shared.values()]

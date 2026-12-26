@@ -84,7 +84,8 @@ function places(points: Point[]): Array<{ point: Point; own: boolean; at: number
 
 /**
  * The ways with those on a surveyed roadway pinned to it, in place of any
- * `ele` tagged there; vertices are added between a way's own to pin. `landed`
+ * `ele` tagged where it was surveyed; one past the survey still holds.
+ * Vertices are added between a way's own to pin. `landed`
  * holds the ends that meet the ground, as `DeckInput.onGround` does.
  */
 export function surveyedWays(ways: Way[], surveyed: Surveyed[], landed: Set<string> = new Set()): Way[] {
@@ -108,13 +109,17 @@ export function surveyedWays(ways: Way[], surveyed: Surveyed[], landed: Set<stri
     const under = way.pins?.some(p => p.under)
     const points: Point[] = []
     const pins: NonNullable<Way['pins']> = []
+    let vertex = -1
     spots.forEach(({ point, own, at }, i) => {
       const height = at >= free[0] && at <= free[1] ? best[i] : null
+      if (own) vertex++
       if (height === null && !own) return
+      const tagged = own && height === null ? way.pins?.find(p => p.vertex === vertex) : undefined
+      if (tagged) pins.push({ ...tagged, vertex: points.length })
       if (height !== null) pins.push({ vertex: points.length, height, surveyed: true, ...(under ? { under } : {}) })
       points.push(point)
     })
-    return pins.length ? { ...way, points, pins } : way
+    return pins.some(p => p.surveyed) ? { ...way, points, pins } : way
   })
 }
 
