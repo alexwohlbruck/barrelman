@@ -352,7 +352,7 @@ const STORED_LAYERS = [
   'buildings_3d', 'coaster_tracks', 'parking_areas', 'street_trees', 'tree_rows', 'woods',
   'object_lines', 'stairs', 'object_areas', 'golf_features', 'ski_features', 'sport_tracks',
   'play_seating', 'wind_turbines', 'street_objects', 'tall_structures',
-  'substations', 'airfields',
+  'substations', 'airfields', 'street_furniture',
 ]
 
 /**
@@ -369,7 +369,7 @@ const STORED_LAYERS = [
 async function populateMaterializedViews() {
   const client = maintenanceConnection()
   try {
-    for (const view of ['street_furniture', 'sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
+    for (const view of ['sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
       try {
         const rows = await client<{ populated: boolean }[]>`
           SELECT relispopulated AS populated FROM pg_class WHERE relname = ${view} AND relkind = 'm'
