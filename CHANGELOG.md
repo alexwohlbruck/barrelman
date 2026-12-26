@@ -12,7 +12,11 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Nets, goals and tables for more sports.** `sport_pitches` places `padel-net`, `badminton-net`, `handball-goal`, `hockey-goal`, `ice-hockey-goal` and `table-tennis` where a pitch's outline is that of one court or field. A block of courts, or a wall for American handball, gets none. They show after the next refresh of the view; everything served before stays as it was.
+* **Nets, goals and tables for more sports.** `sport_pitches` places `padel-net`, `badminton-net`, `handball-goal`, `hockey-goal`, `ice-hockey-goal` and `table-tennis` where a pitch's outline is that of one court or field; futsal gets handball's goals. A block of courts, or a wall for American handball, gets none. They show after the next refresh of the view; nothing else changes for these sports.
+
+### Fixed
+
+* **Tennis courts mapped as one block lie the right way round.** Courts were laid along the long side of the outline, so a row of four beside each other became two, turned by 90 degrees, with their nets. The layout now takes the number and direction that come nearest to a court's usual room. About 3 % of tennis outlines change. Blocks of seven and more courts, whatever the sport, no longer lose nets or hoops. Shows after the next refresh of `sport_pitches`.
 
 ## [0.10.95] - 2026-12-25
 

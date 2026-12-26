@@ -1458,7 +1458,7 @@ BEGIN
       (sport || '-net', ST_MakePoint(0, 0), 0::float8, CASE sport WHEN 'padel' THEN 10 ELSE 6.1 END::float8);
   ELSIF sport = 'table_tennis' THEN
     RETURN QUERY VALUES ('table-tennis', ST_MakePoint(0, 0), 0::float8, NULL::float8);
-  ELSIF sport IN ('handball', 'team_handball', 'field_hockey', 'ice_hockey') THEN
+  ELSIF sport IN ('handball', 'team_handball', 'futsal', 'field_hockey', 'ice_hockey') THEN
     -- On the goal lines: at the pitch's ends, or where the rules put them if
     -- the outline takes in the ground around. On ice they are 4 m from the end.
     hl := CASE sport
@@ -1491,6 +1491,10 @@ DECLARE
   ny int;
   s float8;
   half boolean := false;
+  -- Whether courts lie across the pitch's long axis.
+  turned boolean := false;
+  along float8 := len;
+  across float8 := wid;
 BEGIN
   IF sport IN ('soccer', 'american_football') THEN
     IF (sport = 'soccer' AND len BETWEEN 40 AND 130 AND wid BETWEEN 25 AND 100)
@@ -1509,6 +1513,7 @@ BEGIN
       ('badminton', 12.0, 19.0, 5.5, 10.5),
       ('handball', 36.0, 52.0, 17.0, 32.0),
       ('team_handball', 36.0, 52.0, 17.0, 32.0),
+      ('futsal', 25.0, 46.0, 14.0, 28.0),
       ('field_hockey', 80.0, 110.0, 45.0, 70.0),
       ('ice_hockey', 50.0, 65.0, 24.0, 34.0),
       ('table_tennis', 2.2, 14.0, 1.2, 8.0)
@@ -1533,21 +1538,41 @@ BEGIN
     RETURN;
   END IF;
 
-  nx := least(6, greatest(1, floor(len / cell_len)::int));
-  ny := least(6, greatest(1, floor(wid / cell_wid)::int));
+  IF sport = 'tennis' THEN
+    -- Courts lie side by side in most blocks, which so are longer across them
+    -- than along. Take the rows and the way round that come nearest to the
+    -- usual 36 by 16.5 m for each court; several need room between them.
+    SELECT f.turned, f.a, f.b, f.i, f.j INTO turned, along, across, nx, ny
+    FROM (
+      SELECT o.turned, o.a, o.b, i, j,
+             abs(ln(o.a / i / 36)) + abs(ln(o.b / j / 16.5)) AS off
+      FROM (VALUES (false, len, wid), (true, wid, len)) o(turned, a, b)
+      CROSS JOIN generate_series(1, 6) i
+      CROSS JOIN generate_series(1, 12) j
+      WHERE i * j = 1 OR (o.a / i >= 1.2 * court_len AND o.b / j >= 1.25 * court_wid)
+    ) f
+    ORDER BY f.off, f.turned
+    LIMIT 1;
+  ELSE
+    nx := least(6, greatest(1, floor(len / cell_len)::int));
+    ny := least(6, greatest(1, floor(wid / cell_wid)::int));
+  END IF;
   IF sport = 'basketball' AND nx * ny = 1 AND len < 20 THEN
     half := true;
     court_len := 14;
   END IF;
-  s := least(1, (len / nx) / court_len, (wid / ny) / court_wid);
+  s := least(1, (along / nx) / court_len, (across / ny) / court_wid);
   IF s < 0.6 THEN
     RETURN;
   END IF;
 
   RETURN QUERY
     SELECT t.prop,
-           ST_Affine(t.geom, s, 0, 0, s, (i - (nx - 1) / 2.0) * len / nx, (j - (ny - 1) / 2.0) * wid / ny),
-           t.facing,
+           CASE WHEN turned
+             THEN ST_Affine(t.geom, 0, -s, s, 0, (j - (ny - 1) / 2.0) * across / ny, (i - (nx - 1) / 2.0) * along / nx)
+             ELSE ST_Affine(t.geom, s, 0, 0, s, (i - (nx - 1) / 2.0) * along / nx, (j - (ny - 1) / 2.0) * across / ny)
+           END,
+           t.facing - CASE WHEN turned THEN 90 ELSE 0 END,
            t.size * s
     FROM generate_series(0, nx - 1) i
     CROSS JOIN generate_series(0, ny - 1) j
@@ -1607,7 +1632,9 @@ fitted AS (
 -- other pitches, a block of courts mapped both as one and one by one.
 layout AS (
   SELECT f.fid, f.id, f.sport, f.center, f.azimuth, l.prop, l.geom, l.facing, l.size,
-         row_number() OVER (PARTITION BY f.fid ORDER BY l.prop NULLS FIRST) as n
+         -- Lines are not counted with the props: those of eight courts alone
+         -- would use up the 62 numbers a pitch has.
+         row_number() OVER (PARTITION BY f.fid, l.prop IS NULL ORDER BY l.prop) as n
   FROM fitted f
   CROSS JOIN LATERAL pitch_layout(f.sport, f.len, f.wid) l
   WHERE f.fill >= 0.8
