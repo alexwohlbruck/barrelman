@@ -51,6 +51,7 @@ export const TILE_BUNDLES: Record<string, readonly string[]> = {
     'fixtures',
     'campus_labels',
     'campus_areas',
+    'raceways',
   ],
   /** Building and station interiors: venues and their floor plans. */
   indoor: ['indoor_venues', 'indoor_map'],

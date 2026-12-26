@@ -808,6 +808,95 @@ WHERE geom_type IN ('area', 'line') AND tags->>'leisure' = 'track'
   AND COALESCE(split_part(tags->>'sport', ';', 1), 'running') IN ('running', 'athletics');
 SELECT ensure_stored_layer('sport_tracks', 'v1');
 
+-- Racing circuits: `highway=raceway`, from kart tracks to speedways. The basemap
+-- has their lines, but neither what is raced on them nor how wide they are.
+--
+--  - `kind` is `line` for a course, along its middle and the way it is driven,
+--    and `area` for tarmac mapped as a surface (`area=yes`, multipolygons).
+--    The import makes an area of every closed way, so a lap comes as its ring.
+--  - `sport` is the first value of the tag.
+--  - `width` in metres is the tag, else what is usual for the sport. A kart
+--    track is wide or narrow by its length, all of its ways together, and no
+--    wider than its bends leave room for: two stretches side by side stay two.
+--  - `bridge` and `layer` say which stretch passes over which.
+--
+-- Window functions are fine here: the layer is stored, no tile reads the view.
+DROP VIEW IF EXISTS raceways_live;
+CREATE VIEW raceways_live AS
+WITH course AS MATERIALIZED (
+  SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, id,
+         g.geom, ST_Transform(g.geom, 3857) as merc, cos(radians(ST_Y(centroid))) as k,
+         CASE WHEN g.surface THEN 'area' ELSE 'line' END as kind,
+         NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') as sport,
+         NULLIF(tags->>'surface', '') as surface,
+         substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::float8 as tagged,
+         COALESCE(tags->>'bridge', 'no') <> 'no' as bridge,
+         COALESCE(substring(tags->>'layer' from '^\s*([+-]?[0-9]{1,2})\s*$')::smallint,
+                  CASE WHEN COALESCE(tags->>'bridge', 'no') <> 'no' THEN 1 ELSE 0 END)::smallint as layer
+  FROM geo_places
+  CROSS JOIN LATERAL (
+    SELECT geom_type = 'area' AND (osm_type = 'R' OR tags->>'area' = 'yes') as surface
+  ) a
+  CROSS JOIN LATERAL (
+    SELECT a.surface, CASE
+      WHEN a.surface THEN geo_places.geom
+      WHEN tags->>'oneway' = '-1' THEN ST_Reverse(ring.geom)
+      ELSE ring.geom END as geom
+    FROM (SELECT CASE WHEN geom_type = 'area' THEN ST_Boundary(geo_places.geom) ELSE geo_places.geom END as geom) ring
+  ) g
+  WHERE geom_type IN ('line', 'area') AND tags @> '{"highway": "raceway"}'
+    AND COALESCE(tags->>'tunnel', 'no') = 'no'
+),
+-- The ways of one track, which meet or nearly do.
+track AS (
+  SELECT c.*, ST_ClusterDBSCAN(merc, 20, 1) OVER (PARTITION BY sport) as track
+  FROM course c WHERE kind = 'line'
+),
+size AS MATERIALIZED (
+  SELECT sport, track, sum(ST_Length(merc) * k) as len FROM track GROUP BY sport, track
+),
+-- A kart track every four metres, each time with its direction.
+piece AS MATERIALIZED (
+  SELECT t.track, t.k, ST_X(a) as x, ST_Y(a) as y, (ST_X(b) - ST_X(a)) / l as dx, (ST_Y(b) - ST_Y(a)) / l as dy
+  FROM track t
+  CROSS JOIN LATERAL ST_DumpSegments(ST_Segmentize(t.merc, 4 / t.k)) s
+  CROSS JOIN LATERAL (SELECT ST_StartPoint(s.geom) as a, ST_EndPoint(s.geom) as b, NULLIF(ST_Length(s.geom), 0) as l) e
+  WHERE t.sport = 'karting' AND t.tagged IS NULL
+),
+-- What lies beside it within twelve metres and runs alongside.
+beside AS (
+  SELECT p.track, min(sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2) * p.k) as apart
+  FROM piece p JOIN piece q ON q.track = p.track
+    AND q.x BETWEEN p.x - 12 / p.k AND p.x + 12 / p.k AND q.y BETWEEN p.y - 12 / p.k AND p.y + 12 / p.k
+    AND abs(p.dx * q.dx + p.dy * q.dy) > 0.9
+    AND abs((q.x - p.x) * p.dy - (q.y - p.y) * p.dx) > 2 * abs((q.x - p.x) * p.dx + (q.y - p.y) * p.dy) + 2
+  GROUP BY p.track, p.x, p.y
+),
+room AS MATERIALIZED (
+  -- Not the least: a crossing or a slip of the mapper is no reason.
+  SELECT track, percentile_cont(0.1) WITHIN GROUP (ORDER BY apart) as apart
+  FROM beside GROUP BY track HAVING count(*) >= 4
+)
+SELECT t.fid, t.id, t.geom, t.kind, t.sport, t.surface,
+       round(CASE
+         WHEN t.tagged BETWEEN 1.5 AND 40 THEN t.tagged
+         WHEN t.sport = 'karting' THEN
+           greatest(3, least(CASE WHEN s.len < 400 THEN 5 WHEN s.len < 800 THEN 6.5 ELSE 8 END, 0.8 * r.apart))
+         WHEN t.sport IN ('rc_car', 'model_racing') THEN 3
+         WHEN t.sport IN ('bmx', 'cycling') THEN 5
+         WHEN t.sport IN ('motocross', 'motorcycle_trial') THEN 6
+         WHEN t.sport IS NULL AND s.len < 500 THEN 6
+         ELSE 11
+       END::numeric, 1)::real as width,
+       t.bridge, t.layer
+FROM track t
+JOIN size s ON s.sport IS NOT DISTINCT FROM t.sport AND s.track = t.track
+LEFT JOIN room r ON r.track = t.track AND t.sport = 'karting'
+UNION ALL
+SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer
+FROM course WHERE kind = 'area';
+SELECT ensure_stored_layer('raceways', 'v1');
+
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.
 --
