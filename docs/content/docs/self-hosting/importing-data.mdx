@@ -817,8 +817,13 @@ very large tile for something invisible at that scale.
 text with the OSM tag's meaning. A mapped `direction` is kept. Otherwise benches,
 picnic tables, bike racks and drinking water face the nearest road or path
 within 14 m, and street lamps and billboards face the nearest carriageway within
-25 m and 60 m. An object standing on its way turns side-on to it. Objects with no
-way in reach, and bins and bollards, have an empty `direction`.
+25 m and 60 m. An object standing on its way turns side-on to it.
+
+A bench looks at what is right beside it first: it turns its back to a building
+within 3 m, a wall or fence within 2 m, or grass, a garden or shrubs within 1.5 m,
+and faces water within 5 m or a playground within 3 m. A bench mapped as a line or
+an area is one point at its middle, facing across its length. Objects with nothing
+in reach, and bins and bollards, have an empty `direction`.
 
 The road layers are tables built by the "Build Road Markings" console task
 (`import/build-road-markings.ts`), which works out every road's lanes from
@@ -1133,7 +1138,8 @@ They are stored in one of two ways.
 
 **Stored layers** are plain tables: `buildings_3d`, `street_trees`,
 `parking_areas`, `object_lines`, `stairs`, `object_areas`, `tree_rows`, `woods`,
-`golf_features`, `ski_features`, `sport_tracks` and `coaster_tracks`. Each has a
+`golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks` and
+`street_furniture`. Each has a
 `<layer>_live` view that defines its rows, which nothing reads per tile. A
 refresh builds a new table from that view with its rows in spatial order,
 indexes it, and renames it over the one being served, so the layer is readable
@@ -1169,7 +1175,7 @@ longer. City tiles take about a quarter longer than from a rebuilt layer. The
 fields are as old as the run, like the rest of a layer that OSM Update is told to
 skip, and the next full refresh builds them in and drops the small table.
 
-**Materialized views** are the rest: `street_furniture`, `sport_pitches`,
+**Materialized views** are the rest: `sport_pitches`,
 `fixtures`, `campus_labels`, `aboriginal_lands` and `indoor_features`. These
 come into existence empty.
 

@@ -494,14 +494,14 @@ end
 -- circling a lawn, a cul-de-sac bulb), not a surface, unless it says `area=yes`.
 -- The few highway values that are places rather than ways are areas when
 -- closed, and so is a way some other tag makes an area: a room indoors, a
--- building, a car park mapped on its own service road.
+-- building, a car park mapped on its own service road, a square, a platform.
 -- import/backfill-highway-loops.sql mirrors this for an existing database.
 local HIGHWAY_AREA_VALUES = {
     services = true, rest_area = true, escape = true, elevator = true, platform = true,
 }
 local AREA_KEYS = {
     'building', 'building:part', 'indoor', 'landuse', 'leisure', 'amenity',
-    'natural', 'man_made', 'tourism', 'shop',
+    'natural', 'man_made', 'tourism', 'shop', 'place', 'area:highway', 'aeroway',
 }
 
 local function is_highway_loop(tags)
@@ -510,7 +510,7 @@ local function is_highway_loop(tags)
     for _, key in ipairs(AREA_KEYS) do
         if tags[key] then return false end
     end
-    return true
+    return tags['railway'] ~= 'platform' and tags['public_transport'] ~= 'platform'
 end
 
 function osm2pgsql.process_way(object)
