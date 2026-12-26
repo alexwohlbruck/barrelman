@@ -10,12 +10,37 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Landmarks that go below the ground.** Landmark tiles carry `opening`, the outline of the ground a client may leave out, and `below`, the model to draw while it does. Only landmarks whose dataset gives them have either, and a client that keeps its ground closed can ignore both.
+
 ### Fixed
 
 * **Benches turn their back to what is behind them.** `street_furniture` turned every bench without a mapped `direction` to its nearest path. One right in front of a building, wall, fence, lawn or garden now faces away from that, and one beside water or a playground faces it. Benches standing on the same path face the same side of it. Of 1,544 benches with a mapped direction in New York, Charlotte and San Francisco, with that direction hidden, 74% come out within 30 degrees of it (66% before). A mapped `direction` still wins.
 * Benches mapped as lines or areas are in `street_furniture`, at their middle and facing across their length.
 * `street_furniture` is a stored layer: a changed definition serves the old rows until the new ones are built, where before the layer went empty. The API does not replace an existing materialized view by itself; run `scripts/refresh-view.sh street_furniture` once, or let the next OSM Update do it.
 * Closed `highway` ways that are a square (`place`), a station platform, an `area:highway` or an `aeroway` stay areas in the import and in "Backfill Highway Loops", without needing `area=yes`.
+* **One failed download no longer ends a landmark import.** A single HTTP 503 from the host among thousands of files stopped the import and left the old release in place. Each file is now tried up to 6 times with growing pauses, or after the wait the server asks for in `Retry-After`, up to two minutes. Dropped connections and timeouts are tried again as well; a refusal such as a 404 is not.
+
+## [0.10.98] - 2026-12-26
+
+### Added
+
+* **Wind turbines.** A new tile source `wind_turbines` (zooms 10 to 14) carries wind turbines, windmills and wind pumps as points, with their height, hub height, rotor diameter and output where those are mapped. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
+* **Masts, chimneys and water towers.** A new tile source `tall_structures` (zooms 10 to 14) carries those that are not mapped as buildings as points, with height, width and construction where they are mapped.
+* **Electrical substations.** A new tile source `substations` (zooms 13 to 15) carries substations in the open as whole outlines with their type, voltage and barrier, the transformers, portals and switches mapped inside them, and the point where a service road reaches the outline. No existing layer changes. Run **Map Detail Indexes** once after updating.
+* **Hydrants, post boxes, flagpoles and bike docks.** A new tile source `street_objects` (zooms 15 and 16) carries them as points, post boxes and docks turned to the road.
+* **Playgrounds and outdoor seating.** A new tile source `play_seating` (zooms 14 to 16) carries playground and seating outlines, each mapped piece of play equipment, and the cafés and restaurants that say they have outdoor seating. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
+
+### Fixed
+
+* **Bridges over lakes and quiet rivers stand low again.** Release 0.10.97 left room for ships beneath any road bridge over water wider than 100 m whose height nothing records. That put the Harvard Bridge in Boston 20 m over the Charles, where it stands about 6 m. The room is now left only where OpenStreetMap says ships pass beneath: a waterway tagged `ship=yes` or `designated`, a `waterway=fairway`, or a channel or route among its seamarks. A `maxheight` on a bridge's outline rules it out. Recorded clearances and `ele` on a bridge's nodes set the height as before. Decks already built keep their height until they are built again.
+* **A ramp no longer starts high in the air beside a hill.** A deck may start from an embankment the terrain has lost, now of at most 12 m. A road that crosses a hill in OpenStreetMap, because the cut for it is still to be dug, had lifted a ramp's end in Asheville 20 m off the ground.
+
+## [0.10.97] - 2026-12-26
+
+### Fixed
+
 * **Bridges nobody has surveyed stand nearer their real height.** The rules, checked against lidar:
   * Where the terrain has lost the walled fill of an approach together with its bridge, the deck starts from that fill: at the road's level past the step in the ground, or as high as it must to clear the road or track it crosses, unless the bank still stands over one close by. It no longer climbs from the bottom of the hole.
   * A survey close to a deck's end counts for more than what the terrain has beyond it. A short link that lies on a raised deck rises with it, and a deck is not raised where a short road bridge joins it to low ground.

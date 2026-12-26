@@ -38,6 +38,9 @@ const UNDER: Array<[string, string]> = [
 /** Water areas, by tag. */
 const WATER: Array<[string, string]> = [['natural', 'water'], ['waterway', 'riverbank'], ['landuse', 'reservoir']]
 
+/** Seamarks laid out for ships to follow: channels and routes, not the buoys and marks that small harbours and rowing waters have too. */
+const SHIP_ROUTES = ['fairway', 'recommended_track', 'navigation_line', 'dredged_area', 'two-way_route', 'deep_water_route', 'separation_lane']
+
 /**
  * Any of the tags, tested by value so the planner reads the box's geometry
  * index: streams and ponds run to millions of rows across the US, and their
@@ -313,8 +316,17 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
     return charted === null ? [] : [{ point: mercator(r.lng, r.lat), clearance: charted }]
   })
 
+  // Where ships pass: a waterway or a line tagged for them, and the routes seamarks lay out, an area as its rings.
+  const shippingRows: Array<{ line: number[][] | null }> = await sql`
+    SELECT ST_AsGeoJSON((d).geom)::json->'coordinates' AS line
+    FROM geo_places g, LATERAL ST_Dump(CASE WHEN g.geom_type = 'area' THEN ST_Boundary(g.geom) ELSE g.geom END) d
+    WHERE g.geom && ${box} AND g.geom_type IN ('line', 'area')
+      AND (g.tags->>'waterway' = 'fairway' OR g.tags->>'ship' IN ('yes', 'designated') OR g.tags->>'seamark:type' = ANY(${SHIP_ROUTES}))
+    ORDER BY g.osm_type, g.osm_id, (d).path`
+  const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
+
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks }
+  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, shipping }
 }
 
 /**
