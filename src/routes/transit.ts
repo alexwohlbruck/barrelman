@@ -252,7 +252,9 @@ export function createTransitRoutes(deps: {
           '(first ride) and `exit` (last ride), chosen to minimise street walk ' +
           'plus station path; `transfer`, the class of change from the previous ' +
           'ride with its walk; and `boardingPosition`, where to stand on the train. ' +
-          'Walks on the mapped station come with a drawn line and written steps.',
+          'Walks on the mapped station come with a drawn line and written steps. ' +
+          'A leg by road or rail carries `structures`, the bridges and tunnels it runs ' +
+          'over and through with their heights, as described under POST /route.',
         tags: ['Transit'],
       },
     })

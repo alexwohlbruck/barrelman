@@ -82,6 +82,8 @@ const JOINT = 1
 const LANDED = 0.3
 /** Grade a path is brought back to the ground at past a structure that ends off it. */
 const LANDING_GRADE = 0.1
+/** Metres between two tunnels that end deep, so at no portal, across which they are one with a part unmapped. */
+const UNMAPPED = 500
 
 /** The path's position after `at` metres. */
 export function positionAt({ points, distances }: PathLine, at: number): Point {
@@ -276,7 +278,7 @@ function merged(all: PathStructure[]): PathStructure[] {
 /**
  * The ground next to structures that end off it. Between two that both do and
  * are too close for the path to come down, it goes straight from one to the
- * other; else it eases to the ground. The ground's own height is not known
+ * other, as it does between two tunnels that end deep; else it eases to the ground. The ground's own height is not known
  * here, so an easing stretch says only how far off it the path is.
  */
 function landings(all: PathStructure[], length: number): PathStructure[] {
@@ -290,7 +292,8 @@ function landings(all: PathStructure[], length: number): PathStructure[] {
     const [down, up] = [off(before?.profile?.at(-1)), off(after?.profile?.[0])]
     if (to - from > JOINT) {
       const [fall, rise] = [Math.abs(down?.[2] ?? 0) / LANDING_GRADE, Math.abs(up?.[2] ?? 0) / LANDING_GRADE]
-      if (down && up && fall + rise > to - from) add([[from, down[1], down[2]], [to, up[1], up[2]]])
+      const buried = (down?.[2] ?? 0) < 0 && (up?.[2] ?? 0) < 0 && to - from <= UNMAPPED
+      if (down && up && (buried || fall + rise > to - from)) add([[from, down[1], down[2]], [to, up[1], up[2]]])
       else {
         if (down) {
           const left = Math.max(0, 1 - (to - from) / fall)
@@ -335,7 +338,12 @@ export function pathStructures(path: PathLine, tagged: TaggedStretch[], carriers
       const level = layer ?? carrier.layer
       return [{ ...plain, ...(level !== undefined && { layer: level }), ...(carrier.id !== undefined && { deck: carrier.id }), ...(carrier.source && { source: carrier.source }), profile }]
     })
-  return landings(joined(merged(found)), path.distances[path.distances.length - 1]).map(s => ({
+  return finished(found, path.distances[path.distances.length - 1])
+}
+
+/** Structures in the order they lie along a path so many metres long, joined, eased, thinned and rounded for an answer. */
+export function finished(found: PathStructure[], length: number): PathStructure[] {
+  return landings(joined(merged(found)), length).map(s => ({
     ...s,
     startDistance: round(s.startDistance, 1)!,
     endDistance: round(s.endDistance, 1)!,
