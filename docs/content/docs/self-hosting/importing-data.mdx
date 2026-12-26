@@ -1046,12 +1046,22 @@ Under a covered way or a higher road the terrain is not the road's own: lidar
 takes the structure overhead for ground, so under a double-deck road the lower
 level reads as high as the upper. There the road's height comes from `ele` on
 its nodes, which it follows exactly, and between them from the trusted terrain
-either side, carried straight across. Where that lies more than 0.3 m off the
-terrain, its bed is `level`: lowered to its floor as well as filled. Beds ride
+either side, carried straight across. A short stretch of terrain between two
+structures that lies more than 1 m off that line is taken for theirs. The bed is
+`level`, lowered to its floor as well as filled, and runs on 72 m past the
+structure whether or not the terrain reads uneven there: a map draws its ground
+from heights metres apart, and the bridge's own banks lie between them.
+
+Every other road, path and railway on the ground is bedded too, but only where
+it passes under a bridge or a way on a higher layer, a railway bridge included
+(paths run on 24 m past it). Such ways are followed straight on whatever their
+name, class or direction, since all three change at a bridge. Where roads meet
+beneath a structure their beds meet at one height. Beds ride
 in the `tunnel_cuts` tiles as kind `bed` (`floor` in decimetres, `left_edge`
-the half width, `under` for a level bed). OSM Update does not keep them current
+the half width, `under` for a level bed); those of the smaller ways as kind
+`underpass`, so a client that levels only major roads need not change. OSM Update does not keep them current
 yet; run the task again after large road changes. A run passes over the cells
-of its area that hold neither such a road nor a bed, works out
+of its area that hold no such road, bridge or bed, works out
 `GENERATOR_WORKERS` cells at once (4 unless set) and stores them one at a time
 in the cells' order, so the beds are the same whatever the number.
 

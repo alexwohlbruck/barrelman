@@ -1813,10 +1813,12 @@ CREATE INDEX IF NOT EXISTS road_beds_geom_idx ON road_beds USING gist (geom);
 CREATE INDEX IF NOT EXISTS road_beds_way_idx ON road_beds (way);
 -- A bed whose terrain is not the road's is levelled both ways, lowered as well as filled.
 ALTER TABLE road_beds ADD COLUMN IF NOT EXISTS level boolean NOT NULL DEFAULT false;
+-- A smaller road, a path or a railway, bedded only where it passes under a structure.
+ALTER TABLE road_beds ADD COLUMN IF NOT EXISTS narrow boolean NOT NULL DEFAULT false;
 
 -- Served in the `detail` bundle: the line as steps in 1e-7°, as bridge_deck_tiles
 -- gives it, and heights and piers in decimetres. Road beds ride along as kind `bed`,
--- `under` marking those levelled both ways.
+-- `under` marking those levelled both ways, and those of the smaller ways as `underpass`.
 CREATE OR REPLACE VIEW tunnel_cut_tiles AS
 SELECT id, kind,
        (SELECT string_agg(CASE WHEN n = 1 THEN x || ',' || y ELSE (x - px) || ',' || (y - py) END, ';' ORDER BY n)
@@ -1837,7 +1839,7 @@ SELECT id, kind,
        shared
 FROM tunnel_cuts
 UNION ALL
-SELECT id, 'bed',
+SELECT id, CASE WHEN narrow THEN 'underpass' ELSE 'bed' END,
        (SELECT string_agg(CASE WHEN n = 1 THEN x || ',' || y ELSE (x - px) || ',' || (y - py) END, ';' ORDER BY n)
         FROM (SELECT n, x, y, lag(x) OVER (ORDER BY n) AS px, lag(y) OVER (ORDER BY n) AS py
               FROM (SELECT (dp).path[1] AS n, round(ST_X((dp).geom) * 1e7)::bigint AS x, round(ST_Y((dp).geom) * 1e7)::bigint AS y
