@@ -1375,7 +1375,8 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const total = s.d[s.d.length - 1]
     const off = (p: Pin) => (end ? total - p.at : p.at) * climbs(s)
     const most = foot(s, end) + (input.raised?.has(at) ? BANK : AIR)
-    return pin.height > most + runsOut(off(pin)) ? [{ s, end, off, most, on: goingOn(s, end) }] : []
+    // Up to the steepest it may fall: a survey that itself comes down to the road stays whole.
+    return pin.height > most + RUN_OUT * off(pin) ? [{ s, end, off, most, on: goingOn(s, end) }] : []
   }))
   await ground.load(high.flatMap(h => h.on))
   for (const { s, end, off, most, on } of high) {
