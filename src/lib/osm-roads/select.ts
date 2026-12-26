@@ -5,7 +5,7 @@
  * file rather than the database, and as import/osm2pgsql.lua for what counts
  * as an area.
  */
-import type { RawTags } from './tags'
+import { isPaintedArea, type RawTags } from './tags'
 
 export const MOTOR = [
   'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
@@ -35,6 +35,7 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
       tags.amenity === 'parking' ||
       tags.amenity === 'parking_space' ||
       'area:highway' in tags ||
+      isPaintedArea(tags) ||
       (isMotor && (tags.area ?? 'no') === 'no') ||
       pathway.has(highway) ||
       isStructure(tags)

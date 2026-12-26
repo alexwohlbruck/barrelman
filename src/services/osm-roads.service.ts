@@ -99,6 +99,7 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
         AND g.geom_type = 'area'
         AND (g.tags ? 'area:highway' OR g.tags->>'highway' = ANY(${PATHWAYS})
           OR g.tags->>'amenity' = 'parking_space'
+          OR g.tags->>'road_marking' = 'restriction' OR g.tags->>'traffic_calming' = 'painted_island'
           OR (g.tags->>'highway' = ANY(${MOTOR}) AND COALESCE(g.tags->>'area', 'no') = 'no'))
       UNION
       SELECT g.osm_id FROM geo_places g, near

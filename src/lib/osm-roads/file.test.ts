@@ -166,6 +166,9 @@ describe('which ways are roads', () => {
     expect(roadReach({ amenity: 'parking' }, true)).toBe('near')
     expect(roadReach({ amenity: 'parking' }, false)).toBeNull()
     expect(roadReach({ 'area:highway': 'primary' }, true)).toBe('near')
+    expect(roadReach({ road_marking: 'restriction' }, true)).toBe('near')
+    expect(roadReach({ traffic_calming: 'painted_island' }, true)).toBe('near')
+    expect(roadReach({ road_marking: 'text' }, true)).toBeNull()
   })
 
   test('kerbs, rails, platforms and piers, open or closed', () => {
