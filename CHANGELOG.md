@@ -10,16 +10,61 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
-### Added
-
-* `/health` says when a transit rebuild was held back: `timetable` in the transit section carries the last rebuild's verdict and the number of feeds it would have lost.
-
 ### Fixed
 
 * **Benches turn their back to what is behind them.** `street_furniture` turned every bench without a mapped `direction` to its nearest path. One right in front of a building, wall, fence, lawn or garden now faces away from that, and one beside water or a playground faces it. Benches standing on the same path face the same side of it. Of 1,544 benches with a mapped direction in New York, Charlotte and San Francisco, with that direction hidden, 74% come out within 30 degrees of it (66% before). A mapped `direction` still wins.
 * Benches mapped as lines or areas are in `street_furniture`, at their middle and facing across their length.
 * `street_furniture` is a stored layer: a changed definition serves the old rows until the new ones are built, where before the layer went empty. The API does not replace an existing materialized view by itself; run `scripts/refresh-view.sh street_furniture` once, or let the next OSM Update do it.
 * Closed `highway` ways that are a square (`place`), a station platform, an `area:highway` or an `aeroway` stay areas in the import and in "Backfill Highway Loops", without needing `area=yes`.
+
+## [0.10.96] - 2026-12-26
+
+### Added
+
+* **Whole buildings.** The tile source `buildings_3d_whole` serves the buildings of `buildings_3d` with their whole outline in every tile they reach into, so a client can stand a building that a tile edge cuts at one height. It reads the same table, so nothing is rebuilt. To serve it, add its entry to your `martin-config.yaml` and restart Martin.
+
+### Changed
+
+* "Update Bridge Decks" takes the newest changes first. It took the oldest, so behind a backlog a bridge changed in OpenStreetMap, or given a height with `ele`, kept its old deck for weeks; now it shows after the next night's update. Older entries whose cells are rebuilt anyway are cleared along with it, so a backlog shrinks without more work. Cells per run stay as they are.
+
+### Fixed
+
+* **`ele` on a bridge's nodes holds past its survey.** A way with a surveyed height lost every `ele` tagged on it, also where the survey does not reach, such as at an end that meets the ground. Two decks of the Williamsburg Bridge would have come down 6 m there.
+* **A bridge's surveyed height runs out along the ramps and viaducts joined to it.** They keep the heights they have without the survey, and its correction fades along them, at most 10% steep. Before, a survey made walls of short ramps, pulled long viaducts straight, and let a deck drop to the terrain within a few metres of its end. Where a survey stands high over the road a deck ends at, the deck now leaves it and comes down to that road by itself, at most 10% steep; a railway bridge keeps its survey to its end. Where the terrain is at the surveyed height within 60 m past the end, as on a hillside, the survey is kept and the end is no longer `grounded`. No deck gets a sharp bend from a survey: it leaves the last surveyed point in a curve, and where the points of a survey disagree it runs between them.
+* A road or track without a bridge tag between two bridges, up to 200 m long, is part of the deck where a landmark's survey names it. Before, the bridges at either end of it each came down to the ground there, up to 7 m below the survey.
+
+## [0.10.95] - 2026-12-25
+
+### Fixed
+
+* `POST /match` no longer takes the long way round in a plaza. A recorded point a few metres off could snap to a neighbouring path with no link to the right one, and the route went there and back: a 376 m walk beside the Brooklyn Bridge came back as 1,468 m, now 385 m. Such a stretch is routed again without the points to blame, and the shorter route is taken if it follows the trace no worse.
+
+## [0.10.94] - 2026-12-25
+
+### Added
+
+* **Routes know their bridges and tunnels.** Each path of `/route` and `/match` carries `structures`: the bridges, tunnels and covered ways along it, with their OSM ways and layer, the bridge deck the path rides, and a height profile in metres above sea level and above the ground, taken from the same decks `/tiles/osm_roads` sends. A map can so lay a route on a bridge instead of under it. A height that is not known is left out, never 0. The third coordinate of a path's points is still the ground, and nothing else in the answer changes. `/match` also gives `osm_way_id` and `country` details, and `osmWayId` on its edge segments, where the graph has them, as `/route` does.
+
+### Fixed
+
+* `POST /match` on foot or by bike also routes across spaces that 26 to 100 paths cross, such as the one at Grand Central, instead of matching in them. A 160 m walk there kept the matcher busy past its ten seconds and answered only after that; it now takes under half a second and gives the same route.
+
+## [0.10.93] - 2026-12-25
+
+### Fixed
+
+* `POST /match` on foot or by bike routes across big plazas instead of matching in them, and marks the stretch `plaza`. The routing graph joins the corners of a plaza by up to 1900 paths, and the matcher tried every pair of those near two points: millions of searches, which kept a GraphHopper core busy long after the answer.
+* A feed keeps its timetable until the next one begins. Agencies publish the next season days or weeks ahead, often without what is left of this one; importing it at once took the agency off the timetable until then.
+* A Portolan sync no longer replaces a feed with an export that runs over a quarter fewer trips in the next 14 days, or that has yet to begin.
+
+## [0.10.92] - 2026-12-25
+
+### Added
+
+* `/health` says when a transit rebuild was held back: `timetable` in the transit section carries the last rebuild's verdict and the number of feeds it would have lost.
+
+### Fixed
+
 * **A transit rebuild can no longer take away service that is running.** `scripts/rebuild-motis.sh` compares the new dataset with the one being served before the swap. It keeps the old one and lists the feeds when 10 or more of them (and at least 5%) would have no service in the next 14 days, or when over a quarter of the trips would go. `--accept-loss` lets such a build through where the feeds were removed on purpose.
 * The nightly feed check fetches a feed again when the timetable on disk has run out, is not the one its recorded version was imported from, or ends more than a week before the current version does. Before, it only looked at the version number, so an old file under a current number stayed. Where the agency's own file has run out and Transitland's copy has not, the import takes that copy.
 * A Portolan sync no longer replaces a feed with an export whose service ends sooner.

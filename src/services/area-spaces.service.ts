@@ -6,9 +6,16 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Space } from '../lib/area-paths/bends'
+import { crowdedSpaces, type Crowded } from '../lib/area-paths/crowded'
 
 const RECHECK_MS = 60_000
 const MAX_CACHED = 2_000
+/**
+ * Paths across one space above which the map matcher can run away in them.
+ * Walks beside spaces of up to 25 match in about two seconds at most; beside
+ * 26 to 100, one in seven ran past its ten seconds.
+ */
+const CROWDED_PATHS = 25
 
 type Entry = [first: number, last: number, offset: number, length: number]
 
@@ -26,10 +33,11 @@ function entryFor(entries: Entry[], wayId: number): Entry | undefined {
 }
 
 /** Reads the spaces kept in `dir`, re-reading the index when the graph beside it is swapped. */
-export function spaceReader(dir: string) {
+export function spaceStore(dir: string) {
   let loaded: { at: number; mtime: number; index: Entry[] } | null = null
   let loading: Promise<Entry[]> | null = null
   const cache = new Map<number, Space>()
+  let crowded: { of: Entry[]; spaces: Promise<Crowded> } | null = null
 
   async function index(): Promise<Entry[]> {
     if (loaded && Date.now() - loaded.at < RECHECK_MS) return loaded.index
@@ -51,7 +59,7 @@ export function spaceReader(dir: string) {
   }
 
   /** The space each of these area-path ways crosses; one object per space, so ways in one space share it. */
-  return async function spacesFor(wayIds: number[]): Promise<Map<number, Space>> {
+  async function spacesFor(wayIds: number[]): Promise<Map<number, Space>> {
     const found = new Map<number, Space>()
     if (!wayIds.length) return found
     const entries = await index()
@@ -68,6 +76,28 @@ export function spaceReader(dir: string) {
     }))
     return found
   }
+
+  /** The spaces more than `CROWDED_PATHS` paths cross, read once for each graph. */
+  async function crowdedNear(): Promise<Crowded> {
+    const entries = await index()
+    if (crowded?.of !== entries) {
+      const data = Bun.file(join(dir, 'area-spaces.ndjson'))
+      const spaces = (async () => {
+        const read: Space[] = []
+        for (const [first, last, offset, length] of entries) {
+          if (last - first + 1 > CROWDED_PATHS) read.push({ rings: JSON.parse(await data.slice(offset, offset + length).text()).rings })
+        }
+        return crowdedSpaces(read)
+      })()
+      crowded = { of: entries, spaces }
+      spaces.catch(() => { crowded = null })
+    }
+    return crowded.spaces
+  }
+
+  return { spacesFor, crowdedNear }
 }
 
-export const spacesFor = spaceReader(GRAPH_DIR)
+export const spaceReader = (dir: string) => spaceStore(dir).spacesFor
+
+export const { spacesFor, crowdedNear } = spaceStore(GRAPH_DIR)

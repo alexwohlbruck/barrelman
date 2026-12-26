@@ -94,6 +94,18 @@ describe('planTrace', () => {
   })
 })
 
+describe('planTrace in a plaza', () => {
+  test('keeps the points in it from the matcher and matches the rest', () => {
+    const points = denseRun(12, 35.2)
+    const inPlaza = (p: TracePoint) => p.lat > points[4].lat && p.lat < points[8].lat
+    expect(planTrace(points, { inPlaza })).toEqual([
+      { kind: 'match', start: 0, end: 4 },
+      { kind: 'route', start: 4, end: 8, plaza: true },
+      { kind: 'match', start: 8, end: 11 },
+    ])
+  })
+})
+
 describe('input parsing', () => {
   test('GPX track points with times, self-closing points too', () => {
     const gpx = `<?xml version="1.0"?><gpx><trk><trkseg>
@@ -137,6 +149,7 @@ function fakeGraphHopper(opts: { matchStatus?: number } = {}) {
   const calls: Array<{ path: string; body: string }> = []
   const fetchFn: FetchFn = async (url, init) => {
     const path = new URL(url).pathname
+    if (path === '/info') return Response.json({ encoded_values: {} })
     const body = String(init.body)
     calls.push({ path, body })
 
@@ -225,6 +238,60 @@ describe('matchTrace', () => {
   test('a GraphHopper outage fails the request rather than being papered over', async () => {
     const { fetchFn } = fakeGraphHopper({ matchStatus: 503 })
     await expect(matchTrace({ profile: 'bike', points: denseRun(6, 35.2) }, fetchFn)).rejects.toThrow('GraphHopper returned 503')
+  })
+
+  test('routes across a big plaza through points well apart, and says so', async () => {
+    const { fetchFn, calls } = fakeGraphHopper()
+    const points = denseRun(9, 35.2)
+    const res = await matchTrace({ profile: 'foot', points }, fetchFn, { plazas: async () => () => true })
+    expect(calls.map((c) => c.path)).toEqual(['/route'])
+    expect(JSON.parse(calls[0].body).points.length).toBeLessThan(6)
+    expect(res.paths[0].segments).toEqual([expect.objectContaining({ type: 'routed', fallback: 'plaza', from_point: 0, to_point: 8 })])
+
+    // No car drives there, so none of its paths are candidates.
+    await matchTrace({ profile: 'car', points }, fetchFn, { plazas: async () => () => true })
+    expect(calls.at(-1)!.path).toBe('/match')
+  })
+
+  describe('where a point in a plaza sends the route the long way round', () => {
+    const points = denseRun(9, 35.2)
+    const line = points.map((p) => [p.lon, p.lat, 100])
+    const aside = [points[4].lon + 0.003, points[4].lat, 100]
+    const path = (coordinates: number[][], distance: number, legs: number[]) => Response.json({
+      paths: [{ distance, time: 1, ascend: 0, descend: 0, points: { coordinates }, details: { leg_distance: legs.map((d, i) => [i, i + 1, d]) } }],
+    })
+    /** The first route goes aside and back; the second is what the test makes of it. */
+    const engine = (second: () => Response) => {
+      const sent: number[][][] = []
+      const fetchFn: FetchFn = async (url, init) => {
+        if (new URL(url).pathname === '/info') return Response.json({ encoded_values: {} })
+        sent.push(JSON.parse(String(init.body)).points)
+        if (sent.length > 1) return second()
+        return path([...line.slice(0, 5), aside, ...line.slice(4)], 700, sent[0].slice(1).map((_, i) => (i === 1 ? 600 : 45)))
+      }
+      return { fetchFn, sent }
+    }
+    const match = (fetchFn: FetchFn) => matchTrace({ profile: 'foot', points }, fetchFn, { plazas: async () => () => true })
+
+    test('routes once more without the points to blame', async () => {
+      const { fetchFn, sent } = engine(() => path(line, 180, [180]))
+      const [found] = (await match(fetchFn)).paths
+      expect(sent.length).toBe(2)
+      expect(sent[1].length).toBeLessThan(sent[0].length)
+      expect([sent[1][0], sent[1].at(-1)]).toEqual([sent[0][0], sent[0].at(-1)!])
+      expect(found.distance).toBe(180)
+      expect(found.details.leg_distance).toBeUndefined()
+      expect(found.segments).toEqual([expect.objectContaining({ fallback: 'plaza' })])
+    })
+
+    test('keeps the first route when the second strays farther, is no shorter or fails', async () => {
+      const far = [line[0], [aside[0] + 0.01, aside[1], 100], line[8]]
+      for (const second of [() => path(far, 180, [180]), () => path(line, 700, [700]), () => new Response('{}', { status: 400 })]) {
+        const { fetchFn, sent } = engine(second)
+        expect((await match(fetchFn)).paths[0].distance).toBe(700)
+        expect(sent.length).toBe(2)
+      }
+    })
   })
 
   test('validates its options', async () => {

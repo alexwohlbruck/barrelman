@@ -2,13 +2,15 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spaceReader } from './area-spaces.service'
+import { spaceReader, spaceStore } from './area-spaces.service'
 
 const dir = mkdtempSync(join(tmpdir(), 'area-spaces-'))
 
 const lines = [
   { ways: [100, 104], rings: [[[0, 0], [1, 0], [1, 1], [0, 0]]] },
   { ways: [105, 105], rings: [[[5, 5], [6, 5], [6, 6], [5, 5]]] },
+  { ways: [200, 224], rings: [[[10, 10], [10.001, 10], [10.001, 10.001], [10, 10]]] },
+  { ways: [300, 325], rings: [[[20, 20], [20.001, 20], [20.001, 20.001], [20, 20]]] },
 ].map(l => JSON.stringify(l) + '\n')
 const index: number[][] = []
 let offset = 0
@@ -34,5 +36,13 @@ describe('spacesFor', () => {
 
   test('a way no space lists has none', async () => {
     expect((await spacesFor([99, 106])).size).toBe(0)
+  })
+})
+
+describe('crowdedNear', () => {
+  test('knows the spaces more than 25 paths cross, and no smaller ones', async () => {
+    const crowded = await spaceStore(dir).crowdedNear()
+    expect(crowded(20.0008, 20.0002, 28)).toBe(true)
+    expect(crowded(10.0008, 10.0002, 28)).toBe(false)
   })
 })

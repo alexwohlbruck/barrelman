@@ -7,7 +7,8 @@
 -- update-sidewalk-street-names.ts).
 -- `attempts` counts runs in which part of an entry failed to build, so a box
 -- that cannot be built moves to the back of the queue, and is dropped after a
--- few tries, instead of holding up the rest.
+-- few tries, instead of holding up the rest. Bridge decks take the newest
+-- first instead, which puts a failed box behind the next night's changes.
 --
 -- Runs inside replicate-extract.sh's swap transaction, so it is created only
 -- once some layer has been built, and a failure is reported and skipped

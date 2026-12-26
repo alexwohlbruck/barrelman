@@ -13,6 +13,8 @@ import { graphHopperUrl } from '../lib/graphhopper'
 import { nameSegments } from '../lib/sidewalk-names/stretches'
 import { pathStreetStretches, lookupWays, type WayLookup } from './sidewalk-names.service'
 import { dbRouteContextSource, getRouteContext, type RouteContextSource } from './route-context.service'
+import { dbRouteStructureSource, getRouteStructures, type RouteStructureSource } from './route-structures.service'
+import type { PathStructure } from '../lib/route-structures/profile'
 import type { CrossingName } from '../lib/route-context/crossing-names'
 import type { Overpass } from '../lib/route-context/overpasses'
 import type { AreaStretch } from '../lib/route-context/area-stretches'
@@ -88,6 +90,8 @@ export interface EnrichedRouteResponse {
     overpasses: Overpass[]
     states: RouteState[]
     parks: RoutePark[]
+    /** Bridges, tunnels and covered ways along the path; absent where they were not looked up. */
+    structures?: PathStructure[]
   }>
 }
 
@@ -385,6 +389,7 @@ export async function getEnrichedRoute(
   scoreLookup: ScoreLookup = lookupScores,
   facilityLookup: FacilityLookup = lookupFacilities,
   spaces: SpaceLookup = spacesFor,
+  structureSource: RouteStructureSource = dbRouteStructureSource,
 ): Promise<EnrichedRouteResponse> {
   const ghUrl = graphHopperUrl()
   const available = await graphEncodedValues(fetchFn)
@@ -437,13 +442,14 @@ export async function getEnrichedRoute(
     const elevationStats = computeElevationStats(coordinates)
     const ways = scored ? wayStretches(path.details, cumulativeDistances) : []
     const wayIds = ways.map(w => w.wayId)
-    const [stretches, around, , facilities] = await Promise.all([
+    const [stretches, around, , facilities, structures] = await Promise.all([
       mayUseSidewalk(ghBody.profile, path.details)
         ? pathStreetStretches(coordinates, cumulativeDistances, path.details, lookup)
         : Promise.resolve([]),
       getRouteContext({ coordinates, distances: cumulativeDistances, details: path.details, profile: ghBody.profile }, context),
       scored ? scoresFor(wayIds, scores, scoreLookup) : Promise.resolve(scores),
       scored ? facilityLookup(wayIds).catch(() => new Map<number, string>()) : Promise.resolve(new Map<number, string>()),
+      getRouteStructures({ coordinates, distances: cumulativeDistances, details: path.details }, structureSource),
     ])
     const edgeSegments = tagEdgeSegments(
       nameCrossingSegments(nameSegments(buildEdgeSegments(path.details || {}, cumulativeDistances), stretches), around.crossingNames),
@@ -465,6 +471,7 @@ export async function getEnrichedRoute(
       overpasses: around.overpasses,
       states: around.states.map(s => ({ ...stretch(s), ...(s.code && { code: s.code }) })),
       parks: around.parks.map(stretch),
+      ...(structures && { structures }),
     }
   }))
 

@@ -26,22 +26,31 @@
  * caller has given up on. Three limits keep that from filling its cores:
  * MATCH_MAX_VISITED_NODES bounds each search inside the matcher, a call keeps
  * its slot until GraphHopper has really answered, and there are few slots.
+ * In a plaza hundreds of paths are candidates for each point, and each pair of
+ * them is a search, millions in all; such points are routed, not matched.
  */
 
 import {
   DETAIL_KEYS,
+  OPTIONAL_DETAIL_KEYS,
   GraphHopperError,
   buildCumulativeDistances,
   buildEdgeSegments,
   computeElevationStats,
+  graphEncodedValues,
   haversine,
   type ElevationStats,
   type FetchFn,
   type RouteEdgeSegment,
 } from './route.service'
+import type { PathStructure } from '../lib/route-structures/profile'
+import { dbRouteStructureSource, getRouteStructures, type RouteStructureSource } from './route-structures.service'
 import { envNumber } from '../config/env'
 import { graphHopperTimeoutMs, graphHopperUrl, isTimeoutError } from '../lib/graphhopper'
+import type { Crowded } from '../lib/area-paths/crowded'
+import { followsAsWell, withoutDetours } from '../lib/plaza-detours'
 import { createSlots, type Slots } from '../lib/slots'
+import { crowdedNear } from './area-spaces.service'
 
 // ── Limits and defaults ─────────────────────────────────────────────
 
@@ -82,8 +91,8 @@ const MATCH_CHUNK_TIMEOUT_MS = 10_000
  * 1000, points 3 km apart under 3000. Past it the stretch is routed instead.
  */
 const MATCH_MAX_VISITED_NODES = 3000
-/** A call GraphHopper has not answered by now gives its slot back all the same. */
-const MATCH_ABANDON_MS = 5 * 60_000
+/** A call GraphHopper has not answered by now gives its slot back all the same. Until then its core is busy. */
+const MATCH_ABANDON_MS = 60 * 60_000
 /** /match calls GraphHopper works on at once. */
 const matchSlots = createSlots(Math.max(1, envNumber('MATCH_CONCURRENCY', 6)))
 /** Routed fallback for a failed chunk keeps points at least this far apart. */
@@ -122,6 +131,8 @@ export interface TracePiece {
   kind: 'match' | 'route'
   start: number
   end: number
+  /** Holds points kept from the matcher, which may lie close together. */
+  plaza?: true
 }
 
 export interface MatchSegment {
@@ -130,8 +141,8 @@ export interface MatchSegment {
   to_point: number
   distance: number
   time: number
-  /** Set when a dense run was routed because the matcher rejected it or ran out of time. */
-  fallback?: 'match_failed' | 'match_timeout'
+  /** Set when a dense run was routed: the matcher rejected it, ran out of time, or it crosses a plaza too big to match. */
+  fallback?: 'match_failed' | 'match_timeout' | 'plaza'
 }
 
 export interface SnappedPoint {
@@ -158,6 +169,8 @@ export interface MatchResponse {
     elevation_stats: ElevationStats
     snapped_points: SnappedPoint[]
     segments: MatchSegment[]
+    /** Bridges, tunnels and covered ways along the path, as on /route. */
+    structures?: PathStructure[]
   }>
   map_matching: {
     input_points: number
@@ -271,34 +284,37 @@ function chunk(start: number, end: number, size: number): TracePiece[] {
  */
 export function planTrace(
   points: TracePoint[],
-  opts: { maxGapMeters?: number; maxGapSeconds?: number; chunkPoints?: number } = {},
+  opts: { maxGapMeters?: number; maxGapSeconds?: number; chunkPoints?: number; inPlaza?: (p: TracePoint) => boolean } = {},
 ): TracePiece[] {
   const maxGapMeters = opts.maxGapMeters ?? DEFAULT_MAX_GAP_METERS
   const maxGapSeconds = opts.maxGapSeconds ?? DEFAULT_MAX_GAP_SECONDS
   const chunkPoints = Math.max(MIN_MATCH_POINTS, opts.chunkPoints ?? MATCH_CHUNK_POINTS)
   const last = points.length - 1
   if (last < 1) return []
+  const plaza = points.map((p) => opts.inPlaza?.(p) ?? false)
 
   // Maximal dense runs, by inclusive index.
   const runs: Array<[number, number]> = []
   let runStart = 0
   for (let i = 0; i < last; i++) {
-    if (isGap(points[i], points[i + 1], maxGapMeters, maxGapSeconds)) {
+    if (plaza[i] || plaza[i + 1] || isGap(points[i], points[i + 1], maxGapMeters, maxGapSeconds)) {
       runs.push([runStart, i])
       runStart = i + 1
     }
   }
   runs.push([runStart, last])
 
+  const routed = (start: number, end: number): TracePiece =>
+    ({ kind: 'route', start, end, ...(plaza.slice(start, end + 1).includes(true) && { plaza: true as const }) })
   const pieces: TracePiece[] = []
   let cursor = 0
   for (const [a, b] of runs) {
     if (b - a + 1 < MIN_MATCH_POINTS) continue
-    if (a > cursor) pieces.push({ kind: 'route', start: cursor, end: a })
+    if (a > cursor) pieces.push(routed(cursor, a))
     pieces.push(...chunk(a, b, chunkPoints))
     cursor = b
   }
-  if (cursor < last) pieces.push({ kind: 'route', start: cursor, end: last })
+  if (cursor < last) pieces.push(routed(cursor, last))
   return pieces
 }
 
@@ -353,6 +369,7 @@ function toGpx(points: TracePoint[]): string {
 /** Matches one dense chunk, or fails with a GraphHopperTimeoutError after `timeoutMs`, waiting for a slot included. */
 async function matchPiece(
   fetchFn: FetchFn,
+  details: string[],
   profile: string,
   gpsAccuracy: number,
   points: TracePoint[],
@@ -370,11 +387,12 @@ async function matchPiece(
     instructions: 'false',
     max_visited_nodes: String(MATCH_MAX_VISITED_NODES),
   })
-  for (const key of MATCH_DETAIL_KEYS) qs.append('details', key)
+  for (const key of details) qs.append('details', key)
   const answer = callGraphHopper(
     fetchFn,
     `${graphHopperUrl()}/match?${qs}`,
-    { method: 'POST', headers: { 'content-type': 'application/gpx+xml' }, body: toGpx(points) },
+    // `timeout: false`: Bun ends a request after five silent minutes by itself.
+    { method: 'POST', headers: { 'content-type': 'application/gpx+xml' }, body: toGpx(points), timeout: false } as RequestInit,
     MATCH_ABANDON_MS,
   ).finally(release)
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -385,7 +403,7 @@ async function matchPiece(
 }
 
 /** waypoints are [lon, lat]. */
-function routePiece(fetchFn: FetchFn, profile: string, waypoints: number[][], snapPrevention?: string[]) {
+function routePiece(fetchFn: FetchFn, details: string[], profile: string, waypoints: number[][], snapPrevention?: string[], timeoutMs?: number) {
   return callGraphHopper(fetchFn, `${graphHopperUrl()}/route`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -395,10 +413,34 @@ function routePiece(fetchFn: FetchFn, profile: string, waypoints: number[][], sn
       points_encoded: false,
       elevation: true,
       instructions: false,
-      details: MATCH_DETAIL_KEYS,
+      details,
       ...(snapPrevention?.length ? { snap_preventions: snapPrevention } : {}),
     }),
-  })
+  }, timeoutMs)
+}
+
+/**
+ * Routes across a plaza through a trace's points. Where one of them sends the
+ * route the long way round, it is routed once more without the points to blame,
+ * and that is taken if it is shorter and follows the trace no worse. The second
+ * attempt only gets the time left until `deadline`.
+ */
+async function routePlaza(
+  fetchFn: FetchFn, details: string[], req: ResolvedMatchRequest, waypoints: number[][], trace: number[][], deadline: number,
+): Promise<PieceGeometry> {
+  const route = async (through: number[][], timeoutMs?: number) => {
+    const { details: { leg_distance: legs = [], ...rest }, ...piece } =
+      await routePiece(fetchFn, [...details, 'leg_distance'], req.profile, through, req.snapPrevention, timeoutMs)
+    return { piece: { ...piece, details: rest }, legs: legs.map((leg) => leg[2] as number) }
+  }
+  const { piece: first, legs } = await route(waypoints)
+  const fewer = withoutDetours(waypoints, legs, FALLBACK_MIN_SPACING_METERS)
+  const left = deadline - Date.now()
+  if (!fewer || left <= 0) return first
+  const second = await route(fewer, Math.min(left, graphHopperTimeoutMs())).catch(() => null)
+  const better = second && second.piece.distance < first.distance && second.piece.coordinates.length > 1 &&
+    followsAsWell(trace, first.coordinates, second.piece.coordinates, 2 * Math.SQRT2 * req.gpsAccuracy)
+  return better ? second.piece : first
 }
 
 /** Thin a dense run for routing: endpoints kept, interior points at least `spacing` apart. */
@@ -551,11 +593,17 @@ export function validateMatchRequest(req: MatchRequest): ResolvedMatchRequest {
 export async function matchTrace(
   request: MatchRequest,
   fetchFn: FetchFn = (url, init) => fetch(url, init),
-  { client = '', slots = matchSlots }: Partial<MatchCaller> = {},
+  {
+    client = '', slots = matchSlots, plazas = crowdedNear, structureSource = dbRouteStructureSource,
+  }: Partial<MatchCaller> & { plazas?: () => Promise<Crowded>; structureSource?: RouteStructureSource } = {},
 ): Promise<MatchResponse> {
   const req = validateMatchRequest(request)
   const { points, profile } = req
-  const pieces = planTrace(points, req)
+  const crowded = profile === 'car' ? null : await plazas().catch(() => null)
+  // The matcher takes its candidates from a box of twice the accuracy to each side.
+  const pieces = planTrace(points, { ...req, inPlaza: (p) => crowded?.(p.lon, p.lat, 2 * Math.SQRT2 * req.gpsAccuracy) ?? false })
+  const available = await graphEncodedValues(fetchFn)
+  const detailKeys = [...MATCH_DETAIL_KEYS, ...OPTIONAL_DETAIL_KEYS.filter(key => available.has(key))]
   // Past this, chunks not yet started are routed without trying the matcher,
   // so a long trace on a slow engine still answers in bounded time.
   const deadline = Date.now() + graphHopperTimeoutMs()
@@ -573,7 +621,7 @@ export async function matchTrace(
       const left = deadline - Date.now()
       if (left < 0) throw new GraphHopperTimeoutError()
       results[i] = await matchPiece(
-        fetchFn, profile, req.gpsAccuracy, slice, { client, slots }, Math.min(MATCH_CHUNK_TIMEOUT_MS, graphHopperTimeoutMs(), left),
+        fetchFn, detailKeys, profile, req.gpsAccuracy, slice, { client, slots }, Math.min(MATCH_CHUNK_TIMEOUT_MS, graphHopperTimeoutMs(), left),
       )
     } catch (err) {
       const timedOut = err instanceof GraphHopperTimeoutError
@@ -583,7 +631,7 @@ export async function matchTrace(
       if (!timedOut && !(err instanceof GraphHopperError && err.statusCode === 400)) throw err
       const waypoints = thin(slice, FALLBACK_MIN_SPACING_METERS).map((p) => [p.lon, p.lat])
       results[i] = {
-        ...(await routePiece(fetchFn, profile, waypoints, req.snapPrevention)),
+        ...(await routePiece(fetchFn, detailKeys, profile, waypoints, req.snapPrevention)),
         fallback: timedOut ? 'match_timeout' : 'match_failed',
       }
     }
@@ -594,12 +642,17 @@ export async function matchTrace(
   const routeIdx = pieces.flatMap((p, i) => (p.kind === 'route' ? [i] : []))
   await mapLimit(routeIdx, UPSTREAM_CONCURRENCY, async (i) => {
     const piece = pieces[i]
-    const waypoints = points.slice(piece.start, piece.end + 1).map((p) => [p.lon, p.lat])
+    const slice = points.slice(piece.start, piece.end + 1)
+    const waypoints = (piece.plaza ? thin(slice, FALLBACK_MIN_SPACING_METERS) : slice).map((p) => [p.lon, p.lat])
     const before = results[i - 1]?.coordinates
     const after = results[i + 1]?.coordinates
     if (before?.length) waypoints[0] = before[before.length - 1].slice(0, 2)
     if (after?.length) waypoints[waypoints.length - 1] = after[0].slice(0, 2)
-    results[i] = await routePiece(fetchFn, profile, waypoints, req.snapPrevention)
+    results[i] = {
+      ...(piece.plaza
+        ? { ...(await routePlaza(fetchFn, detailKeys, req, waypoints, slice.map((p) => [p.lon, p.lat]), deadline)), fallback: 'plaza' as const }
+        : await routePiece(fetchFn, detailKeys, profile, waypoints, req.snapPrevention)),
+    }
   })
 
   // Stitch.
@@ -630,6 +683,7 @@ export async function matchTrace(
   // GraphHopper's own distances, summed, as /route reports them. Edge segments
   // and distance_along use the haversine cumulative, also as /route does.
   const cumulative = buildCumulativeDistances(coords)
+  const structures = await getRouteStructures({ coordinates: coords, distances: cumulative, details }, structureSource)
   const matchedPoints = new Set<number>()
   for (const s of segments) {
     if (s.type !== 'matched') continue
@@ -649,6 +703,7 @@ export async function matchTrace(
       elevation_stats: computeElevationStats(coords),
       snapped_points: snapPoints(points, coords, cumulative, ranges),
       segments,
+      ...(structures && { structures }),
     }],
     map_matching: {
       input_points: points.length,

@@ -142,54 +142,117 @@ function nearestPortal(portals: boolean[], edges: Array<[number, number, number]
 /** Metres around a tunnel's point the ground over it is averaged across. */
 export const TUNNEL_SMOOTHING = 200
 
+/** Milliseconds of work after which other requests get their turn. */
+const TURN_MS = 10
+
+/** Lets whatever waits run, once `TURN_MS` have gone by since it last did. */
+function turns(): () => Promise<void> | undefined {
+  let since = performance.now()
+  return () => {
+    if (performance.now() - since < TURN_MS) return undefined
+    return new Promise<void>(resolve => setImmediate(resolve)).then(() => { since = performance.now() })
+  }
+}
+
 /**
  * Tunnels as bores in the terrain's datum: each point as low as the smoothed ground less its depth anywhere near,
  * climbing from there no steeper than its grade. A bore runs smooth under the bumps, banks and islands a line drawn
  * on the terrain would follow, and still meets the ground at its portals. A tunnel the ground is unknown over stays
- * relative to it.
+ * relative to it. A city's subways are seconds of work, so it is done in turns.
  */
-export function settledTunnels(tunnels: HeightSource[], groundAt: (p: Point) => number): HeightSource[] {
-  const samples = tunnels.flatMap(t => t.points.map(p => ({ p, ground: groundAt(p) }))).filter(s => Number.isFinite(s.ground))
+export async function settledTunnels(tunnels: HeightSource[], groundAt: (p: Point) => number): Promise<HeightSource[]> {
+  const samples = tunnels.flatMap(t => t.points.map(p => ({ p, value: groundAt(p) }))).filter(s => Number.isFinite(s.value))
   if (!samples.length) return tunnels
   const unit = metresPerUnit(samples[0].p[1])
-  const near = grid(samples, TUNNEL_SMOOTHING / unit)
-  const smoothed = (p: Point) => {
-    let sum = 0, count = 0
-    for (const s of near(p)) [sum, count] = [sum + s.ground, count + 1]
-    return count ? sum / count : NaN
+  const turn = turns()
+
+  const ground = new Grid(samples, TUNNEL_SMOOTHING / unit)
+  const sunk: Array<Array<{ p: Point; value: number }> | null> = []
+  for (const t of tunnels) {
+    const points: Array<{ p: Point; value: number }> = []
+    for (let i = 0; i < t.points.length; i++) {
+      points.push({ p: t.points[i], value: ground.mean(t.points[i]) + t.heights[i] })
+      if (i % 16 === 0) await turn()
+    }
+    sunk.push(points.every(s => Number.isFinite(s.value)) ? points : null)
   }
-  const sunk = tunnels.map(t => {
-    const ground = t.points.map(smoothed)
-    return ground.some(g => !Number.isFinite(g)) ? null : t.points.map((p, i) => ({ p, height: ground[i] + t.heights[i], grade: PROFILES[t.kind].grade }))
-  })
-  const floor = grid(sunk.flatMap(s => s ?? []), Math.max(...(Object.keys(DEPTH) as SourceKind[]).map(k => DEPTH[k] / PROFILES[k].grade)) / unit)
-  return tunnels.map((t, k) => {
-    if (!sunk[k]) return t
-    const heights = t.points.map((p, i) => {
-      let low = sunk[k]![i].height
-      for (const q of floor(p)) low = Math.min(low, q.height + q.grade * Math.hypot(q.p[0] - p[0], q.p[1] - p[1]) * unit)
-      return low
-    })
-    return { ...t, relative: false, heights, lifts: t.heights }
-  })
+
+  // One grid to a kind, as each climbs at a grade of its own.
+  const reach = Math.max(...(Object.keys(DEPTH) as SourceKind[]).map(k => DEPTH[k] / PROFILES[k].grade)) / unit
+  const floors = (Object.keys(DEPTH) as SourceKind[]).map(kind => ({
+    grid: new Grid(sunk.flatMap((s, k) => (s && tunnels[k].kind === kind ? s : [])), reach),
+    climb: PROFILES[kind].grade * unit,
+  }))
+  const out: HeightSource[] = []
+  for (let k = 0; k < tunnels.length; k++) {
+    const own = sunk[k]
+    if (!own) {
+      out.push(tunnels[k])
+      continue
+    }
+    const heights: number[] = []
+    for (let i = 0; i < own.length; i++) {
+      let low = own[i].value
+      for (const { grid, climb } of floors) low = grid.lowest(own[i].p, climb, low)
+      heights.push(low)
+      if (i % 16 === 0) await turn()
+    }
+    out.push({ ...tunnels[k], relative: false, heights, lifts: tunnels[k].heights })
+  }
+  return out
 }
 
-/** The items within `radius` of a point, found through a grid of that size. */
-function grid<T extends { p: Point }>(items: T[], radius: number): (p: Point) => T[] {
-  const cells = new Map<string, T[]>()
-  const key = (x: number, y: number) => `${x},${y}`
-  for (const item of items) {
-    const k = key(Math.floor(item.p[0] / radius), Math.floor(item.p[1] / radius))
-    const list = cells.get(k)
-    if (list) list.push(item)
-    else cells.set(k, [item])
+/** Points with a value each, in cells the size of the radius they are looked for within. */
+class Grid {
+  private readonly cells = new Map<string, Float64Array>()
+
+  constructor(items: Array<{ p: Point; value: number }>, private readonly radius: number) {
+    const lists = new Map<string, number[]>()
+    for (const { p, value } of items) {
+      const key = `${Math.floor(p[0] / radius)},${Math.floor(p[1] / radius)}`
+      const list = lists.get(key)
+      if (list) list.push(p[0], p[1], value)
+      else lists.set(key, [p[0], p[1], value])
+    }
+    for (const [key, list] of lists) this.cells.set(key, Float64Array.from(list))
   }
-  return p => {
-    const [cx, cy] = [Math.floor(p[0] / radius), Math.floor(p[1] / radius)]
-    const out: T[] = []
+
+  private around([x, y]: Point): Float64Array[] {
+    const [cx, cy] = [Math.floor(x / this.radius), Math.floor(y / this.radius)]
+    const out: Float64Array[] = []
     for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++)
-        for (const item of cells.get(key(cx + dx, cy + dy)) ?? []) if (Math.hypot(item.p[0] - p[0], item.p[1] - p[1]) <= radius) out.push(item)
+      for (let dy = -1; dy <= 1; dy++) {
+        const cell = this.cells.get(`${cx + dx},${cy + dy}`)
+        if (cell) out.push(cell)
+      }
     return out
+  }
+
+  /** The mean value within the radius, NaN where there is none. */
+  mean(p: Point): number {
+    const [x, y] = p, limit = this.radius * this.radius
+    let sum = 0, count = 0
+    for (const cell of this.around(p))
+      for (let i = 0; i < cell.length; i += 3) {
+        const dx = cell[i] - x, dy = cell[i + 1] - y
+        if (dx * dx + dy * dy > limit) continue
+        sum += cell[i + 2]
+        count++
+      }
+    return count ? sum / count : NaN
+  }
+
+  /** `low`, or the least value within the radius raised by `climb` for each unit of distance, where that is lower. */
+  lowest(p: Point, climb: number, low: number): number {
+    const [x, y] = p, limit = this.radius * this.radius
+    for (const cell of this.around(p))
+      for (let i = 0; i < cell.length; i += 3) {
+        if (cell[i + 2] >= low) continue
+        const dx = cell[i] - x, dy = cell[i + 1] - y, far = dx * dx + dy * dy
+        if (far > limit) continue
+        const height = cell[i + 2] + climb * Math.sqrt(far)
+        if (height < low) low = height
+      }
+    return low
   }
 }

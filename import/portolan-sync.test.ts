@@ -17,6 +17,7 @@ import {
   mapExportedZips,
   freshExports,
   endsSooner,
+  losesService,
 } from './portolan-sync'
 
 // ── RESULT parsing ───────────────────────────────────────────────────────────
@@ -275,5 +276,32 @@ describe('endsSooner', () => {
 
   test('a feed that is not there yet, or unreadable, stands in no export\'s way', async () => {
     expect(await endsSooner(await feed('new.zip', '20261211'), join(dir, 'missing.zip'))).toBeNull()
+  })
+})
+
+describe('losesService', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loses-service-'))
+  afterAll(() => rmSync(dir, { recursive: true }))
+  const now = new Date('2026-12-25T05:45:00Z')
+  const feed = async (name: string, start: string, end: string, trips: number) => {
+    const zip = new JSZip()
+    zip.file('calendar.txt', `service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\na,1,1,1,1,1,1,1,${start},${end}\n`)
+    zip.file('trips.txt', 'route_id,service_id,trip_id\n' + Array.from({ length: trips }, (_, i) => `r,a,${i}\n`).join(''))
+    writeFileSync(join(dir, name), await zip.generateAsync({ type: 'uint8array' }))
+    return join(dir, name)
+  }
+
+  test('an export that ends sooner, runs far fewer trips or begins later is refused', async () => {
+    const placed = await feed('placed.zip', '20261101', '20270403', 100)
+    expect(await losesService(await feed('old.zip', '20260801', '20261211', 100), placed, now)).toContain('ends 2026-12-11')
+    expect(await losesService(await feed('thin.zip', '20261101', '20270403', 60), placed, now)).toContain('840 trips')
+    expect(await losesService(await feed('next.zip', '20270110', '20270501', 100), placed, now)).toContain('0 trips')
+  })
+
+  test('one with about the same service, or for a feed that is over or not there, is let through', async () => {
+    const placed = await feed('placed.zip', '20261101', '20270403', 100)
+    expect(await losesService(await feed('same.zip', '20261101', '20270403', 95), placed, now)).toBeNull()
+    expect(await losesService(placed, await feed('over.zip', '20260801', '20261211', 100), now)).toBeNull()
+    expect(await losesService(placed, join(dir, 'missing.zip'), now)).toBeNull()
   })
 })
