@@ -7,7 +7,8 @@
  * fills when TUNNEL_CUTS_INCREMENTAL=1 (import/queue-tunnel-cuts.sql): the
  * box each touched tunnel's or cut's portals can lie in. Each box is rebuilt
  * as Build Tunnel Cuts would, so a cut is replaced in the box that owns it and
- * a deleted or untagged tunnel loses its cuts. A run takes up to
+ * a deleted or untagged tunnel loses its cuts. The ways through of the
+ * tunnels in it are then solved again, with all they join and cross. A run takes up to
  * TUNNEL_CUTS_MAX_BOXES entries; the rest stay queued. An entry that fails is
  * retried in later runs, and dropped after three. Steps aside, leaving the
  * queue, while Build Tunnel Cuts runs.
@@ -20,6 +21,7 @@ import { envRaw } from '../src/config/env'
 import { dbUrl, onnotice } from '../src/db'
 import { Dem, DEM_TILES, demConfigured } from '../src/lib/bridge-decks/dem'
 import { unitBox, type UnitBox } from '../src/lib/bridge-decks/grid'
+import { boresMissing, buildBores } from './tunnel-bores'
 import { LOCK, rebuildBoxes, tableMissing } from './tunnel-cut-cells'
 
 const MAX_ATTEMPTS = 3
@@ -48,14 +50,23 @@ export async function updateCuts(sql: Sql, dem: Dem, maxBoxes: number): Promise<
   const failed: string[] = []
   const cleared: string[] = []
   let stored = 0
+  const rebuilt: Array<[number, number, number, number]> = []
   for (const { id, box } of rows) {
     try {
       stored += await rebuildBoxes(sql, dem, [unitBox(box) as UnitBox])
+      rebuilt.push(box)
       cleared.push(id)
     } catch (err) {
       failed.push(id)
       console.error(`  box ${box.map(v => v.toFixed(4)).join(',')} FAILED, skipped: ${(err as Error).message}`)
     }
+  }
+  // Once every cut is in place: a long tunnel can start in one box and end in another.
+  if (rebuilt.length && !(await boresMissing(sql))) try {
+    await buildBores(sql, dem, rebuilt)
+  } catch (err) {
+    failed.push(...cleared.splice(0))
+    console.error(`  tunnel bores FAILED, their boxes stay queued: ${(err as Error).message}`)
   }
   if (cleared.length) await sql`DELETE FROM detail_dirty WHERE id = ANY(${cleared}::bigint[])`
   if (failed.length) await sql`UPDATE detail_dirty SET attempts = attempts + 1 WHERE id = ANY(${failed}::bigint[])`

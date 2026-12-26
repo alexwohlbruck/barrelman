@@ -1813,9 +1813,33 @@ ALTER TABLE road_beds ADD COLUMN IF NOT EXISTS level boolean NOT NULL DEFAULT fa
 -- A smaller road, a path or a railway, bedded only where it passes under a structure.
 ALTER TABLE road_beds ADD COLUMN IF NOT EXISTS narrow boolean NOT NULL DEFAULT false;
 
+-- The way through every tunnel mapped underground, from portal to portal, built
+-- with the cuts it meets there (import/tunnel-bores.ts). The road's floor is
+-- straight between the points; a long tunnel comes in several pieces, each
+-- starting at the point the last one ended.
+CREATE TABLE IF NOT EXISTS tunnel_bores (
+  way bigint NOT NULL,
+  piece int NOT NULL,
+  kind text NOT NULL,
+  -- Metres from the centreline to the carriageway's edge, and clear over it.
+  half real NOT NULL,
+  headroom real NOT NULL,
+  -- Metres in the terrain's datum, before exaggeration.
+  floor real[] NOT NULL,
+  -- Whether the piece starts, and ends, where the tunnel comes out of the ground.
+  starts boolean NOT NULL,
+  ends boolean NOT NULL,
+  geom geometry(LineString, 4326) NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (way, piece)
+);
+CREATE INDEX IF NOT EXISTS tunnel_bores_geom_idx ON tunnel_bores USING gist (geom);
+
 -- Served in the `detail` bundle: the line as steps in 1e-7°, as bridge_deck_tiles
 -- gives it, and heights and piers in decimetres. Road beds ride along as kind `bed`,
 -- `under` marking those levelled both ways, and those of the smaller ways as `underpass`.
+-- Tunnel bores are kind `bore`: `shared` is what runs through (road, rail or path),
+-- `at` and `open` are 1 where the piece starts and ends at a mouth.
 CREATE OR REPLACE VIEW tunnel_cut_tiles AS
 SELECT id, kind,
        (SELECT string_agg(CASE WHEN n = 1 THEN x || ',' || y ELSE (x - px) || ',' || (y - py) END, ';' ORDER BY n)
@@ -1844,7 +1868,17 @@ SELECT id, CASE WHEN narrow THEN 'underpass' ELSE 'bed' END,
        0, 0, half, half,
        array_to_string(ARRAY(SELECT round(h * 10)::int FROM unnest(floor) h), ','),
        NULL, NULL, 0, 0, 0, NULL, NULL, geom, level, NULL, NULL
-FROM road_beds;
+FROM road_beds
+UNION ALL
+SELECT 'bore:' || way || ':' || piece, 'bore',
+       (SELECT string_agg(CASE WHEN n = 1 THEN x || ',' || y ELSE (x - px) || ',' || (y - py) END, ';' ORDER BY n)
+        FROM (SELECT n, x, y, lag(x) OVER (ORDER BY n) AS px, lag(y) OVER (ORDER BY n) AS py
+              FROM (SELECT (dp).path[1] AS n, round(ST_X((dp).geom) * 1e7)::bigint AS x, round(ST_Y((dp).geom) * 1e7)::bigint AS y
+                    FROM ST_DumpPoints(geom) AS dp) points) steps) AS line,
+       starts::int, ends::int, half, half,
+       array_to_string(ARRAY(SELECT round(h * 10)::int FROM unnest(floor) h), ','),
+       NULL, NULL, NULL, headroom, NULL, NULL, NULL, geom, true, NULL, kind
+FROM tunnel_bores;
 
 -- Sidewalk street names: the street each unnamed footway, path or cycleway
 -- runs beside, solved by Build Sidewalk Street Names

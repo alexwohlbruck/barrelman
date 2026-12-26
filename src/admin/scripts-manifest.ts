@@ -1513,6 +1513,15 @@ export const SCRIPTS: ScriptDef[] = [
       { name: 'bbox', label: 'Area (w,s,e,n)', type: 'string', format: 'bbox', apply: 'flag', flag: '--bbox', placeholder: 'blank = the REGIONS areas' },
       { name: 'cell', label: 'Cell size (degrees)', type: 'number', decimal: true, apply: 'flag', flag: '--cell', default: 0.05 },
       {
+        name: 'bores',
+        label: 'Only the ways through',
+        type: 'boolean',
+        apply: 'flag',
+        flag: '--bores',
+        default: false,
+        description: 'Leave the cuts as they are and solve only the tunnels between them (tunnel_bores).',
+      },
+      {
         name: 'GENERATOR_WORKERS',
         label: 'Cells at once',
         type: 'number',
@@ -1524,7 +1533,7 @@ export const SCRIPTS: ScriptDef[] = [
     ],
     source: 'import/generate-tunnel-cuts.ts',
     notes:
-      'Reads the area\'s tunnels once by their tag, then rebuilds in place only the cells a tunnel ends in, so tiles keep serving meanwhile and a run can be stopped and started again. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. Fetches Mapterhorn terrain tiles around each portal unless BRIDGE_DECKS_DEM_TILES points elsewhere. OSM Update keeps the cuts current afterwards (see Update Tunnel Cuts). Restart Martin afterwards on an instance that caches tiles.',
+      'Reads the area\'s tunnels once by their tag, then rebuilds in place only the cells a tunnel ends in, so tiles keep serving meanwhile and a run can be stopped and started again. Then solves the way through each tunnel from cut to cut (tunnel_bores), each with every tunnel it joins or crosses. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, so give an area. Fetches Mapterhorn terrain tiles around each portal and along each tunnel unless BRIDGE_DECKS_DEM_TILES points elsewhere. OSM Update keeps the cuts current afterwards (see Update Tunnel Cuts). Restart Martin afterwards on an instance that caches tiles.',
   },
   {
     id: 'osm-road-beds',
@@ -1578,7 +1587,7 @@ export const SCRIPTS: ScriptDef[] = [
     ],
     source: 'import/update-tunnel-cuts.ts',
     notes:
-      'OSM Update runs this after each replication cycle unless its "Update tunnel cuts" switch is off. The queue (detail_dirty) is filled by scripts/replicate-extract.sh under the same switch, and only once Build Tunnel Cuts has stored a cut. Empties the queue with BRIDGE_DECKS_DEM_TILES=off. A box that fails is skipped and retried later, up to three runs. Steps aside while "Build Tunnel Cuts" runs.',
+      'OSM Update runs this after each replication cycle unless its "Update tunnel cuts" switch is off. The queue (detail_dirty) is filled by scripts/replicate-extract.sh under the same switch, and only once Build Tunnel Cuts has stored a cut. Solves the ways through the tunnels in those boxes again once their cuts are in place. Empties the queue with BRIDGE_DECKS_DEM_TILES=off. A box that fails is skipped and retried later, up to three runs. Steps aside while "Build Tunnel Cuts" runs.',
   },
   {
     id: 'osm-sidewalk-street-names',
