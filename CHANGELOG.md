@@ -10,6 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.96] - 2026-12-26
+
+### Added
+
+* **Whole buildings.** The tile source `buildings_3d_whole` serves the buildings of `buildings_3d` with their whole outline in every tile they reach into, so a client can stand a building that a tile edge cuts at one height. It reads the same table, so nothing is rebuilt. To serve it, add its entry to your `martin-config.yaml` and restart Martin.
+
+### Changed
+
+* "Update Bridge Decks" takes the newest changes first. It took the oldest, so behind a backlog a bridge changed in OpenStreetMap, or given a height with `ele`, kept its old deck for weeks; now it shows after the next night's update. Older entries whose cells are rebuilt anyway are cleared along with it, so a backlog shrinks without more work. Cells per run stay as they are.
+
 ### Fixed
 
 * **Bridges nobody has surveyed stand nearer their real height.** The rules, checked against lidar:

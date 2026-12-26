@@ -165,4 +165,10 @@ run('decks of a surveyed bridge', () => {
     expect(await store([])).toBeGreaterThan(0)
     expect((await sql`SELECT 1 FROM landmark_roadways`).length).toBe(0)
   })
+
+  test('decks still waiting when their survey changes count as queued now', async () => {
+    await sql`UPDATE detail_dirty SET queued_at = now() - interval '40 days'`
+    expect(await store(roadways)).toBe(0)
+    expect((await sql`SELECT bool_and(queued_at > now() - interval '1 hour') AS fresh FROM detail_dirty`)[0].fresh).toBe(true)
+  })
 })
