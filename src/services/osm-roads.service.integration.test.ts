@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import postgres from 'postgres'
 import { dbUrl } from '../db'
-import { RawOsmUnavailable, readDecks, readRoadRows, tileBounds } from './osm-roads.service'
+import { RawOsmUnavailable, readApproaches, readDecks, readRoadRows, tileBounds } from './osm-roads.service'
 
 const enabled = process.env.BARRELMAN_INTEGRATION_TESTS === '1'
 const [Z, X, Y] = [15, 9649, 12315]
@@ -151,4 +151,28 @@ describe.skipIf(!enabled)('readDecks', () => {
       await locked.end()
     }
   }, 15_000)
+})
+
+describe.skipIf(!enabled)('readApproaches', () => {
+  const sql = postgres(dbUrl, { max: 1, onnotice: () => {} })
+  const read = () => readApproaches(tileBounds(Z, X, Y, 400), sql)
+  afterAll(() => sql.end())
+
+  test('has none where decks were built before they had any', async () => {
+    await sql`CREATE TEMP TABLE geo_places (osm_type char(1), osm_id bigint, tags jsonb)`
+    await sql`INSERT INTO geo_places VALUES ('W', 31, '{"highway": "primary"}')`
+    await sql`CREATE TEMP TABLE bridge_decks (id text, layer int, geom geometry(LineString, 4326))`
+    await sql`INSERT INTO bridge_decks VALUES ('a', 1, ST_GeomFromText(${`LINESTRING(${west} ${north}, ${west} ${north + 6 * metre})`}, 4326))`
+    expect(await read()).toEqual([])
+  })
+
+  test('gives the road on from a deck as one on the ground, with its ways and heights', async () => {
+    await sql`ALTER TABLE bridge_decks ADD COLUMN approaches jsonb`
+    expect(await read()).toEqual([])
+    const line = [0, 3, 6].map(m => [west, north + m * metre])
+    await sql`UPDATE bridge_decks SET approaches = ${sql.json([{ ways: [31, 32], line, heights: [12.5, 12.4, 12.2], half: 3.5 }])}`
+    const [road, ...more] = await read()
+    expect(more).toEqual([])
+    expect(road).toMatchObject({ kind: 'road', onGround: true, what: 'primary', ways: [31, 32], heights: [12.5, 12.4, 12.2], edges: [[3.5, 3.5]], whole: [true, true] })
+  })
 })

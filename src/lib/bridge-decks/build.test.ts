@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import { buildDecks, CLEARANCE, numbered, STEP, TRACK_DEPTH, type DeckInput } from './build'
 import { Dem, demConfigured, sampleHeights, type Heights } from './dem'
-import { DECK_DEPTH } from './elevation'
+import { DECK_DEPTH, deckLevel } from './elevation'
 import { along, mercator, type Point, type Way } from './profile'
+import { recorded } from './recorded'
 
 const east = (m: number, north = 0): Point =>
   mercator(-80.83 + m / (111320 * Math.cos((35.22 * Math.PI) / 180)), 35.22 + north / 110574)
@@ -49,7 +50,7 @@ describe('buildDecks', () => {
     for (const at of deck.piers) {
       expect(Math.abs(at - 135)).toBeGreaterThan(4 + 1)
       expect(Math.abs(at - 75)).toBeGreaterThan(2 + 2.5)
-      expect(at < 193 - 1 || at > 197 + 1).toBe(true)
+      expect(at <= 193 - 1 || at >= 197 + 1).toBe(true)
     }
   })
 
@@ -153,6 +154,146 @@ describe('buildDecks', () => {
     // Square to the main line the ramp is nowhere within it but its end, and climbs straight to it.
     const climb = t.heights.slice(1).map((z, i) => z - t.heights[i])
     expect(Math.max(...climb) - Math.min(...climb.slice(2, -2))).toBeLessThan(0.5)
+  })
+
+  it('starts from fill the terrain has lost, high enough to clear the road it crosses', async () => {
+    const build = (from: number) => buildDecks(input({
+      ways: [way(1, 0, from + 300)],
+      onGround: new Set([key(east(0)), key(east(from + 300))]),
+      crossed: [{ kind: 'road', points: [east(from, -30), east(from, 30)] }],
+    }), ground(200)).then(([deck]) => deck)
+    // A road 12 m from the end: no ramp climbs over it in that length.
+    const near = await build(12)
+    expect(near.grounded).toEqual([false, true])
+    expect(near.heights[0]).toBeGreaterThan(205)
+    expect(near.heights[0]).toBeLessThan(200 + CLEARANCE.road + 0.5)
+    // One 200 m on can be cleared from the ground.
+    const far = await build(200)
+    expect(far.grounded[0]).toBe(true)
+    expect(far.heights[0]).toBe(200)
+  })
+
+  it('raises no end off a bank the terrain still has', async () => {
+    // Banks 5 m over a road in a cut, and a ramp joining nearly level with the deck.
+    const cut = { async load() {}, at: ([x]: Point) => (x > east(5)[0] && x < east(35)[0] ? 200 : 205) }
+    const [deck] = await buildDecks(input({
+      ways: [way(1, 0, 70)], onGround: new Set([key(east(0)), key(east(70))]),
+      crossed: [15, 50].map(x => ({ kind: 'road' as const, points: [east(x, -30), east(x, 30)] })),
+    }), cut)
+    expect(deck.grounded).toEqual([true, true])
+    expect([deck.heights[0], deck.heights.at(-1)!]).toEqual([205, 205])
+  })
+
+  it('takes a hill a road is still to be dug through for no lost fill', async () => {
+    // The road crossed lies 25 m up in the terrain, 240 m from the end: too high above it for any embankment.
+    const hill = (top: number) => buildDecks(input({
+      ways: [way(1, 0, 700)], onGround: new Set([key(east(0)), key(east(700))]),
+      crossed: [{ kind: 'road', points: [east(240, -30), east(240, 30)] }],
+    }), { async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(280)[0] ? 200 + top : 200) }).then(([deck]) => deck)
+    const deck = await hill(25)
+    expect(deck.grounded).toEqual([true, true])
+    expect(deck.heights[0]).toBe(200)
+    // One up on a bank of its own is reached from an embankment.
+    expect((await hill(8)).heights[0]).toBeGreaterThan(204)
+  })
+
+  it("ends a sidewalk level with its roadway where the terrain has lost the bank, and leaves another walkway low", async () => {
+    // Water under the whole crossing but the roadway's own ends.
+    const river = { async load() {}, at: ([x, y]: Point) => ((x < east(3)[0] || x > east(117)[0]) && y > east(0, 7)[1] ? 208 : 200) }
+    const walk = (over: Partial<Way>) => buildDecks(input({
+      ways: [way(1, 0, 120), { id: 2, points: [east(0, 12), east(120, 12)], kind: 'path', layer: 1, width: 3, ...over }],
+      onGround: new Set([0, 12].flatMap(n => [key(east(0, n)), key(east(120, n))])),
+    }), river).then(decks => decks.find(d => d.ways.includes(2))!.heights)
+    const sidewalk = await walk({ sidewalk: true })
+    expect(Math.min(...sidewalk)).toBeGreaterThan(207)
+    expect(Math.max(...sidewalk)).toBeLessThan(210)
+    const other = await walk({})
+    expect([other[0], other.at(-1)!].every(z => z < 202)).toBe(true)
+  })
+
+  it('lands on the road past lost fill only where a deck can climb between its ends', async () => {
+    // A step up of 5 m, 60 m past the end.
+    const walled = (to: number) => ({ async load() {}, at: ([x]: Point) => (x > east(to + 60)[0] ? 205 : 200) })
+    const end = (to: number) => buildDecks(input({ ways: [way(1, 0, to)], onGround: new Set([key(east(0)), key(east(to))]) }), walled(to)).then(([deck]) => deck.heights.at(-1)!)
+    expect(await end(200)).toBeCloseTo(205, 0)
+    expect(await end(30)).toBeCloseTo(200, 0)
+  })
+
+  it('leaves an end where a survey has it, whatever step the terrain has further on', async () => {
+    // A step up of 5 m, 60 m past the end.
+    const walled = { async load() {}, at: ([x]: Point) => (x > east(260)[0] ? 205 : 200) }
+    const end = (pins?: Way['pins']) => buildDecks(input({
+      ways: [{ ...way(1, 0, 200), points: [east(0), east(180), east(200)], ...(pins ? { pins } : {}) }],
+      onGround: new Set([key(east(0)), key(east(200))]),
+    }), walled).then(([deck]) => deck.heights.at(-1)!)
+    expect(await end()).toBeCloseTo(205, 0)
+    expect(await end([{ vertex: 0, height: 200, surveyed: true }, { vertex: 1, height: 200.5, surveyed: true }])).toBeLessThan(201)
+  })
+
+  it('a short road down to the ground keeps a deck off lost fill, a link lying on the deck rises with it', async () => {
+    const build = (from: Point, to: Point) => buildDecks(input({
+      ways: [way(1, 0, 312), { id: 2, points: [from, to], kind: 'road', layer: 1, width: 4 }],
+      onGround: new Set([key(east(0)), key(east(312)), key(from), key(to)]),
+      crossed: [{ kind: 'road', points: [east(12, -30), east(12, 30)] }],
+    }), ground(200)).then(decks => [1, 2].map(w => decks.find(d => d.ways.includes(w))!.heights))
+    const [low] = await build(east(5, 1), east(5, 26))
+    expect(low[0]).toBeLessThan(201)
+    const [high, link] = await build(east(4, 3), east(30, 3))
+    expect(high[0]).toBeGreaterThan(204)
+    expect(Math.min(...link)).toBeGreaterThan(203)
+    // A long road is no link, and is not lifted with it.
+    const [, road] = await build(east(40, 3), east(180, 70))
+    expect(road[0]).toBeLessThan(203)
+  })
+
+  describe('room for ships', () => {
+    // A tidal river 300 m wide, mapped by its coast alone.
+    const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
+    const channel = [[east(350, -400), east(350, 400)]]
+    const middle = (level: number, over: Partial<Way> = {}, more: Partial<DeckInput> = { shipping: channel }) => buildDecks(input({
+      ways: [{ ...way(1, 0, 700), ...over }], onGround: new Set([key(east(0)), key(east(700))]), ...more,
+    }), river(level)).then(([deck]) => deck.heights[Math.round(350 / STEP)] - level)
+
+    it('is left where ships pass, not over water that is only wide', async () => {
+      expect(await middle(-1)).toBeGreaterThan(15)
+      expect(await middle(-1, {}, {})).toBeLessThan(10)
+      // A channel beside the bridge, or one that crosses it over land, says nothing of the water under it.
+      expect(await middle(-1, {}, { shipping: [[east(350, 100), east(350, 400)], [east(60, -400), east(60, 400)]] })).toBeLessThan(10)
+      // One laid out as an area, whole round the water.
+      expect(await middle(-1, {}, { shipping: [[east(-50, -300), east(750, -300), east(750, 300), east(-50, 300), east(-50, -300)]] })).toBeGreaterThan(15)
+    })
+
+    it('is not left under a boardwalk, a bridge that opens, or a road over ground as level', async () => {
+      expect(await middle(-1, { kind: 'path', width: 3 })).toBeLessThan(13)
+      expect(await middle(-1, { movable: true })).toBeLessThan(13)
+      expect(await middle(40)).toBeLessThan(13)
+    })
+
+    it('gives way to what records the height', async () => {
+      const ring = [east(-5, 15), east(705, 15), east(705, -15), east(-5, -15), east(-5, 15)]
+      const outlined = (tags: Record<string, string>) => middle(-1, {}, { shipping: channel, outlines: [{ id: 'way/9', rings: [ring], ...deckLevel(tags, []) }] })
+      expect(await outlined({})).toBeGreaterThan(15)
+      expect(await outlined({ maxheight: '3.8' })).toBeLessThan(10)
+      expect(Math.abs((await outlined({ 'seamark:bridge:clearance_height': '9' })) - 11)).toBeLessThan(1)
+      // `ele` on its nodes holds exactly.
+      expect(await middle(-1, { points: [east(0), east(350), east(700)], pins: [{ vertex: 1, height: 8 }] })).toBeCloseTo(9, 1)
+    })
+
+    const crest = async (name: string, id: number) => {
+      const { input, ground } = await recorded(name)
+      const deck = (await buildDecks(input, ground)).find(d => d.ways.includes(id))!
+      return Math.max(...deck.heights.map((h, i) => h - deck.ground[i]))
+    }
+    it('leaves the Harvard Bridge low over the wide Charles', async () => {
+      expect(await crest('harvard-bridge', 89636663)).toBeLessThan(8)
+    })
+    it('leaves the toll bridge over Mountain Creek Lake low, 2 km of water with no way out to sea', async () => {
+      expect(await crest('mountain-creek-lake-bridge', 25858382)).toBeLessThan(8)
+    })
+    it('keeps the Betsy Ross Bridge high over the ship channel of the Delaware', async () => {
+      expect(await crest('betsy-ross-bridge', 30071247)).toBeGreaterThan(18)
+      expect(await crest('betsy-ross-bridge', 11595934)).toBeGreaterThan(18)
+    })
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {
@@ -486,4 +627,123 @@ describe('Dem', () => {
     const ramp = { size: 4, data: Float32Array.from({ length: 16 }, (_, i) => (i % 4) * 10) }
     expect(sampleHeights(ramp, 0.5, 0.5)).toBeCloseTo(20)
   })
+
+  describe('beside a survey', () => {
+    /** Pins every 20 m at `height`, between the ways' own ends, as surveyedWays leaves them. */
+    const surveyed = (id: number, from: number, to: number, height: number, [first, last] = [from, to]): Way => {
+      const at = [from, ...Array.from({ length: Math.floor((last - first) / 20) + 1 }, (_, k) => first + k * 20).filter(m => m > from && m < to), to]
+      return { ...way(id, from, to), points: at.map(m => east(m)), pins: at.flatMap((m, vertex) => (m >= first && m <= last ? [{ vertex, height, surveyed: true }] : [])) }
+    }
+    const steepest = (d: { heights: number[] }) => Math.max(...d.heights.slice(1).map((h, i) => Math.abs(h - d.heights[i]) / STEP))
+    /** The sharpest bend of a deck: how much its slope changes from one sample to the next. */
+    const sharpest = ({ heights: h }: { heights: number[] }) => Math.max(...h.slice(2).map((_, i) => Math.abs(h[i + 2] - 2 * h[i + 1] + h[i]) / STEP))
+    const of = (decks: Awaited<ReturnType<typeof buildDecks>>, id: number) => decks.find(d => d.ways.includes(id))!
+    const gone = (ways: Way[]) => ways.map(({ pins, ...w }) => w as Way)
+
+    it('a deck surveyed high over the road at its ends comes down to it by itself, and is as surveyed further on', async () => {
+      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 1000, 220, [12, 988])], onGround: new Set([key(east(0)), key(east(1000))]) }), ground(200)), 1)
+      expect(steepest(deck)).toBeLessThan(0.12)
+      for (const end of [deck.heights[0], deck.heights.at(-1)!]) expect(end).toBeLessThan(201.5)
+      expect(deck.grounded).toEqual([true, true])
+      for (const m of [260, 500, 740]) expect(deck.heights[Math.round(m / STEP)]).toBeCloseTo(220, 0)
+    })
+
+    it('a track keeps its survey to its end, as it climbs far too little to come down', async () => {
+      const track: Way = { ...surveyed(1, 0, 1000, 220, [12, 988]), kind: 'rail' }
+      const deck = of(await buildDecks(input({ ways: [track], onGround: new Set([key(east(0)), key(east(1000))]) }), ground(200)), 1)
+      expect(deck.heights[4]).toBeCloseTo(220, 1)
+      expect(deck.grounded).toEqual([false, false])
+    })
+
+    it('a deck surveyed high over a gully keeps its survey, where the road beyond is soon at its height', async () => {
+      const bank = { async load() {}, at: ([x]: Point) => (x > east(1030)[0] || x < east(-30)[0] ? 220 : 200) }
+      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 1000, 220, [12, 988])], onGround: new Set([key(east(0)), key(east(1000))]) }), bank), 1)
+      // Past the last places surveyed, 12 and 28 m from the ends, it only starts to give way.
+      for (const h of deck.heights) expect(Math.abs(h - 220)).toBeLessThan(3.5)
+      expect(deck.heights[4]).toBeCloseTo(220, 1)
+      expect(deck.grounded).toEqual([false, false])
+    })
+
+    it('a deck whose survey comes down to the ground still lands on it', async () => {
+      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 600, 201, [12, 588])], onGround: new Set([key(east(0)), key(east(600))]) }), ground(200)), 1)
+      expect(deck.grounded).toEqual([true, true])
+      expect(deck.heights[0]).toBeCloseTo(200, 1)
+    })
+
+    it('a ramp joined to a survey climbs to it over its own length, and one too short ends in the air', async () => {
+      const build = (metres: number) => {
+        const ramp: Way = { ...way(2, 0, 0), points: [east(300), east(300, metres)] }
+        return buildDecks(input({ ways: [surveyed(1, 0, 600, 220), ramp], onGround: new Set([key(east(300, metres))]) }), ground(200)).then(d => of(d, 2))
+      }
+      const [long, short] = [await build(400), await build(40)]
+      for (const ramp of [long, short]) {
+        expect(steepest(ramp)).toBeLessThan(0.13)
+        expect(ramp.heights[0]).toBeCloseTo(220, 1)
+      }
+      expect(long.grounded[1]).toBe(true)
+      expect(long.heights.at(-1)).toBeCloseTo(200, 1)
+      expect(short.grounded[1]).toBe(false)
+      expect(short.heights.at(-1)).toBeGreaterThan(215)
+    })
+
+    it('a long viaduct on from a survey is itself again further on, and the ramps there as they were', async () => {
+      const ways: Way[] = [surveyed(1, 0, 400, 240), { ...way(2, 400, 3400), layer: 2 }, { ...way(3, 0, 0), points: [east(2000), east(2000, 60)] }]
+      const from = input({ ways, onGround: new Set([key(east(3400)), key(east(2000, 60))]), crossed: [500, 1000, 1500, 2000, 2500].map(m => ({ kind: 'road' as const, points: [east(m, -300), east(m, -20), east(m, 20)] })) })
+      const [with_, without] = [await buildDecks(from, ground(200)), await buildDecks({ ...from, ways: gone(ways) }, ground(200))]
+      expect(steepest(of(with_, 2))).toBeLessThan(0.12)
+      expect(of(with_, 2).heights[0]).toBeCloseTo(240, 0)
+      expect(Math.abs(of(with_, 2).heights[400] - of(without, 2).heights[400])).toBeLessThan(0.2)
+      expect(steepest(of(with_, 3))).toBeLessThan(steepest(of(without, 3)) + 0.01)
+    })
+
+    it('stairs from a surveyed deck still reach the ground', async () => {
+      const stairs: Way = { ...way(2, 0, 0), kind: 'path', road: 'steps/', points: [east(300), east(300, 20)] }
+      const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 600, 210), stairs], onGround: new Set([key(east(300, 20))]) }), ground(200)), 2)
+      expect(deck.heights[0]).toBeCloseTo(210, 0)
+      expect(deck.heights.at(-1)).toBeCloseTo(200, 1)
+      expect(deck.grounded[1]).toBe(true)
+    })
+
+    it('a deck between two surveys runs from one to the other without sagging', async () => {
+      const ways: Way[] = [surveyed(1, 0, 400, 230), { ...way(2, 400, 600), layer: 2 }, surveyed(3, 600, 1000, 230)]
+      const deck = of(await buildDecks(input({ ways, onGround: new Set([key(east(0)), key(east(1000))]) }), ground(200)), 2)
+      expect(Math.min(...deck.heights)).toBeGreaterThan(227)
+    })
+
+    it('bends no deck sharply: not where it comes down, nor on from a survey, nor over a deck the survey raised', async () => {
+      const comesDown = input({ ways: [surveyed(1, 0, 1000, 220, [12, 988])], onGround: new Set([key(east(0)), key(east(1000))]) })
+      const goesOn = input({ ways: [surveyed(1, 0, 800, 230, [0, 800]), { ...way(2, 800, 2000), layer: 2 }], onGround: new Set([key(east(2000))]) })
+      const over: Way = { ...way(2, 0, 0), points: [east(300, -600), east(300, 600)], layer: 2 }
+      const crosses = input({ ways: [surveyed(1, 0, 600, 212), over], onGround: new Set([key(over.points[0]), key(over.points[1])]) })
+      for (const from of [comesDown, goesOn, crosses])
+        for (const deck of await buildDecks(from, ground(200))) expect(sharpest(deck)).toBeLessThan(0.05)
+    })
+
+    it('bends no deck sharply where the points of a survey disagree', async () => {
+      const deck = surveyed(1, 0, 600, 215)
+      deck.pins = deck.pins!.map(p => ({ ...p, height: p.height + (p.vertex % 2 ? 0.6 : 0) }))
+      const [built] = await buildDecks(input({ ways: [deck], onGround: new Set() }), ground(200))
+      expect(sharpest(built)).toBeLessThan(0.05)
+      for (let m = 200; m <= 400; m += 10) expect(Math.abs(built.heights[Math.round(m / STEP)] - 215.3)).toBeLessThan(0.6)
+    })
+
+    it('a survey that ends beside a lower height known otherwise does not sag past it', async () => {
+      const half = surveyed(1, 0, 2000, 240, [0, 1000])
+      const at = half.points.findIndex(p => p[0] > east(1010)[0])
+      half.points.splice(at, 0, east(1020))
+      half.pins!.push({ vertex: at, height: 236 })
+      const without = { ...half, pins: half.pins!.filter(p => !p.surveyed) }
+      const [deck, before] = await Promise.all([half, without].map(async w => of(await buildDecks(input({ ways: [w], onGround: new Set() }), ground(200)), 1)))
+      for (let m = 1000; m < 2000; m += 20) expect(deck.heights[Math.round(m / STEP)]).toBeGreaterThan(before.heights[Math.round(m / STEP)] - 0.1)
+      expect(sharpest(deck)).toBeLessThan(0.05)
+    })
+
+    it('a road over a deck the survey raised still clears it', async () => {
+      const over: Way = { ...way(2, 0, 0), points: [east(300, -400), east(300, 400)], layer: 2 }
+      const decks = await buildDecks(input({ ways: [surveyed(1, 0, 600, 220), over], onGround: new Set([key(east(0)), key(east(600)), key(over.points[0]), key(over.points[1])]) }), ground(200))
+      expect(Math.max(...of(decks, 2).heights)).toBeGreaterThan(220 + CLEARANCE.deck - 1)
+      expect(steepest(of(decks, 2))).toBeLessThan(0.12)
+    })
+  })
+
 })

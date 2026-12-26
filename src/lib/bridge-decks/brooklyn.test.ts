@@ -36,7 +36,7 @@ describe('the Brooklyn Bridge', () => {
     for (const roadway of roadways) {
       expect(heightAt(roadway, midspan)).toBeCloseTo(41, 0)
       // Lidar reads the roadway at the towers about 36 m above sea level.
-      for (const tower of Object.values(towers)) expect(Math.abs(heightAt(roadway, tower) - 36.5)).toBeLessThan(1.5)
+      for (const tower of Object.values(towers)) expect(Math.abs(heightAt(roadway, tower) - 36.5)).toBeLessThan(1)
     }
   })
 
@@ -189,8 +189,9 @@ describe('the decks around the bridge, end to end', () => {
   })
 
   it('stops a deck in mid air only where OSM leaves it so', () => {
-    // The Brooklyn-Queens Expressway's short bridges between embankment stretches, and a ramp into the Brooklyn anchorage.
-    expect(new Set(of('dangling').map(d => decks.find(k => k.id === d.deck)!.ways[0]))).toEqual(new Set([797654748, 797654750, 797654754, 1255692932, 1255692933, 183103091]))
+    // The Brooklyn-Queens Expressway's short bridges between embankment stretches, and a ramp into the Brooklyn anchorage;
+    // and the approaches whose walled fill the terrain has lost, which end on that fill, not on the ground under it.
+    expect(new Set(of('dangling').map(d => decks.find(k => k.id === d.deck)!.ways[0]))).toEqual(new Set([797654748, 797654750, 797654754, 1255692932, 1255692933, 183103091, 414746383, 122660458]))
   })
 
   it('carries a ramp merging into a main line at the main line\'s height along the merge', () => {
