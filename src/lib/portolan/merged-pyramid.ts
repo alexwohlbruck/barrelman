@@ -170,14 +170,17 @@ export function mergeIsStale(tilesDir: string): boolean {
   })
 }
 
+/** Looks up the time zone of each of these feeds; one it does not know is absent. */
+export type TimezoneLookup = (feeds: readonly string[]) => Record<string, string>
+
 /** Brings every merged pyramid under `tilesDir` up to date with the live pyramids that `index.json` lists. */
-export function mergePyramids(tilesDir: string, log: (line: string) => void = () => {}): MergeTally[] {
+export function mergePyramids(tilesDir: string, log: (line: string) => void = () => {}, timezonesOf: TimezoneLookup = () => ({})): MergeTally[] {
   const { index, plan } = planLive(tilesDir)
   for (const { feed, reason } of plan.left) log(`${feed}: own pyramid (${reason})`)
-  return plan.tiers.map(tier => mergeTier(tilesDir, index, tier, log))
+  return plan.tiers.map(tier => mergeTier(tilesDir, index, tier, log, timezonesOf))
 }
 
-function mergeTier(tilesDir: string, index: IndexEntry[], plan: TierPlan, log: (line: string) => void): MergeTally {
+function mergeTier(tilesDir: string, index: IndexEntry[], plan: TierPlan, log: (line: string) => void, timezonesOf: TimezoneLookup): MergeTally {
   const started = new Date()
   const out = join(tilesDir, plan.dir)
   const tally: MergeTally = { tier: plan.name, feeds: plan.feeds.length, tiles: 0, written: 0, removed: 0, failed: 0, version: '' }
@@ -203,10 +206,13 @@ function mergeTier(tilesDir: string, index: IndexEntry[], plan: TierPlan, log: (
   }
 
   const tilesPath = join(out, 'tiles.json')
-  const previous = readJson<{ version?: string; feeds?: string[] }>(tilesPath)
+  const previous = readJson<{ version?: string; feeds?: string[]; timezones?: Record<string, string> }>(tilesPath)
   const changed = tally.written > 0 || tally.removed > 0 || canonicalJson(previous?.feeds ?? []) !== canonicalJson(plan.feeds)
   tally.version = !changed && previous?.version ? previous.version : Date.now().toString(36)
   const first = readJson<{ vector_layers?: unknown }>(join(tilesDir, plan.feeds[0], 'tiles.json'))
+  // A zone already known stays while its feed's GTFS cannot be read.
+  const known = { ...previous?.timezones, ...timezonesOf(plan.feeds) }
+  const timezones = Object.fromEntries(plan.feeds.flatMap(feed => (known[feed] ? [[feed, known[feed]]] : [])))
   const tileJson = {
     tilejson: '3.0.0',
     name: TIER_NAMES[plan.name],
@@ -216,6 +222,7 @@ function mergeTier(tilesDir: string, index: IndexEntry[], plan: TierPlan, log: (
     tiles: ['{z}/{x}/{y}.mvt'],
     ...(first?.vector_layers ? { vector_layers: first.vector_layers } : {}),
     feeds: plan.feeds,
+    ...(Object.keys(timezones).length ? { timezones } : {}),
     version: tally.version,
   }
   replace(join(out, 'style.json'), JSON.stringify({ modes: plan.modes ?? {} }))

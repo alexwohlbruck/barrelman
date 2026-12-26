@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **The merged transit tiles say what time zone each feed runs in.** `/tiles/portolan/_local/tiles.json` and `_intercity` carry `timezones`, a feed key to its agency's IANA zone. The `acts` hours in the tiles are in that zone, so a map can tell which lines run at a given moment wherever the person looking at it is. The tiles themselves do not change. A feed whose GTFS names no valid zone is left out.
+
 ## [0.10.95] - 2026-12-25
 
 ### Fixed
