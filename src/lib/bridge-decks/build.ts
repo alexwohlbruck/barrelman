@@ -58,6 +58,7 @@ import {
   type Way,
 } from './profile'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
+import { climbs, pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
 import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
@@ -78,6 +79,8 @@ export const PIER_SPACING = 30
 export const PIER_MIN = 4
 /** Rounds of settling decks against the decks they rest on and run beside. */
 const SETTLE = 2
+/** How far a height known otherwise may be from a survey beside it, in metres. */
+const PIN_SLACK = 0.5
 /** Most that easing moves two joined decks apart, in metres. */
 const EASED = 0.5
 /**
@@ -1009,10 +1012,12 @@ const MERGING = 0.9
 const MERGE_EASE = 60
 
 /** Each end resting on another deck brought onto it, the difference faded out along this one: the last word, after easing and camber. */
-function meetRests(s: Solved) {
+function meetRests(s: Solved, pinned = false) {
   const n = s.z.length
   const total = s.d[n - 1]
   for (const end of [0, 1] as const) {
+    // An end whose own height is known stays there.
+    if (pinned && s.pins.some(p => (end ? total - p.at : p.at) <= END_PIN)) continue
     const p = s.chain.points[end ? n - 1 : 0]
     const rest = s.on.find(r => r.at === p)
     if (!rest) continue
@@ -1103,6 +1108,23 @@ function continued(s: Solved, end: 0 | 1, on: Solved): number {
 /** Shortest a deck may be that meets nothing at either end, and the most a landed end may stand over the ground, in metres. */
 const SCRAP = 30
 const LANDED = 1.5
+/** Most a survey leaves an end over the road on the ground it meets, in metres: less than LANDED, so that it lands. */
+const AIR = 1
+/** The same where that road is on a bank, which the terrain often lacks. */
+const BANK = 3
+/** How far past a deck's end the road on the ground may take to be at its height, in metres. */
+const BEYOND = 60
+
+/** Places where a road going straight on from a deck's end would run, up to BEYOND past it. */
+function goingOn(s: Solved, end: number): Point[] {
+  const points = s.chain.points
+  const [from, to] = end ? [points[points.length - 2], points[points.length - 1]] : [points[1], points[0]]
+  const long = Math.hypot(to[0] - from[0], to[1] - from[1]) * metresPerUnit(to[1]) || 1
+  return Array.from({ length: BEYOND / STEP }, (_, i) => {
+    const t = ((i + 1) * STEP) / long
+    return [to[0] + (to[0] - from[0]) * t, to[1] + (to[1] - from[1]) * t]
+  })
+}
 
 /** Whether a footbridge is short and at neither end lands on the ground or carries on onto another deck's surface at its height. */
 function scrap(s: Solved, solved: Solved[]): boolean {
@@ -1123,11 +1145,11 @@ function scrap(s: Solved, solved: Solved[]): boolean {
 
 /** A deck's nodes tagged `ele`, at their places along it, those it can believe (see `trustedPins`). */
 function pinsAlong(chain: Chain, d: number[], g: number[]): Pin[] {
-  const pins = (chain.pins ?? []).flatMap(({ point, height, under }) => {
+  const pins = (chain.pins ?? []).flatMap(({ point, height, under, surveyed }) => {
     const near = beside(chain.points, point)
     // A pin's node is on the way; off it, it is a way folded into another deck.
     if (near.distance > 1) return []
-    return [{ at: d[near.segment - 1] + (d[near.segment] - d[near.segment - 1]) * near.t, height, ...(under ? { under } : {}) }]
+    return [{ at: d[near.segment - 1] + (d[near.segment] - d[near.segment - 1]) * near.t, height, ...(under ? { under } : {}), ...(surveyed ? { surveyed } : {}) }]
   })
   return trustedPins(pins, d, g)
 }
@@ -1202,7 +1224,8 @@ function pinnedUnder(ways: Way[]): Way[] {
   })
 }
 
-export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
+/** The decks of `input`, each settled against its ground, what it crosses, its pins and the decks it meets. */
+async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
   const ways = pinnedUnder(input.ways)
   const decks = absorbTracks(absorbPaths(fitted(parted(chains(ways), ways, input.outlines), input.outlines, input.kerbs))) as Fitted[]
   // An end lands where a road on the ground meets it, rests where it meets
@@ -1317,10 +1340,97 @@ export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck
   for (let pass = 0; pass < SETTLE; pass++) for (const s of solved) meetRests(s)
   // Bringing ends onto what they rest on and merges may have moved a pinned deck a little off its pins: put back.
   for (const s of solved) repinned(s)
+  return solved
+}
+
+/**
+ * The decks a survey holds, and the rest as they stand without it but for what it corrects near them (see runout.ts).
+ * Gives those it moved, with the heights they had without it.
+ */
+async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
+  // A height known otherwise that a survey beside it rules out is of another part of the deck, or wrong.
+  for (const s of solved) {
+    const own = s.pins.filter(p => p.surveyed)
+    if (own.length) s.pins = s.pins.filter(p => p.surveyed || own.every(o => Math.abs(o.height - p.height) <= Math.max(PIN_SLACK, RUN_OUT * Math.abs(o.at - p.at))))
+  }
+  const whole = (s: Solved) => s.pins.some(p => p.surveyed) && pinnedSamples(s).every(Boolean)
+  // Two surveyed ends and nothing between: straight, whatever it was bent to under them.
+  for (const s of solved) if (whole(s) && s.pins.length === 2) s.z = s.d.map(d => heightAt(s.pins.map(p => p.at), s.pins.map(p => p.height), d))
+  const same = (s: Solved) => `${s.chain.kind}/${s.chain.ways}/${s.z.length}`
+  const bare = input.ways.map(w => (w.pins?.some(p => p.surveyed) ? { ...w, pins: w.pins.filter(p => !p.surveyed) } : w))
+  const without = new Map((await settled({ ...input, ways: bare }, ground)).map(s => [same(s), s.z]))
+  // The road, the terrain or the deck without the survey at an end, the highest of them.
+  const foot = (s: Solved, end: number) => {
+    const k = end ? s.z.length - 1 : 0
+    return Math.max(s.g[k], s.lands[end]?.height ?? -Infinity, without.get(same(s))?.[k] ?? -Infinity)
+  }
+  // Where a survey ends high over a road mapped on the ground, a bridge is missing from the map or a bank from the
+  // terrain. The deck comes down to that road by itself, or the road would hang there with nothing under it. Not so a
+  // track, which climbs far too little for that: its bridge would leave its model all along.
+  const high = solved.filter(s => s.chain.kind !== 'rail').flatMap(s => [0, 1].flatMap(end => {
+    const own = s.pins.filter(p => p.surveyed)
+    const pin = end ? own[own.length - 1] : own[0]
+    const at = key(s.ends[end])
+    if (!pin || !(s.grounded[end] || input.onGround.has(at))) return []
+    const total = s.d[s.d.length - 1]
+    const off = (p: Pin) => (end ? total - p.at : p.at) * climbs(s)
+    const most = foot(s, end) + (input.raised?.has(at) ? BANK : AIR)
+    // Up to the steepest it may fall: a survey that itself comes down to the road stays whole.
+    return pin.height > most + RUN_OUT * off(pin) ? [{ s, end, off, most, on: goingOn(s, end) }] : []
+  }))
+  await ground.load(high.flatMap(h => h.on))
+  for (const { s, end, off, most, on } of high) {
+    // On a hillside the road is soon at the deck's height, whatever the terrain has right at the end.
+    const least = Math.max(most, ...on.map(p => ground.at(p)).filter(z => !Number.isNaN(z)))
+    const under = (falls: (metres: number) => number) => s.pins.filter(p => !p.surveyed || p.height <= least + falls(off(p)))
+    // One too short to bend down keeps what a straight fall leaves of its survey.
+    const gentle = under(runsOut)
+    const kept = gentle.some(p => p.surveyed) ? gentle : under(metres => RUN_OUT * metres)
+    if (kept.length === s.pins.length) continue
+    s.pins = kept
+    if (least === most) s.grounded[end] = true
+  }
+  runOut(solved, s => without.get(same(s)) ?? null, s => floors(s), s => {
+    if (s.chain.kind === 'path') return []
+    const before = without.get(same(s))
+    return solved.filter(o => o.chain.layer < s.chain.layer && meet(box(s.chain.points), box(o.chain.points))).flatMap(o => {
+      const under = without.get(same(o))
+      return over(s, o).flatMap(({ at, segment, t, clear }) => {
+        const there = o.d[segment - 1] + (o.d[segment] - o.d[segment - 1]) * t
+        const room = (z: number[], low: number[]) => heightAt(s.d, z, at) - heightAt(o.d, low, there)
+        // Only what the survey took: decks that stood closer before are left so.
+        const least = before && under ? Math.min(clear, room(before, under)) : clear
+        return room(s.z, o.z) < least - 0.5 ? [{ at, height: heightAt(o.d, o.z, there) + least }] : []
+      })
+    })
+  })
+  // An end the survey leaves above the ground no longer lands on it.
+  for (const s of solved)
+    s.grounded = s.grounded.map((g, i) => {
+      const k = i ? s.z.length - 1 : 0
+      return g && s.z[k] - foot(s, i) <= LANDED
+    }) as [boolean, boolean]
+  // A deck surveyed from end to end meets its neighbours where the survey has it.
+  for (let pass = 0; pass < SETTLE; pass++) for (const s of solved) if (!whole(s)) meetRests(s, true)
+  for (const s of solved) repinned(s)
+  // A survey has places its own points disagree at, and a deck may turn sharply off it: no road does.
+  for (let pass = 0; pass < SETTLE; pass++)
+    for (const s of solved) {
+      if (!whole(s)) meetRests(s, true)
+      s.z = unbent(s.z, s.d, without.get(same(s)) ?? null)
+    }
+  return new Map(solved.map(s => [s, without.get(same(s)) ?? null] as const).filter(([s, before]) => !before || s.z.some((v, i) => Math.abs(v - before[i]) > 0.05)))
+}
+
+export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
+  const solved = await settled(input, ground)
+  const moved = solved.some(s => s.pins.some(p => p.surveyed)) ? await ranOut(input, solved, ground) : null
   // A scrap of footbridge meeting nothing at either end would stand alone in mid air.
   const scraps = solved.filter(s => scrap(s, solved))
   for (const s of scraps.filter(s => !solved.some(o => !scraps.includes(o) && o.on.some(r => r.deck === s)))) solved.splice(solved.indexOf(s), 1)
   holdGores(solved)
+  // Held beside the road it leaves, a ramp may bend sharply again to where a survey has it.
+  for (const [s, before] of moved ?? []) s.z = unbent(s.z, s.d, before)
   const rows = piers(solved, input)
   // After the piers, which keep off what lies under a deck's carriageway, not under its gore.
   paveGores(solved)
