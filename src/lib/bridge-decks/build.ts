@@ -871,11 +871,54 @@ function liftedBeside(solved: Solved[]) {
   }
 }
 
+/** Where a survey has the ways' decks, by way. */
+type Marks = Map<number, Array<{ point: Point; height: number }>>
+
+const marksOf = (ways: Way[]): Marks =>
+  new Map(ways.flatMap(w => {
+    const own = (w.pins ?? []).filter(p => p.surveyed).map(p => ({ point: w.points[p.vertex], height: p.height }))
+    return own.length ? [[w.id, own] as const] : []
+  }))
+
+/** Whether a survey close to a deck's end has it too far from `height` for the end to stand there. */
+function overruled(chain: Chain, end: number, height: number, marks: Marks): boolean {
+  const at = chain.points[end ? chain.points.length - 1 : 0]
+  const scale = metresPerUnit(at[1])
+  return chain.ways.some(w => (marks.get(w) ?? []).some(m => {
+    const off = Math.hypot(m.point[0] - at[0], m.point[1] - at[1]) * scale
+    return off <= LANDING.reach && Math.abs(m.height - height) > PIN_SLACK + MAX_GRADE * off
+  }))
+}
+
+/** Steepest a short road bridge is taken to be, joining a deck to the ground. */
+const LINK = 0.15
+
+/** Whether another road bridge joins this deck to ground too near and too low for this end to stand at `height`. */
+function linkedDown(chain: Chain, end: number, height: number, links: Array<{ chain: Chain; ground: number[]; grounded: [boolean, boolean]; lands: [Landing | null, Landing | null] }>): boolean {
+  if (chain.kind !== 'road') return false
+  const at = chain.points[end ? chain.points.length - 1 : 0]
+  const scale = metresPerUnit(at[1])
+  return links.some(l => l.chain !== chain && l.chain.kind === 'road' && ([0, 1] as const).some(i => {
+    const [here, there] = i ? [l.chain.points[l.chain.points.length - 1], l.chain.points[0]] : [l.chain.points[0], l.chain.points[l.chain.points.length - 1]]
+    if (!l.grounded[1 - i] || !onDeck(chain, here) || onDeck(chain, there)) return false
+    const low = Math.max(l.ground[i ? 0 : l.ground.length - 1], l.lands[1 - i]?.height ?? -Infinity)
+    const d = along(l.chain.points)
+    const off = Math.hypot(here[0] - at[0], here[1] - at[1]) * scale
+    return height - MAX_GRADE * off - low > LINK * d[d.length - 1]
+  }))
+}
+
+/** Whether a point lies on a deck, or no farther off its edge or end than a link's line may stop short. */
+function onDeck(chain: Chain, p: Point): boolean {
+  const near = beside(chain.points, p)
+  return near.distance < (near.alongside ? sideAt(chain, near.left ? 0 : 1, near.segment - 1, near.t) + RIDE : MET + 1)
+}
+
 /** Metres over which an eased end is brought back onto the road it lands on. */
 const SETTLE_RUN = 30
 
 /** Ground under each deck, and the road each grounded end lands on, loaded a few decks at a time and nearby decks together. */
-async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][]) {
+async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks) {
   const out: Array<number[] | null> = shaped.map(() => null)
   const lands: Array<[Landing | null, Landing | null]> = shaped.map(() => [null, null])
   const roads: Array<[number[], number[]]> = shaped.map(() => [[], []])
@@ -916,8 +959,12 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
       const length = along(shaped[k].points)[g.length - 1]
       if (grounded[k][0] && grounded[k][1] && Math.abs(a - b) > Math.max(MAX_GRADE * length, Math.abs(level[0] - level[1])))
         lands[k] = lands[k].map(l => (l?.far ? null : l)) as [Landing | null, Landing | null]
+      lands[k] = lands[k].map((l, end) => (l?.far && overruled(shaped[k], end, l.height, marks) ? null : l)) as [Landing | null, Landing | null]
     }
   }
+  const links = shaped.flatMap((chain, k) => (out[k] ? [{ chain, ground: out[k], grounded: grounded[k], lands: lands[k] }] : []))
+  for (const k of shaped.keys())
+    lands[k] = lands[k].map((l, end) => (l?.far && linkedDown(shaped[k], end, l.height, links) ? null : l)) as [Landing | null, Landing | null]
   return { under: out, lands, roads }
 }
 
@@ -1143,8 +1190,12 @@ function onFill(s: Solved, end: 0 | 1): number | null {
  * deck beside it lands on the terrain, so does this one: one approach carries
  * both. Ends meeting at a point stand at one height.
  */
-function onFills(solved: Solved[]): Array<Array<number | null>> {
-  const own = solved.map(s => ([0, 1] as const).map(i => (s.grounded[i] ? onFill(s, i) : null)))
+function onFills(solved: Solved[], marks: Marks): Array<Array<number | null>> {
+  const links = solved.map(s => ({ chain: s.chain, ground: s.g, grounded: s.grounded, lands: s.lands }))
+  const own = solved.map(s => ([0, 1] as const).map(i => {
+    const fill = s.grounded[i] ? onFill(s, i) : null
+    return fill === null || overruled(s.chain, i, fill, marks) || linkedDown(s.chain, i, fill, links) ? null : fill
+  }))
   const ends = solved.flatMap((s, k) => ([0, 1] as const).filter(i => s.grounded[i]).map(i => ({ s, i, at: s.ends[i], fill: own[k][i], long: s.d[s.d.length - 1] >= FILL.least })))
   return solved.map((s, k) => own[k].map((fill, i) => {
     if (fill === null) return null
@@ -1181,6 +1232,21 @@ function abreast(s: Solved, end: 0 | 1, solved: Solved[]): number | null {
   }
   const own = Math.max(s.g[end ? s.g.length - 1 : 0], s.lands[end]?.height ?? -Infinity)
   return best && best.height - own > FILL.rise ? best.height : null
+}
+
+/** Height of a road's grounded end that lies on another roadway raised onto lost fill: a link between carriageways, which rises with them. */
+function onRaised(s: Solved, end: 0 | 1, solved: Solved[]): number | null {
+  if (s.chain.kind !== 'road' || !s.grounded[end] || s.pins.length) return null
+  const p = s.chain.points[end ? s.chain.points.length - 1 : 0]
+  const own = Math.max(s.g[end ? s.g.length - 1 : 0], s.lands[end]?.height ?? -Infinity)
+  let height = -Infinity
+  for (const o of solved) {
+    if (o === s || o.chain.kind !== 'road' || o.chain.layer !== s.chain.layer || !o.held?.some(h => h !== null) || !onDeck(o.chain, p)) continue
+    const near = beside(o.chain.points, p)
+    const at = o.d[near.segment - 1] + (o.d[near.segment] - o.d[near.segment - 1]) * near.t
+    height = Math.max(height, heightAt(o.d, o.z, at), offFill(o, at))
+  }
+  return height - own > FILL.rise ? height : null
 }
 
 /** The least height an end must start from to reach every need along its deck within MAX_GRADE. */
@@ -1324,7 +1390,7 @@ function pinnedUnder(ways: Way[]): Way[] {
 }
 
 /** The decks of `input`, each settled against its ground, what it crosses, its pins and the decks it meets. */
-async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
+async function settled(input: DeckInput, ground: Ground, surveyedWays = input.ways): Promise<Solved[]> {
   const ways = pinnedUnder(input.ways)
   const decks = absorbTracks(absorbPaths(fitted(parted(chains(ways), ways, input.outlines), input.outlines, input.kerbs))) as Fitted[]
   // An end lands where a road on the ground meets it, rests where it meets
@@ -1354,7 +1420,8 @@ async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
   const edges = shaped.map(edgePoints)
   const onward = input.crossed.filter(c => c.kind === 'road' || c.kind === 'path').map(c => c.points)
   await crossedLevels(shaped, decks.map(c => new Set(c.points.map(key))), input, ground)
-  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points))
+  const marks = marksOf(surveyedWays)
+  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks)
 
   // The lowest ground under each outline that records a deck height, which that height is measured from.
   // Its lowest layer is the deck that height is of; a deck over it is carried above.
@@ -1392,7 +1459,7 @@ async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
   // An end meeting only ways on an embankment is on fill the bare-earth terrain
   // leaves out: it starts as high as it must to clear what it crosses just beyond,
   // and no lower than the road it lands on past a hollow the terrain blurs its end into.
-  const fills = onFills(solved)
+  const fills = onFills(solved, marks)
   const hold = (s: Solved, held: [number | null, number | null]) => {
     if (held.every(h => h === null)) return
     s.held = ([0, 1] as const).map(i => held[i] ?? s.held?.[i] ?? null) as [number | null, number | null]
@@ -1406,8 +1473,12 @@ async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
       const fill = fills[k][i]
       return fill === null ? null : Math.max(fill, landed)
     }) as [number | null, number | null])
-  // Once the roadways' ends are known, their sidewalks' follow.
-  for (const s of solved) hold(s, [abreast(s, 0, solved), abreast(s, 1, solved)])
+  // Once the roadways' ends are known, those of their sidewalks and of the links that end on them follow.
+  const follows = solved.map(s => ([0, 1] as const).map(i => {
+    const height = abreast(s, i, solved) ?? onRaised(s, i, solved)
+    return height === null || overruled(s.chain, i, height, marks) ? null : height
+  }) as [number | null, number | null])
+  for (const [k, s] of solved.entries()) hold(s, follows[k])
   // Settle the decks against each other: an end resting on another deck takes
   // that deck's height there, and decks side by side are joined at the higher
   // one. Some rounds, so a height carries through a ramp joining a ramp, and a
@@ -1467,7 +1538,7 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
   for (const s of solved) if (whole(s) && s.pins.length === 2) s.z = s.d.map(d => heightAt(s.pins.map(p => p.at), s.pins.map(p => p.height), d))
   const same = (s: Solved) => `${s.chain.kind}/${s.chain.ways}/${s.z.length}`
   const bare = input.ways.map(w => (w.pins?.some(p => p.surveyed) ? { ...w, pins: w.pins.filter(p => !p.surveyed) } : w))
-  const without = new Map((await settled({ ...input, ways: bare }, ground)).map(s => [same(s), s.z]))
+  const without = new Map((await settled({ ...input, ways: bare }, ground, input.ways)).map(s => [same(s), s.z]))
   // The road, the terrain or the deck without the survey at an end, the highest of them.
   const foot = (s: Solved, end: number) => {
     const k = end ? s.z.length - 1 : 0
