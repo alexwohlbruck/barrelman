@@ -1477,7 +1477,7 @@ export const SCRIPTS: ScriptDef[] = [
         apply: 'env',
         envVar: 'BRIDGE_DECKS_MAX_CELLS',
         placeholder: 'blank = 1000',
-        description: 'Cells of 0.025° (about 2.5 km) rebuilt in one run. What is left stays queued for the next.',
+        description: 'Cells of 0.025° (about 2.5 km) rebuilt in one run. The newest changes go first; what is left stays queued for the next.',
       },
     ],
     source: 'import/update-bridge-decks.ts',
