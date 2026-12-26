@@ -1108,7 +1108,8 @@ SELECT ensure_stored_layer('tall_structures', 'v1');
 -- inside them. A client lays a yard out from its outline, voltage and type, so
 -- the tiles do not clip it. Transformers and switches out on the poles of a
 -- line are left out. `entry` is the point of the outline nearest to a service
--- road, where its gate is, for yards mapped as a way.
+-- road that comes within 6 m of it, where its gate is, for yards mapped as a
+-- way.
 DROP VIEW IF EXISTS substations_live;
 CREATE VIEW substations_live AS
 WITH yards AS (
@@ -1151,7 +1152,8 @@ CROSS JOIN LATERAL (
   FROM geo_places r
   WHERE r.geom_type = 'line' AND r.tags ? 'highway'
     AND r.tags->>'highway' IN ('service', 'track')
-    AND ST_DWithin(r.geom, y.geom, 15 / 111320.0)
+    AND ST_DWithin(r.geom, y.geom, 6 / 111320.0)
+    AND ST_DWithin(r.geom, ST_Boundary(y.geom), 6 / 111320.0)
   ORDER BY ST_Distance(ST_Boundary(y.geom), r.geom), r.osm_id
   LIMIT 1
 ) entry
