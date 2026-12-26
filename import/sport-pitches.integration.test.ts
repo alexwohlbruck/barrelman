@@ -50,9 +50,9 @@ const props = async (name: string) =>
       kind: r.kind,
       facing: Number(r.direction),
       width: r.width === null ? null : Math.round(r.width * 100) / 100,
-      at: [(r.x - r.cx) / METRE, r.y / METRE].map(v => Math.round(v * 10) / 10 + 0) as [number, number],
+      at: [(r.x - r.cx) / METRE, r.y / METRE].map(v => Math.round(v * 10) / 10 + 0),
     }))
-    .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1])
+    .sort((a, b) => a.at[0]! - b.at[0]! || a.at[1]! - b.at[1]!)
 
 run('what stands on pitches', () => {
   beforeAll(async () => {
