@@ -27,6 +27,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  raceways: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -35,6 +36,7 @@ type Feature = { type: 'N' | 'W' | 'R'; wkt: string; tags: Tags; name?: string }
 const point = (x: number, y: number, tags: Tags): Feature => ({ type: 'N', wkt: `POINT(${x} ${y})`, tags })
 const line = (x: number, y: number, tags: Tags, name?: string): Feature =>
   ({ type: 'W', wkt: `LINESTRING(${x} ${y}, ${x + 0.001} ${y + 0.0005}, ${x + 0.002} ${y})`, tags, name })
+const path = (points: string, tags: Tags): Feature => ({ type: 'W', wkt: `LINESTRING(${points})`, tags })
 const area = (x: number, y: number, size: number, tags: Tags, type: 'W' | 'R' = 'W', name?: string): Feature =>
   ({ type, wkt: `POLYGON((${x} ${y}, ${x + size} ${y}, ${x + size} ${y + size}, ${x} ${y + size}, ${x} ${y}))`, tags, name })
 const ring = (x: number, y: number, size: number, tags: Tags): Feature => {
@@ -125,6 +127,17 @@ const features: Feature[] = [
   ring(-71.3, 42.39, 0.001, { leisure: 'track', sport: 'running;athletics', lanes: 'eight' }),
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
+
+  // Racing circuits on the equator, where 0.00001 is 1.1 m: a kart track whose
+  // two straights lie 5.6 m apart, one with room, closed by a bridge, and others.
+  path('20 0, 20.0006 0, 20.0006 0.00005, 20 0.00005', { highway: 'raceway', sport: 'karting', name: 'tight' }),
+  path('21 0, 21.001 0, 21.001 0.0005, 21 0.0005', { highway: 'raceway', sport: 'karting', name: 'short' }),
+  path('21 0.0005, 21 0', { highway: 'raceway', sport: 'karting', name: 'over', bridge: 'yes' }),
+  area(22, 0, 0.003, { highway: 'raceway', sport: 'karting', name: 'long' }),
+  area(23, 0, 0.01, { highway: 'raceway', sport: 'motor;karting', name: 'motor', surface: 'asphalt' }),
+  path('24 0, 24.01 0', { highway: 'raceway', sport: 'motor', name: 'tagged', width: '15.5 m', layer: '-1', oneway: '-1' }),
+  path('25 0, 25.01 0', { highway: 'raceway', name: 'below', tunnel: 'yes' }),
+  area(26, 0, 0.001, { highway: 'raceway', name: 'tarmac', area: 'yes' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -250,6 +263,22 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('racing circuits are as wide as their sport and their room', async () => {
+    const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, ST_AsText(l.geom) AS wkt
+      FROM raceways_live l JOIN geo_places p USING (id)`
+    const all = Object.fromEntries(rows.map(r => [r.name, r]))
+    expect(Object.keys(all).sort()).toEqual(['long', 'motor', 'over', 'short', 'tagged', 'tarmac', 'tight'])
+    expect(all.tight).toMatchObject({ kind: 'line', sport: 'karting', width: 4.5, bridge: false, layer: 0 })
+    // Its bridge is a part of it.
+    expect(all.short.width).toBe(5)
+    expect(all.over).toMatchObject({ width: 5, bridge: true, layer: 1 })
+    expect(all.long).toMatchObject({ kind: 'line', width: 8 })
+    expect(all.long.wkt).toStartWith('LINESTRING')
+    expect(all.motor).toMatchObject({ sport: 'motor', width: 11 })
+    expect(all.tagged).toMatchObject({ width: 15.5, layer: -1, wkt: 'LINESTRING(24.01 0,24 0)' })
+    expect(all.tarmac).toMatchObject({ kind: 'area', width: null })
+  })
 
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {
     const colour = async () => (await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`)[0].colour

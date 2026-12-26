@@ -434,6 +434,7 @@ export const SCRIPTS: ScriptDef[] = [
           { label: 'Golf courses', value: 'golf_features' },
           { label: 'Ski areas', value: 'ski_features' },
           { label: 'Running tracks', value: 'sport_tracks' },
+          { label: 'Racing circuits', value: 'raceways' },
           { label: 'Roller coaster tracks', value: 'coaster_tracks' },
         ],
       },

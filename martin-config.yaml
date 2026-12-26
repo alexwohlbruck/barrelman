@@ -647,6 +647,26 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    # Racing circuits, from `raceways` (see import/create-detail-views.sql).
+    raceways:
+      schema: public
+      table: raceways
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        kind: kind
+        sport: sport
+        surface: surface
+        width: width
+        bridge: bridge
+        layer: layer
+      buffer: 64
+      clip_geom: true
+
     object_lines:
       schema: public
       table: object_lines
