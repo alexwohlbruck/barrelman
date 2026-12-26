@@ -1751,7 +1751,13 @@ SELECT id, bridge, kind, layer, edges[1] AS left_edge, edges[2] AS right_edge,
        CASE WHEN left_edges IS NOT NULL THEN array_to_string(ARRAY(SELECT round(e * 10)::int FROM unnest(left_edges) e), ',') END AS left_edges,
        CASE WHEN right_edges IS NOT NULL THEN array_to_string(ARRAY(SELECT round(e * 10)::int FROM unnest(right_edges) e), ',') END AS right_edges,
        CASE WHEN caps IS NOT NULL THEN array_to_string(ARRAY(SELECT round(c * 10)::int FROM unnest(caps) c), ',') END AS caps,
-       mesh
+       mesh,
+       -- What runs on a railway's deck (rail, tram, monorail, …): a monorail is a
+       -- beam, not a bed of ballast. A deck's ways are all of one bridge, so the
+       -- first speaks for them. Null for roads and paths.
+       CASE WHEN kind = 'rail' THEN
+         (SELECT p.tags->>'railway' FROM geo_places p WHERE p.osm_type = 'W' AND p.osm_id = bridge_decks.ways[1] LIMIT 1)
+       END AS railway
 FROM bridge_decks;
 
 -- Tunnel cuts: the cut dug down to each portal where a tunnel comes out of the
