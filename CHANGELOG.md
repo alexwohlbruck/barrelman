@@ -12,8 +12,9 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
-* **Bridges nobody has surveyed stand nearer their real height.** Three rules, checked against lidar:
+* **Bridges nobody has surveyed stand nearer their real height.** The rules, checked against lidar:
   * Where the terrain has lost the walled fill of an approach together with its bridge, the deck starts from that fill: at the road's level past the step in the ground, or as high as it must to clear the road or track it crosses. It no longer climbs from the bottom of the hole.
+  * A way mapped as a road's sidewalk ends level with that road's deck where the terrain at its own end lies over 2 m lower. It no longer comes down into the river its bridge crosses.
   * A long viaduct that would stand more than 6 m too high on a straight line between its ends comes down over the ground it crosses, as real ones do, unless it is over open water. A bend is no sharper than a road's, and it does not rise and fall more often than decks of its length do.
   * Over water wider than 100 m with no recorded height, a road stands higher, by up to 20 m, as ships need, unless one of its spans opens for them. Tidal rivers mapped only by their coast count as water.
 * **`ele` on a bridge's nodes holds past its survey.** A way with a surveyed height lost every `ele` tagged on it, also where the survey does not reach, such as at an end that meets the ground. Two decks of the Williamsburg Bridge would have come down 6 m there.

@@ -172,6 +172,20 @@ describe('buildDecks', () => {
     expect(far.heights[0]).toBe(200)
   })
 
+  it("ends a sidewalk level with its roadway where the terrain has lost the bank, and leaves another walkway low", async () => {
+    // Water under the whole crossing but the roadway's own ends.
+    const river = { async load() {}, at: ([x, y]: Point) => ((x < east(3)[0] || x > east(117)[0]) && y > east(0, 7)[1] ? 208 : 200) }
+    const walk = (over: Partial<Way>) => buildDecks(input({
+      ways: [way(1, 0, 120), { id: 2, points: [east(0, 12), east(120, 12)], kind: 'path', layer: 1, width: 3, ...over }],
+      onGround: new Set([0, 12].flatMap(n => [key(east(0, n)), key(east(120, n))])),
+    }), river).then(decks => decks.find(d => d.ways.includes(2))!.heights)
+    const sidewalk = await walk({ sidewalk: true })
+    expect(Math.min(...sidewalk)).toBeGreaterThan(207)
+    expect(Math.max(...sidewalk)).toBeLessThan(210)
+    const other = await walk({})
+    expect([other[0], other.at(-1)!].every(z => z < 202)).toBe(true)
+  })
+
   it('lands on the road past lost fill only where a deck can climb between its ends', async () => {
     // A step up of 5 m, 60 m past the end.
     const walled = (to: number) => ({ async load() {}, at: ([x]: Point) => (x > east(to + 60)[0] ? 205 : 200) })

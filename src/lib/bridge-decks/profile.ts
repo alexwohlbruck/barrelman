@@ -357,7 +357,7 @@ export function fitEdges(decks: Chain[], outline: Point[], rivals: Chain[] = [])
  * lanes give.
  */
 const ABUTTING = 2
-const SIDEWALK_REACH = 6
+export const SIDEWALK_REACH = 6
 
 /**
  * Sidewalks and cycle tracks mapped as bridges of their own beside a road
