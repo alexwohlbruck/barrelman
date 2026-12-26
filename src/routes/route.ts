@@ -145,7 +145,8 @@ Each path also describes what it passes, for voice guidance, read from OSM:
 
 - \`structures\`: where the path is on, in or under something, in order, by metres along
   it. \`kind\` is \`bridge\`, \`tunnel\`, \`covered\`, or \`ground\` where it is still coming
-  down from a bridge that ends above the ground, or crossing between two that do.
+  down from a bridge that ends above the ground, crossing between two that do, or in
+  the open cut down to a tunnel.
   \`ways\` are the OSM ways, \`layer\` their layer, and \`deck\` the bridge deck the path
   rides, the one \`/tiles/osm_roads\` draws. \`profile\` lists \`[distance, height, above]\`:
   metres along the path, above sea level in the terrain tiles' datum, and above the

@@ -1,9 +1,10 @@
 import { LRUCache } from 'lru-cache'
 import { connection } from '../../db'
-import { mercator, metresPerUnit, unprojected, type Bounds } from '../bridge-mesh/decks'
+import { mercator, metresPerUnit, unprojected, type Bounds, type Point } from '../bridge-mesh/decks'
 import { Dem, DEM_ZOOM } from '../bridge-decks/dem'
 import { tunnelsIn } from '../tunnel-cuts/way-rows'
-import { deckSource, settledTunnels, tunnelSources, TUNNEL_MARGIN, type DeckRow, type HeightSource } from './sources'
+import { boreLines, boreSource, withGroundPoints, type BorePiece, type CutLine } from './bores'
+import { DEPTH, deckSource, settledTunnels, tunnelSources, TUNNEL_MARGIN, type DeckRow, type HeightSource } from './sources'
 
 /** The terrain tunnels are settled under, kept across tiles: a decoded tile is about 1 MB. */
 const dem = new Dem(undefined, { zoom: DEM_ZOOM, minZoom: DEM_ZOOM - 5, capacity: 48, concurrency: 8 })
@@ -49,10 +50,52 @@ export async function tunnelsNear(box: Bounds): Promise<HeightSource[]> {
     () => new Map(points.map(p => [p, dem.at(p)])),
     error => (console.warn('[line elevation] terrain:', error), null),
   )
-  if (!ground) return sunk
+  if (!ground) return sunk.map(t => ({ ...t, unread: true }))
   const job = settling.then(() => settledTunnels(sunk, p => ground.get(p) ?? NaN))
   settling = job.catch(() => undefined)
   return job
+}
+
+const lineOf = (coords: number[][]) => coords.map(c => mercator(c))
+/** Metres around a tunnel's end its cut is read in. */
+const CUT_MARGIN = 30
+
+/**
+ * The tunnels a path within `box` may run through, each at the heights of
+ * tunnel_bores, led out to the open ground down its cuts. A tunnel without one
+ * is sunk as `tunnelsNear` does; so are all of them in a database that has
+ * none yet.
+ */
+export async function boresNear(box: Bounds): Promise<HeightSource[]> {
+  const [w, s, e, n] = grown(box, DECK_MARGIN).degrees
+  const [{ built }] = await connection<Array<{ built: boolean }>>`SELECT to_regclass('tunnel_bores') IS NOT NULL AS built`
+  if (!built) return tunnelsNear(box)
+  const area = connection`ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+  const [pieces, ways] = await Promise.all([
+    connection<Array<Omit<BorePiece, 'way' | 'points'> & { way: string; coords: number[][] }>>`
+      SELECT way::text AS way, piece, kind, half, floor, starts, ends, ST_AsGeoJSON(geom, 15)::json->'coordinates' AS coords
+      FROM tunnel_bores WHERE way IN (SELECT way FROM tunnel_bores WHERE geom && ${area})`,
+    tunnelsIn(connection, [w, s, e, n], { underground: true }),
+  ])
+  const known = new Set(pieces.map(p => Number(p.way)))
+  const rest = ways.some(way => way.id !== undefined && !known.has(way.id)) ? (await tunnelsNear(box)).filter(t => !t.ways.some(way => known.has(way))) : []
+  if (!pieces.length) return rest
+
+  const mouths = pieces.flatMap(p => [...(p.starts ? [p.coords[0]] : []), ...(p.ends ? [p.coords.at(-1)!] : [])])
+  const pad = CUT_MARGIN / 111320
+  const cuts = await connection<Array<Omit<CutLine, 'points'> & { coords: number[][] }>>`
+    SELECT DISTINCT ON (c.id) c.kind, c.at, c.open, c.floor, ST_AsGeoJSON(c.geom, 15)::json->'coordinates' AS coords
+    FROM unnest(${mouths.map(m => m[0])}::float8[], ${mouths.map(m => m[1])}::float8[]) AS m(lng, lat)
+    JOIN tunnel_cuts c ON c.anchor && ST_Expand(ST_SetSRID(ST_MakePoint(m.lng, m.lat), 4326), ${pad})`
+  const lines = boreLines(pieces.map(p => ({ ...p, way: Number(p.way), points: lineOf(p.coords) })), cuts.map(c => ({ ...c, points: lineOf(c.coords) })))
+    .map(line => ({ ...line, ...withGroundPoints(line) }))
+  const points = lines.flatMap(l => l.points)
+  const ground = await dem.load(points).then(
+    () => new Map(points.map(p => [p, dem.at(p)])),
+    error => (console.warn('[line elevation] terrain:', error), null),
+  )
+  const bores = lines.map(l => boreSource(l, p => ground?.get(p) ?? NaN, -DEPTH[l.kind]))
+  return [...(ground ? bores : bores.map(b => ({ ...b, unread: true }))), ...rest]
 }
 
 /** The decks and tunnels a line within `box` may ride. */
@@ -72,11 +115,12 @@ export const readLineSources: LineSources = (z, x, y) => sourcesIn(tileBounds(z,
 /**
  * Sources by tile, read once however many ask at the same time, and kept a
  * while. With `stale`, a tile past its time is still answered from while it is
- * read again, so nobody waits for one that was ever read.
+ * read again, so nobody waits for one that was ever read. An answer that is
+ * not `whole` is kept for `retry` only, and never in place of one that is.
  */
 export function cachedLineSources<T = HeightSource>(
   read: (z: number, x: number, y: number) => Promise<T[]>,
-  { max = 2000, ttl = 600_000, stale = false } = {},
+  { max = 2000, ttl = 600_000, stale = false, retry = 60_000, whole = () => true }: { max?: number; ttl?: number; stale?: boolean; retry?: number; whole?: (sources: T[]) => boolean } = {},
 ): (z: number, x: number, y: number) => Promise<T[]> {
   const cache = new LRUCache<string, T[]>({ max, ttl, allowStale: stale, noDeleteOnStaleGet: stale })
   const pending = new Map<string, Promise<T[]>>()
@@ -87,12 +131,17 @@ export function cachedLineSources<T = HeightSource>(
     let job = pending.get(key)
     if (!job) {
       job = read(z, x, y).then(sources => {
-        cache.set(key, sources)
-        return sources
+        if (whole(sources)) {
+          cache.set(key, sources)
+          return sources
+        }
+        const kept = hit && whole(hit) ? hit : sources
+        cache.set(key, kept, { ttl: Math.min(ttl, retry) })
+        return kept
       }).finally(() => pending.delete(key))
       pending.set(key, job)
     }
-    if (!hit) return job
+    if (!hit || !whole(hit)) return job
     job.catch(error => console.warn('[line elevation] refresh:', error))
     return Promise.resolve(hit)
   }
