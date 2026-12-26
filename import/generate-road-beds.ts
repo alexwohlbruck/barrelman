@@ -18,7 +18,7 @@ import { argValue } from '../src/lib/cli-args'
 import { resolveRegions, type Bbox } from '../src/config/regions'
 import { occupiedCells, parseBbox, regionAreas } from '../src/lib/bridge-decks/areas'
 import { Dem, DEM_TILES, demConfigured } from '../src/lib/bridge-decks/dem'
-import { mercator, unprojected, type Point } from '../src/lib/bridge-mesh/decks'
+import { mercator, metresPerUnit, unprojected, type Point } from '../src/lib/bridge-mesh/decks'
 import { generatorWorkers, pooled } from '../src/lib/ordered-pool'
 import { BED, beds, joined, thinned, type BedRoad } from '../src/lib/road-beds/beds'
 import { overhead, type Above } from '../src/lib/road-beds/overhead'
@@ -46,7 +46,7 @@ const PATH_RUN = 24
 const PATHS = new Set(['pedestrian', 'footway', 'cycleway', 'path', 'bridleway', 'track'])
 
 type Sql = postgres.Sql
-type Row = { id: string; highway: string | null; road: string; width: string | null; lanes: string | null; layer: string | null; covered: boolean; coords: number[][] }
+type Row = { id: string; highway: string | null; road: string; width: string | null; lanes: string | null; layer: string | null; covered: boolean; bridge: boolean; coords: number[][] }
 
 /** Metres of shoulder each side of a carriageway's lanes. */
 const SHOULDER = 1
@@ -136,6 +136,43 @@ export function chainsOf<T extends Pick<Row, 'id' | 'road' | 'coords'>>(ways: T[
 /** Metres past a higher way's own half width that a road's terrain is still that way's: a map's terrain tiles blur a deck the lidar took for ground this far past its edge. */
 const UNDER_REACH = 5
 
+/** Metres before a road goes onto a bridge in which it is as high as that bridge: the deck of its sidewalk beside it may start earlier. */
+const ONTO = 15
+
+/** Where two segments cross, but not where one only starts or ends on the other. */
+function crossing(a: Point, b: Point, c: Point, d: Point): Point | null {
+  const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]]
+  const by = ux * vy - uy * vx
+  if (!by) return null
+  const t = ((c[0] - a[0]) * vy - (c[1] - a[1]) * vx) / by
+  const s = ((c[0] - a[0]) * uy - (c[1] - a[1]) * ux) / by
+  return t > 1e-6 && t < 1 - 1e-6 && s > 1e-6 && s < 1 - 1e-6 ? [a[0] + ux * t, a[1] + uy * t] : null
+}
+
+/**
+ * The layer a road is on at a point: its own, but near where it goes onto one
+ * of `bridges` that one's, so that nothing beside the bridge counts as over
+ * it. Not where a way of `above` crosses the road there: that one is over it.
+ */
+export function layerNear(lines: Point[][], bridges: Above[], above: Above[]): (p: Point, own: number) => number {
+  const nodes = new Set(lines.flat().map(p => p.join()))
+  const near = (p: Point, q: Point) => Math.hypot(p[0] - q[0], p[1] - q[1]) * metresPerUnit(p[1]) <= ONTO
+  const crossed = (at: Point) => {
+    const r = ONTO / metresPerUnit(at[1])
+    const close = (a: Point, b: Point) =>
+      Math.min(a[0], b[0]) <= at[0] + r && Math.max(a[0], b[0]) >= at[0] - r && Math.min(a[1], b[1]) <= at[1] + r && Math.max(a[1], b[1]) >= at[1] - r
+    const segments = (line: Point[]) => line.slice(1).map((b, i) => [line[i], b] as const).filter(([a, b]) => close(a, b))
+    const own = lines.flatMap(segments)
+    return above.some(({ points }) => segments(points).some(([c, d]) => own.some(([a, b]) => {
+      const p = crossing(a, b, c, d)
+      return p !== null && near(at, p)
+    })))
+  }
+  const onto = bridges.flatMap(b => [b.points[0], b.points[b.points.length - 1]].filter(p => nodes.has(p.join())).map(p => ({ p, layer: b.layer })))
+    .filter(({ p }) => !crossed(p))
+  return (at, own) => onto.reduce((layer, { p, layer: up }) => (near(p, at) ? Math.max(layer, up) : layer), own)
+}
+
 /** Beds per INSERT. */
 const INSERT_BATCH = 500
 
@@ -162,7 +199,8 @@ const wayRows = (sql: Sql, where: postgres.PendingQuery<postgres.Row[]>) => sql<
   SELECT osm_id::text AS id, tags->>'highway' AS highway,
          COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') || '/' || COALESCE(tags->>'oneway', '') AS road,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'layer' AS layer,
-         COALESCE(tags->>'covered', 'no') NOT IN ('no') AS covered, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
+         COALESCE(tags->>'covered', 'no') NOT IN ('no') AS covered,
+         COALESCE(tags->>'bridge', 'no') <> 'no' AND COALESCE(tags->>'highway', '') <> 'steps' AS bridge, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
   FROM geo_places
   WHERE ${where}
   ORDER BY osm_id`
@@ -210,20 +248,25 @@ export async function bedsIn(sql: Sql, dem: Dem, cell: Bbox): Promise<CellBeds> 
   }
   const built = new Map([...rows, ...narrow.filter(inCell)].map(r => [r.id, r]))
   const small = new Set(narrow.map(r => r.id))
-  const roads: BedRoad[] = [...roadsOf(major), ...chainsOf(narrow)].map(road => ({
-    ways: road.map(r => {
+  // The bridges a road can go onto end where it does. Not stairs: they start on the ground, often beneath the bridge they lead up to.
+  const landing = new Map<string, Above[]>()
+  for (const [i, a] of above.entries()) if (overheads[i].bridge) for (const p of [a.points[0], a.points[a.points.length - 1]]) landing.set(p.join(), [...(landing.get(p.join()) ?? []), a])
+  const roads: BedRoad[] = [...roadsOf(major), ...chainsOf(narrow)].map(road => {
+    const lines = road.map(r => r.coords.map(c => mercator(c)))
+    const near = layerNear(lines, lines.flat().flatMap(p => landing.get(p.join()) ?? []), above)
+    return { ways: road.map((r, i) => {
       const own = layerOf(r)
       return {
         id: Number(r.id),
-        points: r.coords.map(c => mercator(c)),
+        points: lines[i],
         half: halfWidth(r),
         pins: r.coords.map(c => pins.get(key(c)) ?? null),
-        under: r.covered || ((p: Point) => beneath(p, own)),
+        under: r.covered || ((p: Point) => beneath(p, near(p, own))),
         run: PATHS.has(r.highway ?? '') ? PATH_RUN : BED.run,
         narrow: small.has(r.id),
       }
-    }),
-  }))
+    }) }
+  })
   await dem.load(roads.flatMap(r => r.ways.flatMap(w => w.points)))
   const at = (p: Point) => {
     const h = dem.at(p)

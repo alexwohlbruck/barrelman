@@ -1693,6 +1693,9 @@ ALTER TABLE bridge_decks
   ADD COLUMN IF NOT EXISTS format smallint NOT NULL DEFAULT 1,
   ADD COLUMN IF NOT EXISTS left_edges real[],
   ADD COLUMN IF NOT EXISTS right_edges real[],
+  -- The road on from the deck where its end stands over the terrain:
+  -- [{ ways, line: [[lng, lat], ...], heights: [metres, one per point], half: metres from its middle to its edge }, ...].
+  ADD COLUMN IF NOT EXISTS approaches jsonb,
   ADD COLUMN IF NOT EXISTS caps real[],
   ADD COLUMN IF NOT EXISTS mesh text;
 CREATE INDEX IF NOT EXISTS bridge_decks_geom_idx ON bridge_decks USING gist (geom);
