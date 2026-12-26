@@ -1452,6 +1452,26 @@ BEGIN
       UNION ALL
       SELECT 'football-goalpost', ST_MakePoint(side_ * hl, 0), CASE WHEN side_ = 1 THEN 180 ELSE 0 END::float8, 5.64::float8
       FROM unnest(ARRAY[-1, 1]) side_;
+  -- What follows has its nets, goals and tables placed, but no markings.
+  ELSIF sport IN ('padel', 'badminton') THEN
+    RETURN QUERY VALUES
+      (sport || '-net', ST_MakePoint(0, 0), 0::float8, CASE sport WHEN 'padel' THEN 10 ELSE 6.1 END::float8);
+  ELSIF sport = 'table_tennis' THEN
+    RETURN QUERY VALUES ('table-tennis', ST_MakePoint(0, 0), 0::float8, NULL::float8);
+  ELSIF sport IN ('handball', 'team_handball', 'field_hockey', 'ice_hockey') THEN
+    -- On the goal lines: at the pitch's ends, or where the rules put them if
+    -- the outline takes in the ground around. On ice they are 4 m from the end.
+    hl := CASE sport
+      WHEN 'field_hockey' THEN least(len / 2, 45.7)
+      WHEN 'ice_hockey' THEN len / 2 - 4
+      ELSE least(len / 2, 20)
+    END;
+    RETURN QUERY
+      SELECT CASE sport WHEN 'field_hockey' THEN 'hockey-goal' WHEN 'ice_hockey' THEN 'ice-hockey-goal' ELSE 'handball-goal' END,
+             ST_MakePoint(side_ * hl, 0),
+             CASE WHEN side_ = 1 THEN 180 ELSE 0 END::float8,
+             CASE sport WHEN 'field_hockey' THEN 3.66 WHEN 'ice_hockey' THEN 1.83 ELSE 3 END::float8
+      FROM unnest(ARRAY[-1, 1]) side_;
   END IF;
 END
 $$;
@@ -1477,6 +1497,25 @@ BEGIN
        OR (sport = 'american_football' AND len BETWEEN 80 AND 125 AND wid BETWEEN 40 AND 60) THEN
       RETURN QUERY SELECT * FROM pitch_template(sport, len, wid);
     END IF;
+    RETURN;
+  END IF;
+
+  -- One court alone, by its size: a block of them does not say which way its
+  -- courts lie, and a wall for American handball has no goals.
+  IF EXISTS (
+    SELECT 1
+    FROM (VALUES
+      ('padel', 18.0, 26.0, 9.0, 14.0),
+      ('badminton', 12.0, 19.0, 5.5, 10.5),
+      ('handball', 36.0, 52.0, 17.0, 32.0),
+      ('team_handball', 36.0, 52.0, 17.0, 32.0),
+      ('field_hockey', 80.0, 110.0, 45.0, 70.0),
+      ('ice_hockey', 50.0, 65.0, 24.0, 34.0),
+      ('table_tennis', 2.2, 14.0, 1.2, 8.0)
+    ) c(sport, l0, l1, w0, w1)
+    WHERE c.sport = pitch_layout.sport AND len BETWEEN l0 AND l1 AND wid BETWEEN w0 AND w1
+  ) THEN
+    RETURN QUERY SELECT * FROM pitch_template(sport, len, wid);
     RETURN;
   END IF;
 

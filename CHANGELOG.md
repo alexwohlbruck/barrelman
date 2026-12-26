@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Nets, goals and tables for more sports.** `sport_pitches` places `padel-net`, `badminton-net`, `handball-goal`, `hockey-goal`, `ice-hockey-goal` and `table-tennis` where a pitch's outline is that of one court or field. A block of courts, or a wall for American handball, gets none. They show after the next refresh of the view; everything served before stays as it was.
+
 ## [0.10.95] - 2026-12-25
 
 ### Fixed
