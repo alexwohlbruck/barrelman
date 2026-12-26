@@ -1195,11 +1195,10 @@ function merged(s: Solved) {
 /**
  * Shortest deck whose end may stand on lost fill, how steep the deck may come
  * down to it, how far the terrain must lie below for it to count, how near
- * another deck's end shares the approach, and how far over a road or track
- * crossed within `least` the end's terrain lies where its bank still stands,
- * all in metres.
+ * another deck's end shares the approach, all in metres. An end whose terrain
+ * clears what it crosses within `least` of it, short of `bank` at most, has its bank still.
  */
-const FILL = { least: 60, grade: 0.035, rise: 2, twin: 30, bank: 3 }
+const FILL = { least: 60, grade: 0.035, rise: 2, twin: 30, bank: 1 }
 
 /** Height of an end standing on fill the terrain has lost with the bridge: too low by far for the deck to clear what it crosses. */
 function onFill(s: Solved, end: 0 | 1): number | null {
@@ -1208,9 +1207,10 @@ function onFill(s: Solved, end: 0 | 1): number | null {
   const g = s.g[end ? s.g.length - 1 : 0]
   const under = (crossedBy.get(s.chain) ?? []).filter(c => c.kind === 'road' || c.kind === 'rail')
     .map(c => ({ kind: c.kind as 'road' | 'rail', level: c.level ?? heightAt(s.d, s.g, c.at), off: end ? total - c.at : c.at }))
-  // A road well below the end close by: the terrain has the bank, and what lies nearly as high as the end is not passed under.
-  if (under.some(c => c.off < FILL.least && g - c.level > FILL.bank)) return null
-  const from = Math.max(-Infinity, ...under.map(c => c.level + CLEARANCE[c.kind] - FILL.grade * c.off))
+  const needs = under.map(c => c.level + CLEARANCE[c.kind] - FILL.grade * c.off)
+  // It clears one close by as it stands: the terrain has the bank, and another way nearly as high as the end is not passed under.
+  if (needs.some((need, k) => under[k].off <= FILL.least && g >= need - FILL.bank)) return null
+  const from = Math.max(-Infinity, ...needs)
   return from - Math.max(g, s.lands[end]?.height ?? -Infinity) > FILL.rise ? from : null
 }
 
