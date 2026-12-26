@@ -249,17 +249,63 @@ type Log = (line: string) => void
 
 const isRemote = (base: string) => /^https?:\/\//.test(base)
 
-/** A file from a source: fetched over HTTP, or read from a local release directory. */
-async function readSource(base: string, path: string, timeoutMs: number): Promise<Uint8Array<ArrayBuffer>> {
+/** Tries for one file before the import gives up on its source. */
+export const FETCH_ATTEMPTS = 6
+/** The longest pause a server may ask for. Past this the next scheduled import is the better retry. */
+export const MAX_RETRY_AFTER_MS = 120_000
+
+/** An answer worth asking for again: the server is overloaded or restarting, not refusing. */
+const isTransient = (status: number) => status === 408 || status === 425 || status === 429 || status >= 500
+
+/** Milliseconds a Retry-After header asks for, as seconds or as a date; null when absent or unreadable. */
+function retryAfterMs(header: string | null): number | null {
+  if (!header?.trim()) return null
+  const ms = /^\s*\d+\s*$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now()
+  return Number.isFinite(ms) ? Math.max(0, ms) : null
+}
+
+/**
+ * A file from a source: fetched over HTTP, or read from a local release directory.
+ *
+ * A full import downloads thousands of files, so one 503 from the host must not
+ * end it. A transient status, a dropped connection or a timeout is tried again
+ * after 1, 2, 4, 8 and 16 seconds, each up to half as long again so parallel
+ * downloads don't return together, or after the server's Retry-After when that
+ * is longer.
+ */
+export async function readSource(
+  base: string, path: string, timeoutMs: number, sleep: (ms: number) => Promise<unknown> = Bun.sleep,
+): Promise<Uint8Array<ArrayBuffer>> {
   if (!isRemote(base)) {
     const file = Bun.file(join(base, path))
     if (!(await file.exists())) throw new Error(`${join(base, path)}: not found`)
     return new Uint8Array(await file.arrayBuffer())
   }
-  const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) })
-  if (!res.ok) throw new Error(`${base + path}: HTTP ${res.status}`)
-  return new Uint8Array(await res.arrayBuffer())
+  const url = base + path
+  for (let attempt = 1; ; attempt++) {
+    let problem: string
+    let asked = 0
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+      // The body is read in here too: a connection can drop halfway through it.
+      if (res.ok) return new Uint8Array(await res.arrayBuffer())
+      problem = `HTTP ${res.status}`
+      await res.body?.cancel().catch(() => {})
+      if (!isTransient(res.status)) throw new PermanentError(`${url}: ${problem}`)
+      asked = retryAfterMs(res.headers.get('retry-after')) ?? 0
+      if (asked > MAX_RETRY_AFTER_MS)
+        throw new PermanentError(`${url}: ${problem}, asked to wait ${Math.round(asked / 1000)} s`)
+    } catch (err) {
+      if (err instanceof PermanentError) throw err
+      problem = err instanceof Error ? err.message : String(err)
+    }
+    if (attempt >= FETCH_ATTEMPTS) throw new Error(`${url}: ${problem}, after ${attempt} tries`)
+    await sleep(Math.max(asked, 1000 * 2 ** (attempt - 1) * (1 + Math.random() / 2)))
+  }
 }
+
+/** A failed fetch that trying again would not mend. */
+class PermanentError extends Error {}
 
 async function getJson<T>(base: string, path: string): Promise<T> {
   return JSON.parse(new TextDecoder().decode(await readSource(base, path, 30_000))) as T
