@@ -17,7 +17,24 @@ does it — and the release pipeline turns it into the GitHub Release notes.
   * A long viaduct that would stand more than 6 m too high on a straight line between its ends comes down over the ground it crosses, as real ones do, unless it is over open water. A bend is no sharper than a road's, and it does not rise and fall more often than decks of its length do.
   * Over water wider than 100 m with no recorded height, a road stands higher, by up to 20 m, as ships need, unless one of its spans opens for them. Tidal rivers mapped only by their coast count as water.
 * **The road between a bridge and the ground runs evenly.** Where the terrain has lost the approach together with the bridge, the deck ended metres over a hole, and a map drew the road down into it and up again. The road on from such a deck now has heights of its own, for up to 150 m, to where the ground is the road's again. `/tiles/osm_roads` sends them as kind `3`, a road on the ground whose height is not the terrain's; readers pass over kinds they do not know. They appear once a bridge's deck is built again.
+* **`ele` on a bridge's nodes holds past its survey.** A way with a surveyed height lost every `ele` tagged on it, also where the survey does not reach, such as at an end that meets the ground. Two decks of the Williamsburg Bridge would have come down 6 m there.
 * **A bridge's surveyed height runs out along the ramps and viaducts joined to it.** They keep the heights they have without the survey, and its correction fades along them, at most 10% steep. Before, a survey made walls of short ramps, pulled long viaducts straight, and let a deck drop to the terrain within a few metres of its end. Where a survey stands high over the road a deck ends at, the deck now leaves it and comes down to that road by itself, at most 10% steep; a railway bridge keeps its survey to its end. Where the terrain is at the surveyed height within 60 m past the end, as on a hillside, the survey is kept and the end is no longer `grounded`. No deck gets a sharp bend from a survey: it leaves the last surveyed point in a curve, and where the points of a survey disagree it runs between them.
+* A road or track without a bridge tag between two bridges, up to 200 m long, is part of the deck where a landmark's survey names it. Before, the bridges at either end of it each came down to the ground there, up to 7 m below the survey.
+
+## [0.10.95] - 2026-12-25
+
+### Fixed
+
+* `POST /match` no longer takes the long way round in a plaza. A recorded point a few metres off could snap to a neighbouring path with no link to the right one, and the route went there and back: a 376 m walk beside the Brooklyn Bridge came back as 1,468 m, now 385 m. Such a stretch is routed again without the points to blame, and the shorter route is taken if it follows the trace no worse.
+
+## [0.10.94] - 2026-12-25
+
+### Added
+
+* **Routes know their bridges and tunnels.** Each path of `/route` and `/match` carries `structures`: the bridges, tunnels and covered ways along it, with their OSM ways and layer, the bridge deck the path rides, and a height profile in metres above sea level and above the ground, taken from the same decks `/tiles/osm_roads` sends. A map can so lay a route on a bridge instead of under it. A height that is not known is left out, never 0. The third coordinate of a path's points is still the ground, and nothing else in the answer changes. `/match` also gives `osm_way_id` and `country` details, and `osmWayId` on its edge segments, where the graph has them, as `/route` does.
+
+### Fixed
+
 * `POST /match` on foot or by bike also routes across spaces that 26 to 100 paths cross, such as the one at Grand Central, instead of matching in them. A 160 m walk there kept the matcher busy past its ten seconds and answered only after that; it now takes under half a second and gives the same route.
 
 ## [0.10.93] - 2026-12-25

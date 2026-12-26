@@ -143,7 +143,21 @@ Each path also describes what it passes, for voice guidance, read from OSM:
   and ISO 3166-2 \`code\`, where the extract holds its polygon.
 - \`parks\`: on a \`foot\` route, stretches inside a \`leisure=park\`, with its \`name\`.
 
-Each is looked up under a time budget and comes back empty rather than late.
+- \`structures\`: where the path is on, in or under something, in order, by metres along
+  it. \`kind\` is \`bridge\`, \`tunnel\`, \`covered\`, or \`ground\` where it is still coming
+  down from a bridge that ends above the ground, or crossing between two that do.
+  \`ways\` are the OSM ways, \`layer\` their layer, and \`deck\` the bridge deck the path
+  rides, the one \`/tiles/osm_roads\` draws. \`profile\` lists \`[distance, height, above]\`:
+  metres along the path, above sea level in the terrain tiles' datum, and above the
+  ground (below it negative), straight between its points; either height is null where
+  not known. \`source\` says whether the heights are \`surveyed\`,
+  \`mapped\` or \`estimated\`, and is absent where that is not known.
+  A structure without a \`profile\` is there but at a height not known. An empty list is
+  a path on the ground; no list means it was not looked up (paths beyond 300 km).
+  The third coordinate of the path's points is still the ground.
+
+Each is looked up under a time budget and comes back empty, or without heights, rather
+than late.
 `.trim()
 
 const hazardRequestBody = t.Object({

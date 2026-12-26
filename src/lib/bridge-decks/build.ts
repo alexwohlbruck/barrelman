@@ -1434,7 +1434,7 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
   // A height known otherwise that a survey beside it rules out is of another part of the deck, or wrong.
   for (const s of solved) {
     const own = s.pins.filter(p => p.surveyed)
-    if (own.length) s.pins = s.pins.filter(p => p.surveyed || own.every(o => Math.abs(o.height - p.height) <= Math.max(PIN_SLACK, runsOut(Math.abs(o.at - p.at)))))
+    if (own.length) s.pins = s.pins.filter(p => p.surveyed || own.every(o => Math.abs(o.height - p.height) <= Math.max(PIN_SLACK, RUN_OUT * Math.abs(o.at - p.at))))
   }
   const whole = (s: Solved) => s.pins.some(p => p.surveyed) && pinnedSamples(s).every(Boolean)
   // Two surveyed ends and nothing between: straight, whatever it was bent to under them.
@@ -1458,7 +1458,8 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const total = s.d[s.d.length - 1]
     const off = (p: Pin) => (end ? total - p.at : p.at) * climbs(s)
     const most = foot(s, end) + (input.raised?.has(at) ? BANK : AIR)
-    return pin.height > most + runsOut(off(pin)) ? [{ s, end, off, most, on: goingOn(s, end) }] : []
+    // Up to the steepest it may fall: a survey that itself comes down to the road stays whole.
+    return pin.height > most + RUN_OUT * off(pin) ? [{ s, end, off, most, on: goingOn(s, end) }] : []
   }))
   await ground.load(high.flatMap(h => h.on))
   for (const { s, end, off, most, on } of high) {
