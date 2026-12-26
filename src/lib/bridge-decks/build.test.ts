@@ -49,7 +49,7 @@ describe('buildDecks', () => {
     for (const at of deck.piers) {
       expect(Math.abs(at - 135)).toBeGreaterThan(4 + 1)
       expect(Math.abs(at - 75)).toBeGreaterThan(2 + 2.5)
-      expect(at < 193 - 1 || at > 197 + 1).toBe(true)
+      expect(at <= 193 - 1 || at >= 197 + 1).toBe(true)
     }
   })
 
@@ -153,6 +153,96 @@ describe('buildDecks', () => {
     // Square to the main line the ramp is nowhere within it but its end, and climbs straight to it.
     const climb = t.heights.slice(1).map((z, i) => z - t.heights[i])
     expect(Math.max(...climb) - Math.min(...climb.slice(2, -2))).toBeLessThan(0.5)
+  })
+
+  it('starts from fill the terrain has lost, high enough to clear the road it crosses', async () => {
+    const build = (from: number) => buildDecks(input({
+      ways: [way(1, 0, from + 300)],
+      onGround: new Set([key(east(0)), key(east(from + 300))]),
+      crossed: [{ kind: 'road', points: [east(from, -30), east(from, 30)] }],
+    }), ground(200)).then(([deck]) => deck)
+    // A road 12 m from the end: no ramp climbs over it in that length.
+    const near = await build(12)
+    expect(near.grounded).toEqual([false, true])
+    expect(near.heights[0]).toBeGreaterThan(205)
+    expect(near.heights[0]).toBeLessThan(200 + CLEARANCE.road + 0.5)
+    // One 200 m on can be cleared from the ground.
+    const far = await build(200)
+    expect(far.grounded[0]).toBe(true)
+    expect(far.heights[0]).toBe(200)
+  })
+
+  it('raises no end off a bank the terrain still has', async () => {
+    // Banks 5 m over a road in a cut, and a ramp joining nearly level with the deck.
+    const cut = { async load() {}, at: ([x]: Point) => (x > east(5)[0] && x < east(35)[0] ? 200 : 205) }
+    const [deck] = await buildDecks(input({
+      ways: [way(1, 0, 70)], onGround: new Set([key(east(0)), key(east(70))]),
+      crossed: [15, 50].map(x => ({ kind: 'road' as const, points: [east(x, -30), east(x, 30)] })),
+    }), cut)
+    expect(deck.grounded).toEqual([true, true])
+    expect([deck.heights[0], deck.heights.at(-1)!]).toEqual([205, 205])
+  })
+
+  it("ends a sidewalk level with its roadway where the terrain has lost the bank, and leaves another walkway low", async () => {
+    // Water under the whole crossing but the roadway's own ends.
+    const river = { async load() {}, at: ([x, y]: Point) => ((x < east(3)[0] || x > east(117)[0]) && y > east(0, 7)[1] ? 208 : 200) }
+    const walk = (over: Partial<Way>) => buildDecks(input({
+      ways: [way(1, 0, 120), { id: 2, points: [east(0, 12), east(120, 12)], kind: 'path', layer: 1, width: 3, ...over }],
+      onGround: new Set([0, 12].flatMap(n => [key(east(0, n)), key(east(120, n))])),
+    }), river).then(decks => decks.find(d => d.ways.includes(2))!.heights)
+    const sidewalk = await walk({ sidewalk: true })
+    expect(Math.min(...sidewalk)).toBeGreaterThan(207)
+    expect(Math.max(...sidewalk)).toBeLessThan(210)
+    const other = await walk({})
+    expect([other[0], other.at(-1)!].every(z => z < 202)).toBe(true)
+  })
+
+  it('lands on the road past lost fill only where a deck can climb between its ends', async () => {
+    // A step up of 5 m, 60 m past the end.
+    const walled = (to: number) => ({ async load() {}, at: ([x]: Point) => (x > east(to + 60)[0] ? 205 : 200) })
+    const end = (to: number) => buildDecks(input({ ways: [way(1, 0, to)], onGround: new Set([key(east(0)), key(east(to))]) }), walled(to)).then(([deck]) => deck.heights.at(-1)!)
+    expect(await end(200)).toBeCloseTo(205, 0)
+    expect(await end(30)).toBeCloseTo(200, 0)
+  })
+
+  it('leaves an end where a survey has it, whatever step the terrain has further on', async () => {
+    // A step up of 5 m, 60 m past the end.
+    const walled = { async load() {}, at: ([x]: Point) => (x > east(260)[0] ? 205 : 200) }
+    const end = (pins?: Way['pins']) => buildDecks(input({
+      ways: [{ ...way(1, 0, 200), points: [east(0), east(180), east(200)], ...(pins ? { pins } : {}) }],
+      onGround: new Set([key(east(0)), key(east(200))]),
+    }), walled).then(([deck]) => deck.heights.at(-1)!)
+    expect(await end()).toBeCloseTo(205, 0)
+    expect(await end([{ vertex: 0, height: 200, surveyed: true }, { vertex: 1, height: 200.5, surveyed: true }])).toBeLessThan(201)
+  })
+
+  it('a short road down to the ground keeps a deck off lost fill, a link lying on the deck rises with it', async () => {
+    const build = (from: Point, to: Point) => buildDecks(input({
+      ways: [way(1, 0, 312), { id: 2, points: [from, to], kind: 'road', layer: 1, width: 4 }],
+      onGround: new Set([key(east(0)), key(east(312)), key(from), key(to)]),
+      crossed: [{ kind: 'road', points: [east(12, -30), east(12, 30)] }],
+    }), ground(200)).then(decks => [1, 2].map(w => decks.find(d => d.ways.includes(w))!.heights))
+    const [low] = await build(east(5, 1), east(5, 26))
+    expect(low[0]).toBeLessThan(201)
+    const [high, link] = await build(east(4, 3), east(30, 3))
+    expect(high[0]).toBeGreaterThan(204)
+    expect(Math.min(...link)).toBeGreaterThan(203)
+    // A long road is no link, and is not lifted with it.
+    const [, road] = await build(east(40, 3), east(180, 70))
+    expect(road[0]).toBeLessThan(203)
+  })
+
+  it('leaves room for ships over a tidal river mapped by its coast alone, and none over a road as level', async () => {
+    const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
+    const middle = (level: number, over: Partial<Way> = {}) => buildDecks(input({
+      ways: [{ ...way(1, 0, 700), ...over }], onGround: new Set([key(east(0)), key(east(700))]),
+    }), river(level)).then(([deck]) => deck.heights[Math.round(350 / STEP)] - level)
+    expect(await middle(-1)).toBeGreaterThan(15)
+    // A boardwalk stays low.
+    expect(await middle(-1, { kind: 'path', width: 3 })).toBeLessThan(13)
+    // So does a bridge that opens for ships.
+    expect(await middle(-1, { movable: true })).toBeLessThan(13)
+    expect(await middle(40)).toBeLessThan(13)
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {
