@@ -13,7 +13,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Added
 
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
-* `/route/corridor` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
+* `/route/corridor` and `/route/graph` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
 
 ## [0.10.94] - 2026-12-25
 

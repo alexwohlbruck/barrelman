@@ -1,6 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { structureOf } from '../lib/route-structures/tagged'
-import { edgeStructures, type StructureEdge } from './edge-structures.service'
+import { edgeStructures, structureEdges } from './edge-structures.service'
 import { db } from '../db'
 import {
   OFFLINE_PACKAGE_VERSION,
@@ -144,7 +143,9 @@ export function buildStreetsPackage(bounds: PackageBounds): Promise<StreetsPacka
       `)
       for (const way of found) if (!ways.has(way.id)) ways.set(way.id, way)
     }
-    return buildStreetGraph([...ways.values()], { bounds })
+    const { found, onEdge } = structureEdges()
+    const graph = buildStreetGraph([...ways.values()], { bounds, onEdge })
+    return { ...graph, structures: await edgeStructures(found) }
   })
 }
 
@@ -206,12 +207,11 @@ export function buildCorridorPackage(params: CorridorParams, run: Rows = rows): 
     ))
     const restrictions = await turnRestrictions(run, ways.keys())
     const bounds = expandedBounds(line, Math.max(majorRadius, destinationRadius)).map(round6) as PackageBounds
-    const crossed: StructureEdge[] = []
+    const { found, onEdge } = structureEdges()
     const graph = buildStreetGraph([...ways.values()], {
-      bounds, profile: 'driving', restrictions,
-      onEdge: (edge, way, coords) => { if (structureOf(way.tags)) crossed.push({ edge, way: Number(way.id.slice(4)), tags: way.tags, coords }) },
+      bounds, profile: 'driving', restrictions, onEdge,
     })
-    return { ...graph, structures: await edgeStructures(crossed) }
+    return { ...graph, structures: await edgeStructures(found) }
   })
 }
 
