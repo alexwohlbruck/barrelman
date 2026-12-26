@@ -948,10 +948,12 @@ Heights surveyed for a landmark come before all of these. Barrelman's own
 landmark dataset sends, with a bridge's model, the line of each roadway, path
 and track on it and its height about every 20 m, read from lidar, which is what
 the model is built round. "Import 3D landmarks" keeps them in `landmark_roadways`,
-and a deck on one is pinned to it every 20 m instead of to its `ele` nodes. A
+and a deck on one is pinned to it every 20 m instead of to its `ele` nodes. An
+`ele` node past the survey still holds, unless the survey beside it rules it
+out: more than 0.5 m away, and farther than 10 % reaches from there. A
 way is found by its OSM id, or, once OSM has renumbered it, by lying along the
-profile. Within 12 m of an end on the ground nothing is pinned, so the deck
-still meets the terrain there. An import that adds, changes or withdraws a
+profile. Within 12 m of an end on the ground the survey pins nothing, so the
+deck still meets the terrain there, or an `ele` tagged at the end. An import that adds, changes or withdraws a
 profile queues the decks near it, and Update Bridge Decks rebuilds them. A
 dataset release imported before Barrelman read these is not read again until
 the next one: run "Import 3D landmarks (full)" once after upgrading.
@@ -1017,8 +1019,10 @@ so the API, the build and SQL always agree which cell a deck is in. A rebuild
 never takes over a deck id another cell holds: it rebuilds the holding cell, or the part of
 it an earlier build recorded, in the same transaction (see
 [Troubleshooting](/self-hosting/troubleshooting#data) if that does not settle
-it). It takes up to `BRIDGE_DECKS_MAX_CELLS` cells a run and leaves the rest
-queued, and drops entries outside the recorded cells. Replication queues
+it). It takes up to `BRIDGE_DECKS_MAX_CELLS` cells a run, the newest changes
+first, and leaves the rest queued, so a changed bridge shows after the next
+update even behind a long backlog. Older entries whose cells a run rebuilds
+anyway are cleared with it. Entries outside the recorded cells are dropped. Replication queues
 nothing until Build Bridge Decks has recorded a cell. Without `bridge_decks` and
 `bridge_deck_cells` the update does nothing. With `BRIDGE_DECKS_DEM_TILES=off`,
 replication still queues, because it runs in `barrelman-db`, which never reads

@@ -33,8 +33,8 @@ export type Way = {
   width: number
   /** The road it carries, by class and ref or name, so a junction carries the road on rather than a ramp that happens to run straighter. */
   road?: string
-  /** Its nodes tagged `ele`: the vertex, and the deck's height there in metres in the terrain's datum (see datum.ts); `under` a roof, on a covered way. */
-  pins?: Array<{ vertex: number; height: number; under?: boolean }>
+  /** Its nodes tagged `ele`: the vertex, and the deck's height there in metres in the terrain's datum (see datum.ts); `under` a roof, on a covered way; `surveyed`, where it is from a survey and not the tag. */
+  pins?: Array<{ vertex: number; height: number; under?: boolean; surveyed?: boolean }>
   /** Its own `ele`, a least height for its deck at its middle. */
   ele?: number
   /** Mapped as a road's sidewalk (`footway=sidewalk`). */
@@ -42,7 +42,7 @@ export type Way = {
 }
 
 /** A height a deck stands at exactly, at a distance along it: a node tagged `ele`. */
-export type Pin = { at: number; height: number; under?: boolean }
+export type Pin = { at: number; height: number; under?: boolean; surveyed?: boolean }
 
 export type Chain = {
   ways: number[]
@@ -65,7 +65,7 @@ export type Chain = {
   /** Sidewalks folded in: the side, how far out from the centreline, and the stretch along the deck in metres. */
   paths?: Array<{ side: 0 | 1; out: number; from: number; to: number }>
   /** Its ways' nodes tagged `ele`, by where they lie. */
-  pins?: Array<{ point: Point; height: number; under?: boolean }>
+  pins?: Array<{ point: Point; height: number; under?: boolean; surveyed?: boolean }>
   /** Every way of it mapped as a road's sidewalk. */
   sidewalk?: boolean
 }
@@ -233,12 +233,18 @@ export function chains(ways: Way[]): Chain[] {
     }
     const width = Math.max(...members.map(m => m.width))
     // A node two ways share is one pin, under a roof if either way is.
-    const shared = new Map<string, { point: Point; height: number; under?: boolean }>()
+    const shared = new Map<string, { point: Point; height: number; under?: boolean; surveyed?: boolean }>()
     for (const m of members)
       for (const p of m.pins ?? []) {
         const at = key(m.points[p.vertex])
-        const under = p.under || shared.get(at)?.under
-        shared.set(at, { point: m.points[p.vertex], height: p.height, ...(under ? { under: true } : {}) })
+        const known = shared.get(at)
+        const under = p.under || known?.under
+        // One way's survey of the node goes before another's tag.
+        if (known?.surveyed && !p.surveyed) {
+          if (under) known.under = true
+          continue
+        }
+        shared.set(at, { point: m.points[p.vertex], height: p.height, ...(under ? { under: true } : {}), ...(p.surveyed ? { surveyed: true } : {}) })
       }
     const pins = [...shared.values()]
     out.push({
