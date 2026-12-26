@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { metresPerUnit, type Point } from '../bridge-mesh/decks'
-import { BED, beds, type BedRoad } from './beds'
+import { BED, beds, joined, thinned, type BedRoad } from './beds'
 
 const y0 = 0.376
 const M = 1 / metresPerUnit(y0)
@@ -53,5 +53,64 @@ describe('road beds', () => {
     expect(bed.floor[0]).toBe(12)
     expect(bed.floor.at(-1)).toBe(13)
     expect(bed.floor[Math.round(bed.floor.length / 2)]).toBeCloseTo(12.5, 0)
+  })
+
+  it('runs an even bed on past a structure that shows in the terrain, at the road\'s own height', () => {
+    // A railway bridge read as ground 5 m up, its banks running out either side, over a road falling 2 %.
+    const falls = (a: number) => 30 - a * 0.02
+    const hump = ground(a => falls(a) + (Math.abs(a - 200) < 10 ? 5 : 0))
+    const [bed, ...rest] = beds(road(way(1, 0, 400, { half: 5, under: p => Math.abs(along(p) - 200) < 12 })), hump)
+    expect(rest).toEqual([])
+    expect(bed.level).toBe(true)
+    expect(along(bed.points[0])).toBeCloseTo(188 - BED.run, -1)
+    expect(along(bed.points.at(-1)!)).toBeCloseTo(212 + BED.run, -1)
+    for (const [k, p] of bed.points.entries()) expect(Math.abs(bed.floor[k] - falls(along(p)))).toBeLessThan(0.1)
+  })
+
+  it('beds a road under a structure though the terrain there reads level, so a map with coarse ground keeps its banks off it', () => {
+    const [bed] = beds(road(way(1, 0, 400, { under: p => Math.abs(along(p) - 200) < 12 })), ground(() => 10))
+    expect(bed.level).toBe(true)
+    expect(bed.floor.every(h => Math.abs(h - 10) < 1e-9)).toBe(true)
+  })
+
+  it('takes a short stretch between two structures for theirs where it lies off the road', () => {
+    const between = (h: number) => ground(a => (a > 190 && a < 210 ? h : 10))
+    const under = (p: Point) => Math.abs(Math.abs(along(p) - 200) - 25) < 15
+    const middle = (h: number) => {
+      const [bed] = beds(road(way(1, 0, 400, { under })), between(h))
+      return bed.floor[bed.points.findIndex(p => Math.abs(along(p) - 200) < BED.step)]
+    }
+    expect(middle(14)).toBeCloseTo(10, 5)
+    expect(middle(10.5)).toBeGreaterThan(10.3)
+  })
+
+  it('beds a narrow way under a structure alone, as far past it as it says', () => {
+    const lean = ground((_, across) => across * 0.5)
+    expect(beds(road(way(1, 0, 400, { half: 2, narrow: true })), lean)).toEqual([])
+    const [bed] = beds(road(way(1, 0, 400, { half: 2, narrow: true, run: 24, under: p => Math.abs(along(p) - 200) < 12 })), lean)
+    expect(along(bed.points[0])).toBeCloseTo(164, -1)
+  })
+
+  it('has two roads that cross beneath a structure meet at one height, nearer the one with terrain of its own close by', () => {
+    // One runs level at 10 m for 200 m beneath, the other comes in at 12 m with terrain to trust 20 m off.
+    const at = ([px, py]: Point) => (Math.abs((py - y0) / M) > 15 ? 12 : 10)
+    const meet: Point = [x(200), y0]
+    const long = road({ ...way(1, 0, 400), points: [[x(0), y0], meet, [x(400), y0]], pins: [null, null, null], under: p => Math.abs(along(p) - 200) < 100 })
+    const cross = road({ id: 2, points: [[x(200), y0 - 80 * M], meet, [x(200), y0 + 80 * M]], half: 4, pins: [null, null, null], under: p => Math.abs(p[1] - y0) < 20 * M })
+    const found = joined([long, cross], at).flatMap(r => beds(r, at))
+    const heights = found.map(b => b.floor[b.points.findIndex(p => p[0] === meet[0] && p[1] === meet[1])])
+    expect(heights.length).toBe(2)
+    expect(heights[0]).toBeCloseTo(heights[1], 9)
+    expect(heights[0]).toBeGreaterThan(11)
+    expect(heights[0]).toBeLessThan(12)
+  })
+
+  it('leaves out the samples that say nothing more, keeping bends and changes of slope', () => {
+    const at = (m: number, across = 0): Point => [x(m), y0 + across * M]
+    const points = Array.from({ length: 41 }, (_, k) => at(k * 4, k > 20 ? (k - 20) * 2 : 0))
+    const floor = points.map((_, k) => (k > 10 ? 12 : 10 + k * 0.2))
+    const bed = thinned({ way: 1, points, floor, level: true })
+    expect(bed.points).toEqual([points[0], points[10], points[20], points[40]])
+    expect(bed.floor).toEqual([10, 12, 12, 12])
   })
 })

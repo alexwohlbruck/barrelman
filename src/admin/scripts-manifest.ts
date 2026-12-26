@@ -1530,7 +1530,7 @@ export const SCRIPTS: ScriptDef[] = [
     id: 'osm-road-beds',
     name: 'Build Road Beds',
     description:
-      'Rebuild road_beds: the stretches of motorways, trunk and primary roads on the ground whose carriageway the terrain does not hold level, its embankment\'s or cutting\'s walls blurred into slopes, with the height the ground is levelled to under them. Served with the tunnel cuts in the detail tiles, so a map fills the ground level under the road and its paint stops leaning and wobbling.',
+      'Rebuild road_beds: the stretches of motorways, trunk and primary roads on the ground whose carriageway the terrain does not hold level, its embankment\'s or cutting\'s walls blurred into slopes, and of every road, path and railway passing under a bridge, with the height the ground is levelled to under them. Served with the tunnel cuts in the detail tiles, so a map fills the ground level under the road and its paint stops leaning and wobbling.',
     category: 'osm',
     danger: 'safe',
     longRunning: true,

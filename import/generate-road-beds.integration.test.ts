@@ -1,7 +1,7 @@
 /**
  * Builds road beds over synthetic roads on a ridge, in a throwaway schema: a
  * primary road running through four cells under an overpass, a trunk road in
- * another, and beds left behind where no road runs any more.
+ * another, a small street under a railway bridge, and beds left behind where no road runs any more.
  *
  * Run: BARRELMAN_INTEGRATION_TESTS=1 DATABASE_URL=postgresql://barrelman:barrelman@localhost:5434/scratch \
  *      bun test import/generate-road-beds.integration.test.ts
@@ -31,6 +31,9 @@ const ways: [number, string, Record<string, string>][] = [
   // Neither is a road a bed is built for.
   [6, line([-80.808, 35.232], [-80.806, 35.232]), { highway: 'residential' }],
   [7, line([-80.818, 35.236], [-80.816, 35.236]), { highway: 'primary', bridge: 'yes' }],
+  // A small street a railway bridge passes over is, there and as far as its bed runs on.
+  [8, line([-80.809, 35.235], [-80.801, 35.235]), { highway: 'residential' }],
+  [9, line([-80.805, 35.234], [-80.805, 35.236]), { railway: 'rail', bridge: 'yes', layer: '1' }],
 ]
 const stale: [string, number, string][] = [
   // In a cell with no road at all, and beside the primary road, on a way OSM no longer has.
@@ -55,7 +58,7 @@ const ridge = () => new Dem(async (z, x, y) => {
 
 const run = DATABASE_URL ? describe : describe.skip
 let sql: postgres.Sql
-const stored = async () => (await sql`SELECT id, way, half, floor::text, level, ST_AsText(geom) AS line FROM road_beds ORDER BY id`).map(r => JSON.stringify(r))
+const stored = async () => (await sql`SELECT id, way, half, floor::text, level, narrow, ST_AsText(geom) AS line FROM road_beds ORDER BY id`).map(r => JSON.stringify(r))
 const leaveStale = async () => {
   for (const [id, way, wkt] of stale)
     await sql`INSERT INTO road_beds (id, way, half, floor, geom) VALUES (${id}, ${way}, 4, '{1,1}', ST_GeomFromText(${wkt}, 4326)) ON CONFLICT (id) DO NOTHING`
@@ -101,11 +104,12 @@ run('road beds', () => {
   test('beds every road on its ridge, under the overpass too, and clears beds no road is left for', async () => {
     await leaveStale()
     await build(1)
-    const rows = await sql`SELECT way::int AS way, level, (SELECT max(h) FROM unnest(floor) h) AS top FROM road_beds ORDER BY way, id`
-    expect(rows.map(r => r.way)).toEqual([1, 2, 3, 5])
+    const rows = await sql`SELECT way::int AS way, level, narrow, (SELECT max(h) FROM unnest(floor) h) AS top FROM road_beds ORDER BY way, id`
+    expect(rows.map(r => r.way)).toEqual([1, 2, 3, 5, 8])
     // The deck's 6 m is not the road's: the bed carries straight on beneath, and lowers the ground to it, as far as the cell that built it saw.
     expect(rows.every(r => r.top > 198 && r.top < 201)).toBe(true)
-    expect(rows.map(r => r.level)).toEqual([true, true, false, false])
+    expect(rows.map(r => r.level)).toEqual([true, true, false, false, true])
+    expect(rows.map(r => r.narrow)).toEqual([false, false, false, false, true])
   }, 30_000)
 
   test('cells built four at a time store what cells built one by one do, however often they are rebuilt', async () => {

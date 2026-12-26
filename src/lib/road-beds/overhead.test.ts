@@ -12,7 +12,10 @@ function scanned(above: Above[], [x, y]: Point, layer: number): boolean {
       const [a, b] = [points[i - 1], points[i]]
       const [ex, ey] = [b[0] - a[0], b[1] - a[1]]
       const length2 = ex * ex + ey * ey
-      const t = length2 ? Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / length2)) : 0
+      const along = length2 ? ((x - a[0]) * ex + (y - a[1]) * ey) / length2 : 0
+      // These ways share no ends, so each lands at both of its own.
+      if ((i === 1 && along < 0) || (i === points.length - 1 && along > 1)) continue
+      const t = Math.max(0, Math.min(1, along))
       if (Math.hypot(a[0] + ex * t - x, a[1] + ey * t - y) < reach) return true
     }
     return false
@@ -78,5 +81,15 @@ describe('overhead', () => {
   it('finds nothing above a road with no ways over it', () => {
     expect(overhead([], REACH)([X, Y], 0)).toBe(false)
     expect(overhead([{ layer: 1, half: 5, points: [[X, Y], [X + 100 * M, Y]] }], REACH)([X + 50 * M, Y], 1)).toBe(false)
+  })
+
+  it('does not reach past the end a bridge lands at, but does past one the next span carries on from', () => {
+    const at = (m: number, across = 0): Point => [X + m * M, Y + across * M]
+    const spans: Above[] = [{ layer: 1, half: 4, points: [at(0), at(50)] }, { layer: 1, half: 4, points: [at(50), at(100, 20)] }]
+    const under = overhead(spans, REACH)
+    expect(under(at(-3), 0)).toBe(false)
+    expect(under(at(3), 0)).toBe(true)
+    expect(under(at(51, -4), 0)).toBe(true)
+    expect(overhead(spans.slice(0, 1), REACH)(at(51, -4), 0)).toBe(false)
   })
 })
