@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import { buildDecks, CLEARANCE, numbered, STEP, TRACK_DEPTH, type DeckInput } from './build'
 import { Dem, demConfigured, sampleHeights, type Heights } from './dem'
-import { DECK_DEPTH } from './elevation'
+import { DECK_DEPTH, deckLevel } from './elevation'
 import { along, mercator, type Point, type Way } from './profile'
+import { recorded } from './recorded'
 
 const east = (m: number, north = 0): Point =>
   mercator(-80.83 + m / (111320 * Math.cos((35.22 * Math.PI) / 180)), 35.22 + north / 110574)
@@ -183,6 +184,19 @@ describe('buildDecks', () => {
     expect([deck.heights[0], deck.heights.at(-1)!]).toEqual([205, 205])
   })
 
+  it('takes a hill a road is still to be dug through for no lost fill', async () => {
+    // The road crossed lies 25 m up in the terrain, 240 m from the end: too high above it for any embankment.
+    const hill = (top: number) => buildDecks(input({
+      ways: [way(1, 0, 700)], onGround: new Set([key(east(0)), key(east(700))]),
+      crossed: [{ kind: 'road', points: [east(240, -30), east(240, 30)] }],
+    }), { async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(280)[0] ? 200 + top : 200) }).then(([deck]) => deck)
+    const deck = await hill(25)
+    expect(deck.grounded).toEqual([true, true])
+    expect(deck.heights[0]).toBe(200)
+    // One up on a bank of its own is reached from an embankment.
+    expect((await hill(8)).heights[0]).toBeGreaterThan(204)
+  })
+
   it("ends a sidewalk level with its roadway where the terrain has lost the bank, and leaves another walkway low", async () => {
     // Water under the whole crossing but the roadway's own ends.
     const river = { async load() {}, at: ([x, y]: Point) => ((x < east(3)[0] || x > east(117)[0]) && y > east(0, 7)[1] ? 208 : 200) }
@@ -232,17 +246,54 @@ describe('buildDecks', () => {
     expect(road[0]).toBeLessThan(203)
   })
 
-  it('leaves room for ships over a tidal river mapped by its coast alone, and none over a road as level', async () => {
+  describe('room for ships', () => {
+    // A tidal river 300 m wide, mapped by its coast alone.
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
-    const middle = (level: number, over: Partial<Way> = {}) => buildDecks(input({
-      ways: [{ ...way(1, 0, 700), ...over }], onGround: new Set([key(east(0)), key(east(700))]),
+    const channel = [[east(350, -400), east(350, 400)]]
+    const middle = (level: number, over: Partial<Way> = {}, more: Partial<DeckInput> = { shipping: channel }) => buildDecks(input({
+      ways: [{ ...way(1, 0, 700), ...over }], onGround: new Set([key(east(0)), key(east(700))]), ...more,
     }), river(level)).then(([deck]) => deck.heights[Math.round(350 / STEP)] - level)
-    expect(await middle(-1)).toBeGreaterThan(15)
-    // A boardwalk stays low.
-    expect(await middle(-1, { kind: 'path', width: 3 })).toBeLessThan(13)
-    // So does a bridge that opens for ships.
-    expect(await middle(-1, { movable: true })).toBeLessThan(13)
-    expect(await middle(40)).toBeLessThan(13)
+
+    it('is left where ships pass, not over water that is only wide', async () => {
+      expect(await middle(-1)).toBeGreaterThan(15)
+      expect(await middle(-1, {}, {})).toBeLessThan(10)
+      // A channel beside the bridge, or one that crosses it over land, says nothing of the water under it.
+      expect(await middle(-1, {}, { shipping: [[east(350, 100), east(350, 400)], [east(60, -400), east(60, 400)]] })).toBeLessThan(10)
+      // One laid out as an area, whole round the water.
+      expect(await middle(-1, {}, { shipping: [[east(-50, -300), east(750, -300), east(750, 300), east(-50, 300), east(-50, -300)]] })).toBeGreaterThan(15)
+    })
+
+    it('is not left under a boardwalk, a bridge that opens, or a road over ground as level', async () => {
+      expect(await middle(-1, { kind: 'path', width: 3 })).toBeLessThan(13)
+      expect(await middle(-1, { movable: true })).toBeLessThan(13)
+      expect(await middle(40)).toBeLessThan(13)
+    })
+
+    it('gives way to what records the height', async () => {
+      const ring = [east(-5, 15), east(705, 15), east(705, -15), east(-5, -15), east(-5, 15)]
+      const outlined = (tags: Record<string, string>) => middle(-1, {}, { shipping: channel, outlines: [{ id: 'way/9', rings: [ring], ...deckLevel(tags, []) }] })
+      expect(await outlined({})).toBeGreaterThan(15)
+      expect(await outlined({ maxheight: '3.8' })).toBeLessThan(10)
+      expect(Math.abs((await outlined({ 'seamark:bridge:clearance_height': '9' })) - 11)).toBeLessThan(1)
+      // `ele` on its nodes holds exactly.
+      expect(await middle(-1, { points: [east(0), east(350), east(700)], pins: [{ vertex: 1, height: 8 }] })).toBeCloseTo(9, 1)
+    })
+
+    const crest = async (name: string, id: number) => {
+      const { input, ground } = await recorded(name)
+      const deck = (await buildDecks(input, ground)).find(d => d.ways.includes(id))!
+      return Math.max(...deck.heights.map((h, i) => h - deck.ground[i]))
+    }
+    it('leaves the Harvard Bridge low over the wide Charles', async () => {
+      expect(await crest('harvard-bridge', 89636663)).toBeLessThan(8)
+    })
+    it('leaves the toll bridge over Mountain Creek Lake low, 2 km of water with no way out to sea', async () => {
+      expect(await crest('mountain-creek-lake-bridge', 25858382)).toBeLessThan(8)
+    })
+    it('keeps the Betsy Ross Bridge high over the ship channel of the Delaware', async () => {
+      expect(await crest('betsy-ross-bridge', 30071247)).toBeGreaterThan(18)
+      expect(await crest('betsy-ross-bridge', 11595934)).toBeGreaterThan(18)
+    })
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {

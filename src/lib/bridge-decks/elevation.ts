@@ -35,6 +35,9 @@
  *       `height` (above the water) and the outline no deck height, the deck
  *       hangs a cable's sag below their tops (`hungBelow`); a support taller
  *       than TOWER is a tower whatever its `bridge:support`.
+ *   maxheight (on the outline)  What fits beneath, but not where along the
+ *       bridge or over what: it sets no height, and only keeps room for ships
+ *       from being guessed at (`SAILED` in build.ts).
  *   layer  Drawing order only: not a height.
  *
  * Heights are measured from the lowest ground under the deck's span, and
@@ -78,6 +81,8 @@ export type OutlineLevel = {
   /** Hung from towers: no piers between its outermost supports. */
   suspended?: boolean
   supports?: Support[]
+  /** Whether a `maxheight` tells what fits beneath: no more room is guessed at. */
+  limited?: boolean
 }
 
 type Overrides = Record<string, { deck: number; note: string }>
@@ -108,6 +113,7 @@ export const isSuspended = (tags: Record<string, string>) => SUSPENDED.has(tags.
 export function deckLevel(tags: Record<string, string>, supports: Support[], overrides: Overrides = OVERRIDES, gap = 0): OutlineLevel {
   const suspended = isSuspended(tags)
   const level: OutlineLevel = { suspended, supports }
+  if (metres(tags.maxheight) !== null) level.limited = true
   const ele = metres(tags.ele)
   // Measured from sea level, not the ground: whether it is believed is only known once the ground is (`levelNeeds`).
   // `gap` takes it from EGM96 to the terrain's datum (see datum.ts).

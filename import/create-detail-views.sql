@@ -956,6 +956,210 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   END
 $$;
 
+-- Playgrounds and outdoor seating: what a client needs to stand equipment and
+-- tables on. `kind` is `playground` or `seating` for a mapped place, `venue` for
+-- a café or the like that says it has outdoor seating without a place of its
+-- own mapped, and `equipment` for one piece, whose `playground=*` value is
+-- `item`. `place` is where a venue's tables stand (`sidewalk`, `patio`, ...),
+-- `covered` whether there is a roof over them, and `direction` the bearing in
+-- degrees that a piece faces, where mapped.
+--
+-- What is indoors or on a roof is left out: a client has no height to stand it
+-- at. So are paint and water (`hopscotch`, `map`, `splash_pad`) of the
+-- equipment, which are nothing to stand.
+DROP VIEW IF EXISTS play_seating_live;
+CREATE VIEW play_seating_live AS
+SELECT * FROM (
+  SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+         id, geom,
+         CASE
+           WHEN tags->>'leisure' = 'playground' THEN 'playground'
+           WHEN tags->>'leisure' = 'outdoor_seating' THEN 'seating'
+           WHEN tags ? 'playground' AND osm_word(tags->>'playground') NOT IN
+             ('yes', 'no', 'hopscotch', 'map', 'splash_pad', 'water') THEN 'equipment'
+           WHEN osm_word(tags->>'outdoor_seating') NOT IN
+             ('no', 'none', 'separate', 'roof', 'rooftop', 'balcony') THEN 'venue'
+         END as kind,
+         CASE WHEN COALESCE(tags->>'leisure', '') NOT IN ('playground', 'outdoor_seating')
+              THEN left(osm_word(tags->>'playground'), 40) END as item,
+         CASE WHEN osm_word(tags->>'outdoor_seating') IN
+                ('sidewalk', 'street', 'parklet', 'pedestrian_zone', 'garden', 'patio', 'terrace',
+                 'veranda', 'backyard', 'courtyard', 'deck')
+              THEN osm_word(tags->>'outdoor_seating') END as place,
+         CASE WHEN COALESCE(tags->>'covered', 'no') NOT IN ('no', 'partial')
+                OR tags->>'building' IN ('roof', 'canopy') OR tags->>'shelter' = 'yes'
+              THEN true END as covered,
+         osm_bearing(tags->>'direction') as direction,
+         CASE WHEN tags->>'leisure' = 'playground' THEN left(osm_word(tags->>'surface'), 40) END as surface
+  FROM geo_places
+  WHERE geom_type IN ('point', 'line', 'area')
+    AND (tags->>'leisure' IN ('playground', 'outdoor_seating') OR tags ? 'playground' OR tags ? 'outdoor_seating')
+    AND COALESCE(tags->>'indoor', 'no') = 'no'
+    AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop')
+) places
+WHERE kind IS NOT NULL;
+SELECT ensure_stored_layer('play_seating', 'v1');
+
+-- Kilowatts of `generator:output:electricity`: "2 MW", "2,3 MW", "225 kW".
+CREATE OR REPLACE FUNCTION osm_kilowatts(value text) RETURNS real
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT (replace(substring(value from '^\s*([0-9]{1,7}(?:[.,][0-9]{1,6})?)\s*(?:[kKMGgm]?[Ww])'), ',', '.')::numeric
+    * CASE substring(value from '^\s*[0-9.,]+\s*([kKMGgm]?)[Ww]')
+        WHEN 'M' THEN 1000 WHEN 'm' THEN 1000 WHEN 'G' THEN 1000000 WHEN 'g' THEN 1000000
+        WHEN '' THEN 0.001 ELSE 1 END)::real
+$$;
+
+-- Wind turbines and old windmills, one point each, for a client that stands
+-- models of them. They are seen from far off, so they start at low zooms and
+-- carry nothing but what their size follows from. Few say it all: a client
+-- takes the rotor from the output where neither height nor rotor is mapped.
+DROP VIEW IF EXISTS wind_turbines_live;
+CREATE VIEW wind_turbines_live AS
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       id,
+       CASE WHEN geom_type = 'point' THEN geom ELSE ST_PointOnSurface(geom) END as geom,
+       CASE WHEN tags->>'power' = 'generator' THEN 'turbine' ELSE tags->>'man_made' END as kind,
+       CASE WHEN osm_word(tags->>'generator:type') = 'vertical_axis' THEN 'vertical' END as axis,
+       osm_metres(tags->>'height') as height,
+       osm_metres(COALESCE(tags->>'height:hub', tags->>'hub:height', tags->>'turbine:height:hub')) as hub,
+       osm_metres(COALESCE(tags->>'rotor:diameter', tags->>'turbine:rotor:diameter')) as rotor,
+       osm_kilowatts(tags->>'generator:output:electricity') as output
+FROM geo_places
+WHERE geom_type IN ('point', 'area')
+  AND ((tags->>'power' = 'generator' AND tags->>'generator:source' = 'wind')
+       OR tags->>'man_made' IN ('windmill', 'windpump'))
+  AND COALESCE(tags->>'location', '') NOT IN ('roof', 'rooftop')
+  AND COALESCE(tags->>'generator:place', '') <> 'roof';
+SELECT ensure_stored_layer('wind_turbines', 'v1');
+
+-- Small things along streets that street_furniture leaves out. Hydrants and
+-- flagpoles look the same from every side; a post box and a bike dock face the
+-- nearest road unless OSM gives a direction. Hydrants in a wall or under a lid
+-- and shops that rent out bikes are left out.
+DROP VIEW IF EXISTS street_objects_live;
+CREATE VIEW street_objects_live AS
+SELECT o.fid, o.id, o.geom, o.kind,
+       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity
+FROM (
+  SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+         id, geom,
+         CASE
+           WHEN tags->>'emergency' = 'fire_hydrant' THEN 'hydrant'
+           WHEN tags->>'amenity' = 'post_box' THEN 'post_box'
+           WHEN tags->>'amenity' = 'bicycle_rental' THEN 'bike_share'
+           ELSE 'flagpole'
+         END as kind,
+         osm_bearing(tags->>'direction') as direction,
+         osm_metres(tags->>'height') as height,
+         CASE WHEN tags->>'capacity' ~ '^[0-9]{1,3}$' THEN (tags->>'capacity')::int END as capacity
+  FROM geo_places
+  WHERE geom_type = 'point'
+    AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
+         OR tags->>'man_made' = 'flagpole')
+    AND COALESCE(tags->>'fire_hydrant:type', 'pillar') = 'pillar'
+    AND COALESCE(tags->>'post_box:type', 'pillar') <> 'wall'
+    AND NOT (tags->>'amenity' = 'bicycle_rental'
+             AND (tags ? 'shop' OR COALESCE(tags->>'bicycle_rental', 'docking_station') <> 'docking_station'))
+    AND COALESCE(tags->>'indoor', 'no') = 'no'
+    AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop')
+) o
+LEFT JOIN LATERAL (
+  SELECT degrees(ST_Azimuth(m.p, m.closest))::real as bearing
+  FROM geo_places r
+  CROSS JOIN LATERAL (
+    SELECT q.p, ST_ClosestPoint(ST_Transform(r.geom, 3857), q.p) as closest
+    FROM (SELECT ST_Transform(o.geom, 3857) as p) q
+  ) m
+  WHERE o.kind IN ('post_box', 'bike_share') AND o.direction IS NULL
+    AND r.geom_type = 'line' AND r.tags ? 'highway'
+    AND r.tags->>'highway' IN ('trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
+                               'residential', 'living_street', 'service', 'pedestrian', 'busway')
+    AND ST_DWithin(r.geom, o.geom, 25 / 111320.0 / cos(radians(ST_Y(o.geom))))
+  ORDER BY ST_Distance(m.p, m.closest), r.osm_id
+  LIMIT 1
+) near ON true;
+SELECT ensure_stored_layer('street_objects', 'v1');
+
+-- What rises above its surroundings without being mapped as a building, which
+-- buildings_3d draws. Lamp posts mapped as lighting masts are no higher than
+-- a house and are left out.
+DROP VIEW IF EXISTS tall_structures_live;
+CREATE VIEW tall_structures_live AS
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       id,
+       CASE WHEN geom_type = 'point' THEN geom ELSE ST_PointOnSurface(geom) END as geom,
+       CASE WHEN tags->>'man_made' IN ('chimney', 'water_tower') THEN tags->>'man_made' ELSE 'mast' END as kind,
+       osm_metres(tags->>'height') as height,
+       CASE WHEN geom_type = 'area' THEN (2 * sqrt(ST_Area(geom::geography) / pi()))::real END as width,
+       CASE
+         WHEN tags->>'tower:construction' LIKE 'guyed%' THEN 'guyed'
+         WHEN tags->>'tower:construction' IN ('lattice', 'monopole') THEN tags->>'tower:construction'
+       END as construction
+FROM geo_places
+WHERE geom_type IN ('point', 'area')
+  AND (tags->>'man_made' IN ('mast', 'chimney', 'water_tower', 'communications_tower')
+       OR (tags->>'man_made' = 'tower' AND tags->>'tower:type' = 'communication'))
+  AND COALESCE(tags->>'building', 'no') = 'no' AND NOT tags ? 'building:part'
+  AND COALESCE(tags->>'tower:type', 'communication') = 'communication'
+  AND COALESCE(tags->>'location', '') NOT IN ('roof', 'rooftop', 'indoor');
+SELECT ensure_stored_layer('tall_structures', 'v1');
+
+-- Substations that stand in the open, as whole outlines, and what is mapped
+-- inside them. A client lays a yard out from its outline, voltage and type, so
+-- the tiles do not clip it. Transformers and switches out on the poles of a
+-- line are left out. `entry` is the point of the outline nearest to a service
+-- road that comes within 6 m of it, where its gate is, for yards mapped as a
+-- way.
+DROP VIEW IF EXISTS substations_live;
+CREATE VIEW substations_live AS
+WITH yards AS (
+  SELECT osm_id, osm_type, id, geom, geom_type, tags
+  FROM geo_places
+  WHERE geom_type IN ('point', 'area')
+    AND tags->>'power' = 'substation'
+    AND COALESCE(tags->>'building', 'no') = 'no'
+    AND COALESCE(tags->>'indoor', 'no') = 'no'
+    AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop', 'kiosk')
+)
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       id, geom,
+       CASE WHEN geom_type = 'area' THEN 'yard' ELSE 'cabinet' END as kind,
+       CASE WHEN tags->>'substation' IN ('transmission', 'distribution', 'minor_distribution', 'switching',
+                                         'industrial', 'generation', 'traction', 'converter', 'transition',
+                                         'compensation')
+            THEN tags->>'substation' END as type,
+       CASE WHEN tags->>'voltage' ~ '^[0-9]{2,7}( *; *[0-9]{2,7})*$' THEN replace(tags->>'voltage', ' ', '') END as voltage,
+       CASE WHEN tags->>'barrier' IN ('fence', 'wall') THEN tags->>'barrier' END as barrier
+FROM yards
+WHERE geom_type = 'area' OR tags->>'substation' = 'minor_distribution'
+UNION ALL
+SELECT DISTINCT ON (e.osm_type, e.osm_id)
+       (e.osm_id * 4 + CASE e.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       e.id, e.geom, e.tags->>'power' as kind, NULL::text as type,
+       CASE WHEN e.tags->>'voltage' ~ '^[0-9]{2,7}( *; *[0-9]{2,7})*$' THEN replace(e.tags->>'voltage', ' ', '') END as voltage,
+       NULL::text as barrier
+FROM yards y
+JOIN geo_places e ON e.geom && y.geom AND ST_Intersects(e.geom, y.geom)
+WHERE y.geom_type = 'area'
+  AND e.geom_type IN ('point', 'line')
+  AND e.tags->>'power' IN ('transformer', 'portal', 'switch', 'compensator')
+UNION ALL
+SELECT y.osm_id * 4 + 3 as fid,
+       y.id, entry.geom, 'entry' as kind, NULL::text as type, NULL::text as voltage, NULL::text as barrier
+FROM yards y
+CROSS JOIN LATERAL (
+  SELECT ST_ClosestPoint(ST_Boundary(y.geom), r.geom) as geom
+  FROM geo_places r
+  WHERE r.geom_type = 'line' AND r.tags ? 'highway'
+    AND r.tags->>'highway' IN ('service', 'track')
+    AND ST_DWithin(r.geom, y.geom, 6 / 111320.0)
+    AND ST_DWithin(r.geom, ST_Boundary(y.geom), 6 / 111320.0)
+  ORDER BY ST_Distance(ST_Boundary(y.geom), r.geom), r.osm_id
+  LIMIT 1
+) entry
+WHERE y.geom_type = 'area' AND y.osm_type = 'W';
+SELECT ensure_stored_layer('substations', 'v1');
+
 -- Materials worth a colour of their own. A fixed list, so free text does not
 -- fill a tile's dictionary.
 CREATE OR REPLACE FUNCTION building_material(value text) RETURNS text

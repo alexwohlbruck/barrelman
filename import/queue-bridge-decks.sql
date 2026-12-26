@@ -79,6 +79,9 @@ BEGIN
   touching AS (
     SELECT geom, geom_type, 0.00002 AS reach FROM now_rows
     WHERE (geom_type = 'line' AND (tags ? 'highway' OR tags ? 'railway' OR tags ? 'waterway'))
+       -- Where ships pass, as bridge-deck-cells.ts reads it.
+       OR tags->>'ship' IN ('yes', 'designated')
+       OR tags->>'seamark:type' IN ('fairway', 'recommended_track', 'navigation_line', 'dredged_area', 'two-way_route', 'deep_water_route', 'separation_lane')
        OR (geom_type = 'area' AND (tags->>'man_made' = 'bridge' OR tags->>'natural' = 'water'
                                    OR tags->>'waterway' = 'riverbank' OR tags->>'landuse' = 'reservoir'))
     UNION ALL
