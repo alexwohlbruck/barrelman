@@ -184,6 +184,19 @@ describe('buildDecks', () => {
     expect([deck.heights[0], deck.heights.at(-1)!]).toEqual([205, 205])
   })
 
+  it('takes a hill a road is still to be dug through for no lost fill', async () => {
+    // The road crossed lies 25 m up in the terrain, 240 m from the end: too high above it for any embankment.
+    const hill = (top: number) => buildDecks(input({
+      ways: [way(1, 0, 700)], onGround: new Set([key(east(0)), key(east(700))]),
+      crossed: [{ kind: 'road', points: [east(240, -30), east(240, 30)] }],
+    }), { async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(280)[0] ? 200 + top : 200) }).then(([deck]) => deck)
+    const deck = await hill(25)
+    expect(deck.grounded).toEqual([true, true])
+    expect(deck.heights[0]).toBe(200)
+    // One up on a bank of its own is reached from an embankment.
+    expect((await hill(8)).heights[0]).toBeGreaterThan(204)
+  })
+
   it("ends a sidewalk level with its roadway where the terrain has lost the bank, and leaves another walkway low", async () => {
     // Water under the whole crossing but the roadway's own ends.
     const river = { async load() {}, at: ([x, y]: Point) => ((x < east(3)[0] || x > east(117)[0]) && y > east(0, 7)[1] ? 208 : 200) }

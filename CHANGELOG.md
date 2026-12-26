@@ -13,6 +13,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * **Bridges over lakes and quiet rivers stand low again.** Release 0.10.97 left room for ships beneath any road bridge over water wider than 100 m whose height nothing records. That put the Harvard Bridge in Boston 20 m over the Charles, where it stands about 6 m. The room is now left only where OpenStreetMap says ships pass beneath: a waterway tagged `ship=yes` or `designated`, a `waterway=fairway`, or a channel or route among its seamarks. A `maxheight` on a bridge's outline rules it out. Recorded clearances and `ele` on a bridge's nodes set the height as before. Decks already built keep their height until they are built again.
+* **A ramp no longer starts high in the air beside a hill.** A deck may start from an embankment the terrain has lost, now of at most 12 m. A road that crosses a hill in OpenStreetMap, because the cut for it is still to be dug, had lifted a ramp's end in Asheville 20 m off the ground.
 
 ## [0.10.97] - 2026-12-26
 

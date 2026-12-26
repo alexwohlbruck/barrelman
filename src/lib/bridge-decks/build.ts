@@ -1184,11 +1184,12 @@ function merged(s: Solved) {
 
 /**
  * Shortest deck whose end may stand on lost fill, how steep the deck may come
- * down to it, how far the terrain must lie below for it to count, how near
- * another deck's end shares the approach, all in metres. An end whose terrain
+ * down to it, how far the terrain must lie below for it to count and how far
+ * at most, an embankment being about as high as one crossing, how near another
+ * deck's end shares the approach, all in metres. An end whose terrain
  * clears what it crosses within `least` of it, short of `bank` at most, has its bank still.
  */
-const FILL = { least: 60, grade: 0.035, rise: 2, twin: 30, bank: 1 }
+const FILL = { least: 60, grade: 0.035, rise: 2, most: 12, twin: 30, bank: 1 }
 
 /** Height of an end standing on fill the terrain has lost with the bridge: too low by far for the deck to clear what it crosses. */
 function onFill(s: Solved, end: 0 | 1): number | null {
@@ -1201,7 +1202,9 @@ function onFill(s: Solved, end: 0 | 1): number | null {
   // It clears one close by as it stands: the terrain has the bank, and another way nearly as high as the end is not passed under.
   if (needs.some((need, k) => under[k].off <= FILL.least && g >= need - FILL.bank)) return null
   const from = Math.max(-Infinity, ...needs)
-  return from - Math.max(g, s.lands[end]?.height ?? -Infinity) > FILL.rise ? from : null
+  const rise = from - Math.max(g, s.lands[end]?.height ?? -Infinity)
+  // Farther below, it is no lost embankment but a hill the deck crosses to, or one a road on the map is still to be dug through.
+  return rise > FILL.rise && rise < FILL.most ? from : null
 }
 
 /**
