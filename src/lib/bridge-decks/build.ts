@@ -37,6 +37,7 @@ import {
   paveGores,
   landing,
   WALL,
+  SIDEWALK_REACH,
   LANDING,
   type Landing,
   MAX_GRADE,
@@ -1160,6 +1161,28 @@ function onFills(solved: Solved[]): Array<Array<number | null>> {
   }))
 }
 
+/**
+ * Height of a sidewalk's end abreast of its roadway's, where the terrain has
+ * lost the ground both land on. Only where it is mapped as the road's sidewalk:
+ * another walkway beside a bridge may well run lower.
+ */
+function abreast(s: Solved, end: 0 | 1, solved: Solved[]): number | null {
+  if (!s.chain.sidewalk || !s.grounded[end] || s.pins.length) return null
+  const [x, y] = s.ends[end]
+  let best: { apart: number; height: number } | null = null
+  for (const o of solved) {
+    if (o.chain.kind !== 'road' || o.chain.layer !== s.chain.layer) continue
+    const reach = Math.max(...o.chain.edges) + Math.max(...s.chain.edges) + SIDEWALK_REACH + MET
+    for (const i of [0, 1] as const) {
+      const height = o.held?.[i] ?? (o.grounded[i] ? (o.lands[i]?.height ?? o.g[i ? o.g.length - 1 : 0]) : null)
+      const apart = Math.hypot(o.ends[i][0] - x, o.ends[i][1] - y) * metresPerUnit(y)
+      if (height !== null && apart < reach && apart < (best?.apart ?? Infinity)) best = { apart, height }
+    }
+  }
+  const own = Math.max(s.g[end ? s.g.length - 1 : 0], s.lands[end]?.height ?? -Infinity)
+  return best && best.height - own > FILL.rise ? best.height : null
+}
+
 /** The least height an end must start from to reach every need along its deck within MAX_GRADE. */
 function reaching(s: Solved, end: 0 | 1): number {
   const total = s.d[s.d.length - 1]
@@ -1370,18 +1393,21 @@ async function settled(input: DeckInput, ground: Ground): Promise<Solved[]> {
   // leaves out: it starts as high as it must to clear what it crosses just beyond,
   // and no lower than the road it lands on past a hollow the terrain blurs its end into.
   const fills = onFills(solved)
-  for (const [k, s] of solved.entries()) {
-    const held = ([0, 1] as const).map(i => {
+  const hold = (s: Solved, held: [number | null, number | null]) => {
+    if (held.every(h => h === null)) return
+    s.held = ([0, 1] as const).map(i => held[i] ?? s.held?.[i] ?? null) as [number | null, number | null]
+    s.grounded = s.grounded.map((g, i) => g && held[i] === null) as [boolean, boolean]
+  }
+  for (const [k, s] of solved.entries())
+    hold(s, ([0, 1] as const).map(i => {
       if (!s.grounded[i]) return null
       const landed = s.lands[i]?.height ?? -Infinity
       if (input.raised?.has(key(s.ends[i]))) return Math.max(s.g[i ? s.g.length - 1 : 0], reaching(s, i), landed)
       const fill = fills[k][i]
       return fill === null ? null : Math.max(fill, landed)
-    }) as [number | null, number | null]
-    if (held.every(h => h === null)) continue
-    s.held = held
-    s.grounded = s.grounded.map((g, i) => g && held[i] === null) as [boolean, boolean]
-  }
+    }) as [number | null, number | null])
+  // Once the roadways' ends are known, their sidewalks' follow.
+  for (const s of solved) hold(s, [abreast(s, 0, solved), abreast(s, 1, solved)])
   // Settle the decks against each other: an end resting on another deck takes
   // that deck's height there, and decks side by side are joined at the higher
   // one. Some rounds, so a height carries through a ramp joining a ramp, and a
