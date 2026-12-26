@@ -172,6 +172,17 @@ describe('buildDecks', () => {
     expect(far.heights[0]).toBe(200)
   })
 
+  it('raises no end off a bank the terrain still has', async () => {
+    // Banks 5 m over a road in a cut, and a ramp joining nearly level with the deck.
+    const cut = { async load() {}, at: ([x]: Point) => (x > east(5)[0] && x < east(35)[0] ? 200 : 205) }
+    const [deck] = await buildDecks(input({
+      ways: [way(1, 0, 70)], onGround: new Set([key(east(0)), key(east(70))]),
+      crossed: [15, 50].map(x => ({ kind: 'road' as const, points: [east(x, -30), east(x, 30)] })),
+    }), cut)
+    expect(deck.grounded).toEqual([true, true])
+    expect([deck.heights[0], deck.heights.at(-1)!]).toEqual([205, 205])
+  })
+
   it("ends a sidewalk level with its roadway where the terrain has lost the bank, and leaves another walkway low", async () => {
     // Water under the whole crossing but the roadway's own ends.
     const river = { async load() {}, at: ([x, y]: Point) => ((x < east(3)[0] || x > east(117)[0]) && y > east(0, 7)[1] ? 208 : 200) }
@@ -216,6 +227,9 @@ describe('buildDecks', () => {
     const [high, link] = await build(east(4, 3), east(30, 3))
     expect(high[0]).toBeGreaterThan(204)
     expect(Math.min(...link)).toBeGreaterThan(203)
+    // A long road is no link, and is not lifted with it.
+    const [, road] = await build(east(40, 3), east(180, 70))
+    expect(road[0]).toBeLessThan(203)
   })
 
   it('leaves room for ships over a tidal river mapped by its coast alone, and none over a road as level', async () => {

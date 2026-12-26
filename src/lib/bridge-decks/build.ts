@@ -1194,18 +1194,23 @@ function merged(s: Solved) {
 
 /**
  * Shortest deck whose end may stand on lost fill, how steep the deck may come
- * down to it, how far the terrain must lie below for it to count, and how near
- * another deck's end shares the approach, all in metres.
+ * down to it, how far the terrain must lie below for it to count, how near
+ * another deck's end shares the approach, and how far over a road or track
+ * crossed within `least` the end's terrain lies where its bank still stands,
+ * all in metres.
  */
-const FILL = { least: 60, grade: 0.035, rise: 2, twin: 30 }
+const FILL = { least: 60, grade: 0.035, rise: 2, twin: 30, bank: 3 }
 
 /** Height of an end standing on fill the terrain has lost with the bridge: too low by far for the deck to clear what it crosses. */
 function onFill(s: Solved, end: 0 | 1): number | null {
   const total = s.d[s.d.length - 1]
   if (s.chain.kind === 'path' || total < FILL.least || s.pins.length || Math.abs(s.g[s.g.length - 1] - s.g[0]) > MAX_GRADE * total) return null
   const g = s.g[end ? s.g.length - 1 : 0]
-  const from = Math.max(-Infinity, ...(crossedBy.get(s.chain) ?? []).filter(c => c.kind === 'road' || c.kind === 'rail').map(c =>
-    (c.level ?? heightAt(s.d, s.g, c.at)) + CLEARANCE[c.kind as 'road' | 'rail'] - FILL.grade * (end ? total - c.at : c.at)))
+  const under = (crossedBy.get(s.chain) ?? []).filter(c => c.kind === 'road' || c.kind === 'rail')
+    .map(c => ({ kind: c.kind as 'road' | 'rail', level: c.level ?? heightAt(s.d, s.g, c.at), off: end ? total - c.at : c.at }))
+  // A road well below the end close by: the terrain has the bank, and what lies nearly as high as the end is not passed under.
+  if (under.some(c => c.off < FILL.least && g - c.level > FILL.bank)) return null
+  const from = Math.max(-Infinity, ...under.map(c => c.level + CLEARANCE[c.kind] - FILL.grade * c.off))
   return from - Math.max(g, s.lands[end]?.height ?? -Infinity) > FILL.rise ? from : null
 }
 
@@ -1258,9 +1263,9 @@ function abreast(s: Solved, end: 0 | 1, solved: Solved[]): number | null {
   return best && best.height - own > FILL.rise ? best.height : null
 }
 
-/** Height of a road's grounded end that lies on another roadway raised onto lost fill: a link between carriageways, which rises with them. */
+/** Height of a road's grounded end that lies on another roadway raised onto lost fill: a short link between carriageways, which rises with them. */
 function onRaised(s: Solved, end: 0 | 1, solved: Solved[]): number | null {
-  if (s.chain.kind !== 'road' || !s.grounded[end] || s.pins.length) return null
+  if (s.chain.kind !== 'road' || !s.grounded[end] || s.pins.length || s.d[s.d.length - 1] >= FILL.least) return null
   const p = s.chain.points[end ? s.chain.points.length - 1 : 0]
   const own = Math.max(s.g[end ? s.g.length - 1 : 0], s.lands[end]?.height ?? -Infinity)
   let height = -Infinity
