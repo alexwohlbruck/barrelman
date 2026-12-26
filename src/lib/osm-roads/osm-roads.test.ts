@@ -77,6 +77,12 @@ describe('tag selection', () => {
     expect(roadWayTags(path)).toEqual(Object.entries(path))
   })
 
+  test('keeps how a hatched area is painted', () => {
+    const area = { colour: 'yellow', pattern: 'chevron', road_marking: 'restriction', stroke: 'solid' }
+    expect(roadWayTags(area)).toEqual(Object.entries(area))
+    expect(roadWayTags({ colour: 'red', highway: 'footway' })).toEqual([['highway', 'footway']])
+  })
+
   test('leaves a node with only qualifiers untagged', () => {
     expect(roadNodeTags({ direction: 'forward', source: 'survey' })).toEqual([])
     expect(roadNodeTags({ direction: 'forward', highway: 'stop' })).toEqual([['direction', 'forward'], ['highway', 'stop']])
