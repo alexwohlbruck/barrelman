@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test'
-import { chainsOf, halfWidth } from './generate-road-beds'
+import { metresPerUnit, type Point } from '../src/lib/bridge-mesh/decks'
+import { overhead, type Above } from '../src/lib/road-beds/overhead'
+import { chainsOf, halfWidth, layerNear } from './generate-road-beds'
 
 const way = (id: string, road: string, ...coords: number[][]) => ({ id, road, coords })
 
@@ -41,5 +43,32 @@ describe('halfWidth', () => {
     expect(halfWidth({ highway: 'footway', width: null, lanes: null })).toBe(1.5)
     expect(halfWidth({ highway: 'primary', width: null, lanes: null })).toBeCloseTo(4.3)
     expect(halfWidth({ highway: null, width: null, lanes: null })).toBe(2.2)
+  })
+})
+
+describe('layerNear', () => {
+  const [X, Y] = [0.256, 0.372]
+  const M = 1 / metresPerUnit(Y)
+  const at = (x: number, y: number): Point => [X + x * M, Y + y * M]
+  // A street runs onto a bridge, whose sidewalk has a deck of its own that starts a little earlier.
+  const street = [at(-100, 0), at(0, 0)]
+  const bridge: Above = { layer: 1, half: 4, points: [at(0, 0), at(60, 0)] }
+  const sidewalk: Above = { layer: 1, half: 1.5, points: [at(-3, 6), at(60, 6)] }
+  const under = (above: Above[]) => {
+    const [beneath, near] = [overhead(above, 5), layerNear([street], [bridge], above)]
+    return (x: number) => beneath(at(x, 0), near(at(x, 0), 0))
+  }
+
+  it('does not take a road for one beneath the sidewalk of the bridge it goes onto', () => {
+    const beneath = overhead([bridge, sidewalk], 5)
+    expect(beneath(at(-1, 0), 0)).toBe(true)
+    for (let x = -40; x <= 0; x++) expect(under([bridge, sidewalk])(x)).toBe(false)
+  })
+
+  it('still has it beneath a deck that crosses it, even right before the bridge, and one higher than its bridge', () => {
+    const across = (x: number, layer: number): Above => ({ layer, half: 4, points: [at(x, -50), at(x, 50)] })
+    expect(under([bridge, across(-40, 1)])(-40)).toBe(true)
+    expect(under([bridge, across(-9, 1)])(-9)).toBe(true)
+    expect(under([bridge, across(-5, 2)])(-5)).toBe(true)
   })
 })
