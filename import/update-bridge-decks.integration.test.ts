@@ -16,6 +16,7 @@ import postgres from 'postgres'
 import { readFileSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { terrainHeight } from '../src/lib/bridge-decks/datum'
 import { Dem } from '../src/lib/bridge-decks/dem'
 import { grid, toUnits, type UnitPoint } from '../src/lib/bridge-decks/grid'
 import { DeckConflict, missingTables, rebuildBoxes, rebuildCells } from './bridge-deck-cells'
@@ -145,7 +146,8 @@ run('incremental bridge decks', () => {
       await replay(['node/900'], ['node/900'], `INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type) VALUES ${node}`)
       expect(await queued()).toBe(1)
       expect(await updateDecks(sql, flat(), 100)).toBe(0)
-      expect(await top()).toBeCloseTo(212, 0)
+      // `ele` is above EGM96 and the deck in the terrain's NAVD88, 1.34 m lower here.
+      expect(Math.abs((await top()) - terrainHeight(212, -80.8315, Y))).toBeLessThan(0.05)
     }, 60_000)
 
     test('queues it again when the tag is taken off, and the deck comes back down', async () => {
