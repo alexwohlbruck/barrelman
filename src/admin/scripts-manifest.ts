@@ -432,6 +432,7 @@ export const SCRIPTS: ScriptDef[] = [
           { label: 'Playgrounds and outdoor seating', value: 'play_seating' },
           { label: 'Wind turbines and windmills', value: 'wind_turbines' },
           { label: 'Hydrants, post boxes, flagpoles and bike docks', value: 'street_objects' },
+          { label: 'Masts, chimneys and water towers', value: 'tall_structures' },
           { label: 'Tree rows', value: 'tree_rows' },
           { label: 'Woods', value: 'woods' },
           { label: 'Golf courses', value: 'golf_features' },

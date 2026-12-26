@@ -30,6 +30,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   play_seating: 'VIEW',
   wind_turbines: 'VIEW',
   street_objects: 'VIEW',
+  tall_structures: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -156,6 +157,13 @@ const features: Feature[] = [
   point(-102.5, 32.4, { amenity: 'bicycle_rental', capacity: '19' }),
   point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
   point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
+
+  point(-103.1, 32.4, { man_made: 'mast', 'tower:type': 'communication', 'tower:construction': 'guyed_lattice', height: '175' }),
+  point(-103.2, 32.4, { man_made: 'mast', 'tower:type': 'lighting' }),
+  point(-103.3, 32.4, { man_made: 'tower', 'tower:type': 'communication', 'tower:construction': 'lattice' }),
+  point(-103.4, 32.4, { man_made: 'chimney', height: '60 m' }),
+  point(-103.5, 32.4, { man_made: 'water_tower' }),
+  area(-103.6, 32.4, 0.0001, { man_made: 'water_tower', building: 'yes' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -319,6 +327,17 @@ run('stored tile layers', () => {
       row('post_box', { direction: 270 }),
       row('bike_share', { capacity: 19 }),
       row('flagpole', { height: 12 }),
+    ])
+  })
+
+  test('tall_structures leave out buildings and lamp posts', async () => {
+    const rows = await sql`SELECT kind, height, width, construction FROM tall_structures_live ORDER BY fid`
+    const row = (kind: string, more = {}) => ({ kind, height: null, width: null, construction: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('mast', { height: 175, construction: 'guyed' }),
+      row('mast', { construction: 'lattice' }),
+      row('chimney', { height: 60 }),
+      row('water_tower'),
     ])
   })
 

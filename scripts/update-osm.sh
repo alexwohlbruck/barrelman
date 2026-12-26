@@ -146,7 +146,7 @@ run_incremental() {
 refresh_views() {
   local views=(street_furniture sport_pitches indoor_features fixtures aboriginal_lands campus_labels
                street_trees parking_areas object_lines stairs object_areas tree_rows woods
-               golf_features ski_features sport_tracks coaster_tracks play_seating wind_turbines street_objects)
+               golf_features ski_features sport_tracks coaster_tracks play_seating wind_turbines street_objects tall_structures)
   if [ "${REFRESH_BUILDINGS_3D:-1}" = "1" ]; then
     views=(buildings_3d "${views[@]}")
   else

@@ -656,6 +656,26 @@ postgres:
       buffer: 0
       clip_geom: true
 
+    # Masts, chimneys and water towers that are no buildings, from
+    # `tall_structures` (see import/create-detail-views.sql).
+    tall_structures:
+      schema: public
+      table: tall_structures
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 10
+      maxzoom: 14
+      properties:
+        id: id
+        kind: kind
+        height: height
+        width: width
+        construction: construction
+      buffer: 0
+      clip_geom: true
+
     # Golf course surfaces, hole lines, hole numbers and pins, from
     # `golf_features` (see import/create-detail-views.sql).
     golf_features:

@@ -1080,6 +1080,30 @@ LEFT JOIN LATERAL (
 ) near ON true;
 SELECT ensure_stored_layer('street_objects', 'v1');
 
+-- What rises above its surroundings without being mapped as a building, which
+-- buildings_3d draws. Lamp posts mapped as lighting masts are no higher than
+-- a house and are left out.
+DROP VIEW IF EXISTS tall_structures_live;
+CREATE VIEW tall_structures_live AS
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       id,
+       CASE WHEN geom_type = 'point' THEN geom ELSE ST_PointOnSurface(geom) END as geom,
+       CASE WHEN tags->>'man_made' IN ('chimney', 'water_tower') THEN tags->>'man_made' ELSE 'mast' END as kind,
+       osm_metres(tags->>'height') as height,
+       CASE WHEN geom_type = 'area' THEN (2 * sqrt(ST_Area(geom::geography) / pi()))::real END as width,
+       CASE
+         WHEN tags->>'tower:construction' LIKE 'guyed%' THEN 'guyed'
+         WHEN tags->>'tower:construction' IN ('lattice', 'monopole') THEN tags->>'tower:construction'
+       END as construction
+FROM geo_places
+WHERE geom_type IN ('point', 'area')
+  AND (tags->>'man_made' IN ('mast', 'chimney', 'water_tower', 'communications_tower')
+       OR (tags->>'man_made' = 'tower' AND tags->>'tower:type' = 'communication'))
+  AND COALESCE(tags->>'building', 'no') = 'no' AND NOT tags ? 'building:part'
+  AND COALESCE(tags->>'tower:type', 'communication') = 'communication'
+  AND COALESCE(tags->>'location', '') NOT IN ('roof', 'rooftop', 'indoor');
+SELECT ensure_stored_layer('tall_structures', 'v1');
+
 -- Materials worth a colour of their own. A fixed list, so free text does not
 -- fill a tile's dictionary.
 CREATE OR REPLACE FUNCTION building_material(value text) RETURNS text
