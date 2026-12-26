@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { landmarkRow, landmarkSources, type LandmarkAsset, type LandmarkSource } from './landmark-import.service'
+import {
+  FETCH_ATTEMPTS, landmarkRow, landmarkSources, MAX_RETRY_AFTER_MS, readSource, type LandmarkAsset, type LandmarkSource,
+} from './landmark-import.service'
 import { landmarkSourcePriority } from './landmarks.service'
 
 const sha = (c: string) => c.repeat(64)
@@ -168,5 +170,66 @@ describe('landmarkSourcePriority', () => {
   it('reads the retired `catalog` as our dataset', () => {
     process.env.LANDMARK_SOURCE_PRIORITY = 'catalog,openlandmarks'
     expect(landmarkSourcePriority()).toEqual(['barrelman', 'openlandmarks'])
+  })
+})
+
+describe('readSource', () => {
+  const realFetch = globalThis.fetch
+  afterEach(() => { globalThis.fetch = realFetch })
+
+  /** Answers in turn, repeating the last, and reads one file while noting each pause instead of taking it. */
+  const read = async (...answers: (() => Response)[]) => {
+    let calls = 0
+    const pauses: number[] = []
+    globalThis.fetch = (async () => answers[Math.min(calls++, answers.length - 1)]()) as unknown as typeof fetch
+    const got = await readSource('https://example.org', '/a.glb.gz', 1000, async (ms) => { pauses.push(ms) })
+      .then((bytes) => new TextDecoder().decode(bytes), (err: Error) => err)
+    return { got, calls, pauses }
+  }
+  const ok = () => new Response('model')
+  const status = (code: number, retryAfter?: string) => () =>
+    new Response('no', { status: code, headers: retryAfter ? { 'retry-after': retryAfter } : {} })
+  const dropped = () => { throw new TypeError('connection closed') }
+  const cutShort = () => new Response(new ReadableStream({ start: (c) => c.error(new Error('cut short')) }))
+
+  it('tries again after a 503, a dropped connection and a body cut short', async () => {
+    const { got, calls } = await read(status(503), dropped, cutShort, ok)
+    expect(got).toBe('model')
+    expect(calls).toBe(4)
+  })
+
+  it('pauses longer each time, then gives up naming the file and the reason', async () => {
+    const { got, calls, pauses } = await read(status(503))
+    expect((got as Error).message).toBe(`https://example.org/a.glb.gz: HTTP 503, after ${FETCH_ATTEMPTS} tries`)
+    expect(calls).toBe(FETCH_ATTEMPTS)
+    expect(pauses).toHaveLength(FETCH_ATTEMPTS - 1)
+    pauses.forEach((ms, i) => {
+      expect(ms).toBeGreaterThanOrEqual(1000 * 2 ** i)
+      expect(ms).toBeLessThanOrEqual(1500 * 2 ** i)
+    })
+  })
+
+  it('waits as long as Retry-After asks, in seconds or until a date', async () => {
+    expect((await read(status(429, '30'), ok)).pauses).toEqual([30_000])
+    const { pauses } = await read(status(503, new Date(Date.now() + 60_000).toUTCString()), ok)
+    expect(pauses[0]).toBeGreaterThan(55_000)
+    expect(pauses[0]).toBeLessThanOrEqual(60_000)
+  })
+
+  it('does not shorten its own pause for a Retry-After of 0, or trip over an unreadable one', async () => {
+    expect((await read(status(503, '0'), ok)).pauses[0]).toBeGreaterThanOrEqual(1000)
+    expect((await read(status(503, 'soon'), ok)).got).toBe('model')
+  })
+
+  it('leaves a longer wait to the next import', async () => {
+    const { got, calls } = await read(status(503, String(MAX_RETRY_AFTER_MS / 1000 + 1)), ok)
+    expect((got as Error).message).toContain('asked to wait 121 s')
+    expect(calls).toBe(1)
+  })
+
+  it('does not repeat a request that was refused', async () => {
+    const { got, calls } = await read(status(404), ok)
+    expect((got as Error).message).toBe('https://example.org/a.glb.gz: HTTP 404')
+    expect(calls).toBe(1)
   })
 })
