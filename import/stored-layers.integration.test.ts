@@ -169,7 +169,7 @@ const features: Feature[] = [
   area(-104.1, 32.4, 0.002, { power: 'substation', substation: 'transmission', voltage: '230000; 100000', barrier: 'fence' }),
   point(-104.099, 32.401, { power: 'transformer', voltage: '230000' }),
   line(-104.0995, 32.4005, { power: 'portal' }),
-  line(-104.1021, 32.401, { highway: 'service' }),
+  line(-104.102, 32.401, { highway: 'service' }),
   point(-104.2, 32.4, { power: 'transformer' }),
   area(-104.3, 32.4, 0.0001, { power: 'substation', building: 'yes' }),
   area(-104.4, 32.4, 0.0001, { power: 'substation', location: 'underground' }),
