@@ -48,6 +48,7 @@ import { dbRouteStructureSource, getRouteStructures, type RouteStructureSource }
 import { envNumber } from '../config/env'
 import { graphHopperTimeoutMs, graphHopperUrl, isTimeoutError } from '../lib/graphhopper'
 import type { Crowded } from '../lib/area-paths/crowded'
+import { followsAsWell, withoutDetours } from '../lib/plaza-detours'
 import { createSlots, type Slots } from '../lib/slots'
 import { crowdedNear } from './area-spaces.service'
 
@@ -402,7 +403,7 @@ async function matchPiece(
 }
 
 /** waypoints are [lon, lat]. */
-function routePiece(fetchFn: FetchFn, details: string[], profile: string, waypoints: number[][], snapPrevention?: string[]) {
+function routePiece(fetchFn: FetchFn, details: string[], profile: string, waypoints: number[][], snapPrevention?: string[], timeoutMs?: number) {
   return callGraphHopper(fetchFn, `${graphHopperUrl()}/route`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -415,7 +416,31 @@ function routePiece(fetchFn: FetchFn, details: string[], profile: string, waypoi
       details,
       ...(snapPrevention?.length ? { snap_preventions: snapPrevention } : {}),
     }),
-  })
+  }, timeoutMs)
+}
+
+/**
+ * Routes across a plaza through a trace's points. Where one of them sends the
+ * route the long way round, it is routed once more without the points to blame,
+ * and that is taken if it is shorter and follows the trace no worse. The second
+ * attempt only gets the time left until `deadline`.
+ */
+async function routePlaza(
+  fetchFn: FetchFn, details: string[], req: ResolvedMatchRequest, waypoints: number[][], trace: number[][], deadline: number,
+): Promise<PieceGeometry> {
+  const route = async (through: number[][], timeoutMs?: number) => {
+    const { details: { leg_distance: legs = [], ...rest }, ...piece } =
+      await routePiece(fetchFn, [...details, 'leg_distance'], req.profile, through, req.snapPrevention, timeoutMs)
+    return { piece: { ...piece, details: rest }, legs: legs.map((leg) => leg[2] as number) }
+  }
+  const { piece: first, legs } = await route(waypoints)
+  const fewer = withoutDetours(waypoints, legs, FALLBACK_MIN_SPACING_METERS)
+  const left = deadline - Date.now()
+  if (!fewer || left <= 0) return first
+  const second = await route(fewer, Math.min(left, graphHopperTimeoutMs())).catch(() => null)
+  const better = second && second.piece.distance < first.distance && second.piece.coordinates.length > 1 &&
+    followsAsWell(trace, first.coordinates, second.piece.coordinates, 2 * Math.SQRT2 * req.gpsAccuracy)
+  return better ? second.piece : first
 }
 
 /** Thin a dense run for routing: endpoints kept, interior points at least `spacing` apart. */
@@ -624,8 +649,9 @@ export async function matchTrace(
     if (before?.length) waypoints[0] = before[before.length - 1].slice(0, 2)
     if (after?.length) waypoints[waypoints.length - 1] = after[0].slice(0, 2)
     results[i] = {
-      ...(await routePiece(fetchFn, detailKeys, profile, waypoints, req.snapPrevention)),
-      ...(piece.plaza && { fallback: 'plaza' as const }),
+      ...(piece.plaza
+        ? { ...(await routePlaza(fetchFn, detailKeys, req, waypoints, slice.map((p) => [p.lon, p.lat]), deadline)), fallback: 'plaza' as const }
+        : await routePiece(fetchFn, detailKeys, profile, waypoints, req.snapPrevention)),
     }
   })
 
