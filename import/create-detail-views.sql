@@ -911,6 +911,167 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT NULLIF(regexp_replace(lower(trim(split_part(value, ';', 1))), '[ _-]+', '_', 'g'), '')
 $$;
 
+-- Airfields: what the ground of an airport is paved and painted with. The
+-- basemap's `aeroway` layer has only a class and a ref, so a client can neither
+-- size a strip nor tell asphalt from grass. `kind` says how to draw a feature:
+--
+--  - areas: `runway`, `taxiway`, `apron`, `helipad` and `stopway` (blast pads
+--    and overruns too), the true shape where it is mapped;
+--  - lines: `runway`, `taxiway`, `taxilane`, `stopway`, `displaced` (the part of
+--    a runway before its displaced threshold, running toward it), `stand` (the
+--    lead-in line of a parking position) and `hold`.
+--
+-- `surface` is the tag, `width` metres. A `runway` line is the whole strip
+-- between its thresholds, joined where it is mapped in pieces, and
+-- `a_lon`/`a_lat`/`b_lon`/`b_lat` are its two ends: markings are laid out from
+-- the threshold, which is in another tile for most of them. `a_ref` and `b_ref`
+-- are the numbers painted there and `length` its metres. All of these are left
+-- out for a strip that is not straight, and the numbers where the ref names no
+-- two directions.
+--
+-- A `hold` is the line painted across a taxiway, with the runway on its left:
+-- the way as mapped, or for a node a line as wide as its taxiway. `hold` says
+-- which: `runway`, `ils` or `intermediate`.
+
+-- Widths are tagged in metres, but imports left feet without a unit: no runway
+-- is over 65 m wide except by that mistake.
+CREATE OR REPLACE FUNCTION airfield_width(value text) RETURNS real
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE WHEN w BETWEEN 3 AND 65 THEN w WHEN w > 65 AND w <= 330 THEN round((w * 0.3048)::numeric, 1) END::real
+  FROM (SELECT osm_metres(value) AS w) v
+$$;
+
+-- One of a runway's two names, as it is painted: American runways drop the zero
+-- of `04L`, which their tags often keep. The box leaves out all of Canada, which
+-- does not, and with it the northern edge of the United States.
+CREATE OR REPLACE FUNCTION airfield_number(value text, at geometry) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN n !~ '^(0?[1-9]|[12][0-9]|3[0-6])[LCRWGSTU]?$' THEN NULL
+    WHEN at && ST_MakeEnvelope(-125, 24.5, -66.9, 41.6, 4326) OR at && ST_MakeEnvelope(-124.8, 41.6, -95.2, 48.9, 4326)
+      THEN ltrim(n, '0')
+    ELSE n END
+  FROM (SELECT upper(trim(value)) AS n) v
+$$;
+
+DROP VIEW IF EXISTS airfields_live;
+CREATE VIEW airfields_live AS
+WITH strips AS MATERIALIZED (
+  SELECT osm_id, geom, NULLIF(trim(tags->>'ref'), '') AS ref,
+         osm_word(tags->>'surface') AS surface, airfield_width(tags->>'width') AS width,
+         CASE WHEN tags->>'aeroway' = 'stopway' OR tags->>'runway' IN ('stopway', 'blast_pad', 'overrun') THEN 'stopway'
+              -- The tag is also put on whole runways that have such a threshold.
+              WHEN tags->>'runway' = 'displaced_threshold' AND ST_Length(geom::geography) < 1000 THEN 'displaced'
+              ELSE 'runway' END AS kind
+  FROM geo_places
+  WHERE geom_type = 'line' AND tags->>'aeroway' IN ('runway', 'stopway')
+),
+joined AS (
+  SELECT min(osm_id) AS osm_id, ref, mode() WITHIN GROUP (ORDER BY surface) AS surface, max(width) AS width,
+         (ST_Dump(ST_LineMerge(ST_Collect(geom)))).geom AS geom
+  FROM (SELECT *, CASE WHEN ref IS NULL THEN osm_id
+                       ELSE -ST_ClusterDBSCAN(geom, 0, 1) OVER (PARTITION BY ref) END AS part
+        FROM strips WHERE kind = 'runway') s
+  GROUP BY ref, part
+),
+runways AS MATERIALIZED (
+  SELECT j.osm_id, j.ref, j.surface, j.geom, e.a, e.b, e.length,
+         -- A rectangle's width from its area and outline.
+         COALESCE(j.width, (
+           SELECT round(((o.half - sqrt(greatest(o.half * o.half - 4 * o.area, 0))) / 2)::numeric, 1)::real
+           FROM (SELECT p.area_m2 AS area, ST_Perimeter(p.geom::geography) / 2 AS half
+                 FROM geo_places p
+                 WHERE p.geom_type = 'area' AND p.tags->>'aeroway' = 'runway'
+                   AND ST_Contains(p.geom, ST_LineInterpolatePoint(j.geom, 0.5))
+                 ORDER BY p.area_m2 LIMIT 1) o
+           WHERE o.half * o.half > 8 * o.area)) AS width,
+         ST_DistanceSphere(e.a, e.b) > 0.995 * e.length AS straight
+  FROM joined j,
+       LATERAL (SELECT ST_StartPoint(j.geom) AS a, ST_EndPoint(j.geom) AS b,
+                       ST_LengthSpheroid(j.geom, 'SPHEROID["WGS 84",6378137,298.257223563]') AS length) e
+),
+named AS (
+  SELECT r.*, airfield_number(split_part(ref, '/', 1), a) AS one, airfield_number(split_part(ref, '/', 2), a) AS two,
+         -- Whether the first number is the one read on the way from a to b.
+         cos(radians(NULLIF(substring(ref from '^\s*([0-9]{1,2})'), '')::int * 10) - ST_Azimuth(a::geography, b::geography)) > 0 AS onward
+  FROM runways r
+),
+-- What a mark or a pad lies next to is looked up in geo_places, by its index.
+marks AS MATERIALIZED (
+  SELECT osm_type, osm_id, geom, COALESCE(lower(tags->>'holding_position:type'), 'runway') AS hold
+  FROM geo_places
+  WHERE tags->>'aeroway' = 'holding_position' AND geom_type IN ('line', 'point')
+),
+holds AS (
+  SELECT osm_type, osm_id, hold, geom FROM marks WHERE GeometryType(geom) = 'LINESTRING'
+  UNION ALL
+  SELECT m.osm_type, m.osm_id, m.hold,
+         ST_MakeLine(ST_Project(m.geom::geography, t.half, t.along + pi() / 2)::geometry,
+                     ST_Project(m.geom::geography, t.half, t.along - pi() / 2)::geometry)
+  FROM marks m, LATERAL (
+    SELECT COALESCE(airfield_width(n.tags->>'width'), CASE n.tags->>'aeroway' WHEN 'taxiway' THEN 18 ELSE 15 END) / 2.0 AS half,
+           ST_Azimuth(ST_LineInterpolatePoint(n.geom, greatest(n.at - n.step, 0))::geography,
+                      ST_LineInterpolatePoint(n.geom, least(n.at + n.step, 1))::geography) AS along
+    FROM (SELECT w.tags, w.geom, ST_LineLocatePoint(w.geom, m.geom) AS at,
+                 least(2 / greatest(ST_Length(w.geom::geography), 1), 1) AS step
+          FROM geo_places w
+          WHERE w.geom_type = 'line' AND w.tags->>'aeroway' IN ('taxiway', 'taxilane') AND ST_DWithin(w.geom, m.geom, 0.00001)
+          ORDER BY w.geom <-> m.geom, w.osm_id LIMIT 1) n) t
+  WHERE GeometryType(m.geom) = 'POINT' AND t.along IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM geo_places l
+                    WHERE l.geom_type = 'line' AND l.tags->>'aeroway' = 'holding_position'
+                      AND ST_DWithin(l.geom, m.geom, 0.00005))
+)
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS fid, geom,
+       CASE WHEN tags->>'runway' IN ('stopway', 'blast_pad', 'overrun') THEN 'stopway'
+            WHEN tags->>'aeroway' = 'taxilane' THEN 'taxiway' ELSE tags->>'aeroway' END AS kind,
+       NULLIF(trim(tags->>'ref'), '') AS ref, osm_word(tags->>'surface') AS surface, NULL::real AS width,
+       NULL::text AS hold, NULL::real AS length, NULL::text AS a_ref, NULL::text AS b_ref,
+       NULL::float8 AS a_lon, NULL::float8 AS a_lat, NULL::float8 AS b_lon, NULL::float8 AS b_lat
+FROM geo_places
+WHERE geom_type = 'area' AND tags->>'aeroway' IN ('runway', 'taxiway', 'taxilane', 'apron', 'helipad', 'stopway')
+UNION ALL
+SELECT osm_id * 4 + 1, geom, 'runway', ref, surface, width, NULL,
+       CASE WHEN straight THEN round(length::numeric, 1) END::real,
+       CASE WHEN straight AND one IS NOT NULL AND two IS NOT NULL THEN CASE WHEN onward THEN one ELSE two END END,
+       CASE WHEN straight AND one IS NOT NULL AND two IS NOT NULL THEN CASE WHEN onward THEN two ELSE one END END,
+       CASE WHEN straight THEN ST_X(a) END, CASE WHEN straight THEN ST_Y(a) END,
+       CASE WHEN straight THEN ST_X(b) END, CASE WHEN straight THEN ST_Y(b) END
+FROM named
+UNION ALL
+-- Before a displaced threshold and past the end: as wide as the runway there,
+-- and running toward it.
+SELECT s.osm_id * 4 + 1, CASE WHEN ST_DWithin(ST_StartPoint(s.geom), r.geom, 0.000001) THEN ST_Reverse(s.geom) ELSE s.geom END,
+       s.kind, s.ref, COALESCE(s.surface, r.surface), COALESCE(s.width, r.width),
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM strips s LEFT JOIN LATERAL (
+  SELECT n.geom, osm_word(n.tags->>'surface') AS surface, airfield_width(n.tags->>'width') AS width
+  FROM geo_places n
+  WHERE n.geom_type = 'line' AND n.tags->>'aeroway' = 'runway' AND n.osm_id <> s.osm_id
+    AND ST_DWithin(n.geom, s.geom, 0.000001)
+  -- A pad past a displaced threshold touches both; the runway is the longer.
+  ORDER BY ST_Length(n.geom) DESC, n.osm_id LIMIT 1) r ON true
+WHERE s.kind <> 'runway'
+UNION ALL
+SELECT osm_id * 4 + 1, geom, tags->>'aeroway', NULLIF(trim(tags->>'ref'), ''), osm_word(tags->>'surface'),
+       airfield_width(tags->>'width'), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM geo_places WHERE geom_type = 'line' AND tags->>'aeroway' IN ('taxiway', 'taxilane')
+UNION ALL
+SELECT osm_id * 4 + 1, geom, 'stand', NULLIF(trim(tags->>'ref'), ''), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM geo_places WHERE geom_type = 'line' AND tags->>'aeroway' = 'parking_position'
+UNION ALL
+SELECT h.osm_id * 4 + CASE h.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END,
+       CASE WHEN r.left_of THEN h.geom ELSE ST_Reverse(h.geom) END,
+       'hold', NULL, NULL, NULL, h.hold, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM holds h, LATERAL (
+  SELECT (ST_X(e) - ST_X(s)) * (ST_Y(p) - ST_Y(s)) - (ST_Y(e) - ST_Y(s)) * (ST_X(p) - ST_X(s)) > 0 AS left_of
+  FROM (SELECT ST_StartPoint(h.geom) AS s, ST_EndPoint(h.geom) AS e, ST_ClosestPoint(n.geom, h.geom) AS p
+        FROM geo_places n
+        WHERE n.geom_type = 'line' AND n.tags->>'aeroway' = 'runway' AND ST_DWithin(n.geom, h.geom, 0.03)
+        ORDER BY n.geom <-> h.geom, n.osm_id LIMIT 1) c) r
+WHERE h.hold IN ('runway', 'ils', 'intermediate');
+SELECT ensure_stored_layer('airfields', 'v1');
+
 -- `roof:shape` as one of the values the Simple 3D Buildings scheme documents,
 -- misspellings and other names in use included. NULL for flat roofs and for
 -- what names no shape (`many`).

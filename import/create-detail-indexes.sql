@@ -133,6 +133,11 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_track_oval_idx
   WHERE geom_type = 'area' AND tags->>'leisure' = 'track'
     AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom);
 
+-- airfields: a few hundred thousand shapes, read whole at a refresh.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_airfield_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE tags->>'aeroway' IN ('runway', 'taxiway', 'taxilane', 'apron', 'helipad', 'stopway', 'holding_position', 'parking_position');
+
 -- indoor_features (create-indoor-views.sql) starts from these: a few hundred
 -- thousand shapes of tens of millions, so its refresh is not a full scan.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_indoor_geom_idx ON geo_places USING GIST (geom)
