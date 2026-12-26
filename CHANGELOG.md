@@ -10,6 +10,18 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.95] - 2026-12-25
+
+### Fixed
+
+* `POST /match` no longer takes the long way round in a plaza. A recorded point a few metres off could snap to a neighbouring path with no link to the right one, and the route went there and back: a 376 m walk beside the Brooklyn Bridge came back as 1,468 m, now 385 m. Such a stretch is routed again without the points to blame, and the shorter route is taken if it follows the trace no worse.
+
+## [0.10.94] - 2026-12-25
+
+### Added
+
+* **Routes know their bridges and tunnels.** Each path of `/route` and `/match` carries `structures`: the bridges, tunnels and covered ways along it, with their OSM ways and layer, the bridge deck the path rides, and a height profile in metres above sea level and above the ground, taken from the same decks `/tiles/osm_roads` sends. A map can so lay a route on a bridge instead of under it. A height that is not known is left out, never 0. The third coordinate of a path's points is still the ground, and nothing else in the answer changes. `/match` also gives `osm_way_id` and `country` details, and `osmWayId` on its edge segments, where the graph has them, as `/route` does.
+
 ### Fixed
 
 * **A bridge's surveyed height runs out along the ramps and viaducts joined to it.** They keep the heights they have without the survey, and its correction fades along them, at most 10% steep. Before, a survey made walls of short ramps, pulled long viaducts straight, and let a deck drop to the terrain within a few metres of its end. Where a survey stands high over the road a deck ends at, the deck now leaves it and comes down to that road by itself, at most 10% steep; a railway bridge keeps its survey to its end. Where the terrain is at the surveyed height within 60 m past the end, as on a hillside, the survey is kept and the end is no longer `grounded`. No deck gets a sharp bend from a survey: it leaves the last surveyed point in a curve, and where the points of a survey disagree it runs between them.
