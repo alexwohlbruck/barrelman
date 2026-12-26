@@ -323,7 +323,7 @@ export function ensureLandmarksSchema(): Promise<void> {
     // Where the landmark goes below the ground, and the model to draw while a
     // client leaves that ground out.
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS opening text`
-    await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS below_model_id text REFERENCES landmark_models(id)`
+    await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS below_model_id text REFERENCES landmark_models(id) ON DELETE SET NULL`
     // The landmark's id in its source, when that differs from ours.
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS source_id text`
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true`
@@ -349,6 +349,8 @@ export function ensureLandmarksSchema(): Promise<void> {
         landmarks   integer NOT NULL DEFAULT 0,
         imported_at timestamptz NOT NULL DEFAULT now()
       )`
+    // The release again, with how much of one the server read: `readMark`.
+    await sql`ALTER TABLE landmark_sources ADD COLUMN IF NOT EXISTS read_mark text`
   })()
   return schemaReady
 }

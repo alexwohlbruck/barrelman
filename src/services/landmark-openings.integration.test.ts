@@ -12,6 +12,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import postgres from 'postgres'
+import { readLayer } from '../lib/line-elevation/mvt'
 
 const DATABASE_URL = process.env.BARRELMAN_INTEGRATION_TESTS ? process.env.DATABASE_URL : undefined
 const TABLES = 'landmark_roadways, landmarks, landmark_models, landmark_sources'
@@ -53,7 +54,8 @@ async function publish(release: string, open: boolean) {
   await Bun.write(join(dir, 'catalogue.json'), JSON.stringify({ assets: '/assets.json' }))
   await Bun.write(join(dir, 'assets.json'), JSON.stringify({ assets: [asset] }))
   const { importLandmarks } = await import('./landmark-import.service')
-  await importLandmarks()
+  const { sources } = await importLandmarks()
+  return sources.find((s) => s.landmarks || s.unchanged)?.unchanged
 }
 
 const ENV = ['OPEN_LANDMARKS_URL', 'BARRELMAN_LANDMARKS_URL', 'LANDMARKS_CACHE_DIR'] as const
@@ -78,6 +80,7 @@ const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]))
   test('reach the tile with a model that is served, and go again with the release', async () => {
     const { landmarkTile, modelPath, refreshModelFiles } = await import('./landmarks.service')
     const tile = async () => Buffer.from(await landmarkTile(z, x, y)).toString('latin1')
+    const properties = async () => readLayer(new Uint8Array(await landmarkTile(z, x, y)), 'landmarks')!.features[0].properties
 
     await publish('1', true)
     const open = await tile()
@@ -85,11 +88,25 @@ const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]))
     expect(open).toContain('-5 -5 5 -5 5 5')
     const file = open.match(/pool-below\.[0-9a-f]{12}\.glb/)?.[0]
     expect(file).toBeDefined()
+    const { opening, below, ...rest } = await properties()
+    expect([opening, below]).toEqual(['-5 -5 5 -5 5 5', file!])
     await refreshModelFiles()
     expect(await modelPath(file!)).toStartWith(dir)
     // The tile's height is still the model's own, not the depth of the pit.
     const [row] = await client!`SELECT m.height_m, l.below_model_id FROM landmarks l JOIN landmark_models m ON m.id = l.model_id`
     expect(row).toMatchObject({ height_m: 1, below_model_id: 'pool-below' })
+
+    // The same release is left alone, unless a server that knew no openings
+    // was the last to take one in.
+    expect(await publish('1', true)).toBe(true)
+    await client!`UPDATE landmark_sources SET read_mark = NULL`
+    await client!`UPDATE landmarks SET opening = NULL, below_model_id = NULL`
+    expect(await publish('1', true)).toBe(false)
+    expect(await tile()).toContain('opening')
+
+    // Such a server can also drop the model below, not knowing it is in use.
+    await client!`DELETE FROM landmark_models WHERE id = 'pool-below'`
+    expect((await client!`SELECT below_model_id FROM landmarks`)[0].below_model_id).toBeNull()
 
     await publish('2', false)
     const closed = await tile()
@@ -97,6 +114,8 @@ const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]))
     // ST_AsMVT names every column in the layer's keys, so it is the values that must be gone.
     expect(closed).not.toContain('-5 -5 5 -5 5 5')
     expect(closed).not.toContain('pool-below')
+    // All else is the same either way, for clients that know neither.
+    expect(await properties()).toEqual(rest)
     expect((await client!`SELECT id FROM landmark_models`).map((m) => m.id)).toEqual(['pool-low'])
   })
 })

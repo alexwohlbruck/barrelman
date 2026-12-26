@@ -469,6 +469,16 @@ async function clearSource(id: string): Promise<number> {
   })
 }
 
+/** Raise by one when the import takes more from a release than before. */
+const READS = 2
+
+/**
+ * What is noted of a release once it is in. A server that reads more of it
+ * than the one before, or one an older server has written after, takes the
+ * same release in once more.
+ */
+const readMark = (release: string | null) => `${READS}:${release ?? ''}`
+
 /** Bring one source's rows in line with its current release. */
 async function importSource(source: LandmarkSource, { force, full, log }: Mode): Promise<SourceResult> {
   const result: SourceResult = {
@@ -486,8 +496,9 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
 
   const pointer = await getJson<{ release: string | null; catalogue: string | null }>(base, `/api/v1/${source.channel}.json`)
   result.release = pointer.release
-  const [state] = await sql<{ release: string | null }[]>`SELECT release FROM landmark_sources WHERE source = ${source.id}`
-  if (!force && state && state.release === pointer.release) {
+  const [state] = await sql<{ release: string | null; read_mark: string | null }[]>`
+    SELECT release, read_mark FROM landmark_sources WHERE source = ${source.id}`
+  if (!force && state && state.release === pointer.release && state.read_mark === readMark(pointer.release)) {
     const models = await sql<{ path: string | null; sha256: string }[]>`
       SELECT path, sha256 FROM landmark_models WHERE origin = ${source.id}`
     if (await landmarkCacheAvailable(models, cacheDir)) {
@@ -595,9 +606,10 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
       WHERE origin = ${source.id} AND NOT (id = ANY(${[...models.keys()]}))
         AND NOT EXISTS (SELECT 1 FROM landmarks l WHERE m.id IN (l.model_id, l.detail_model_id, l.below_model_id))`
     await tx`
-      INSERT INTO landmark_sources (source, release, landmarks, imported_at)
-      VALUES (${source.id}, ${pointer.release}, ${rows.length}, now())
-      ON CONFLICT (source) DO UPDATE SET release = EXCLUDED.release, landmarks = EXCLUDED.landmarks, imported_at = now()`
+      INSERT INTO landmark_sources (source, release, read_mark, landmarks, imported_at)
+      VALUES (${source.id}, ${pointer.release}, ${readMark(pointer.release)}, ${rows.length}, now())
+      ON CONFLICT (source) DO UPDATE SET
+        release = EXCLUDED.release, read_mark = EXCLUDED.read_mark, landmarks = EXCLUDED.landmarks, imported_at = now()`
   })
   result.landmarks = rows.length
   return result
