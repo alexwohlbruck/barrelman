@@ -972,6 +972,14 @@ $$;
 -- out for a strip that is not straight, and the numbers where the ref names no
 -- two directions.
 --
+-- `crossings` lists the paved runways that cross or touch a runway, as numbers
+-- apart by spaces and runways apart by `;`: both ends of the middle line of the
+-- other, each as metres from `a` toward `b` and metres to the right of that
+-- way, then its width, and 1 where this runway gives way. Where two cross, the
+-- marks of one run through and those of the other are interrupted. The order is
+-- that of the approaches, which OSM does not tell: the longer one goes through,
+-- then the wider.
+--
 -- A `hold` is the line painted across a taxiway, with the runway on its left:
 -- the way as mapped, or for a node a line as wide as its taxiway. `hold` says
 -- which: `runway`, `ils` or `intermediate`.
@@ -1039,6 +1047,42 @@ named AS (
          cos(radians(NULLIF(substring(ref from '^\s*([0-9]{1,2})'), '')::int * 10) - ST_Azimuth(a::geography, b::geography)) > 0 AS onward
   FROM runways r
 ),
+-- Paved ones, in metres of the map: it keeps angles, so what is measured along a
+-- runway is a share of its length. What does not say is paved if it is one of a
+-- pair.
+paved AS MATERIALIZED (
+  SELECT osm_id, ST_Transform(a, 3857) AS a, ST_Transform(b, 3857) AS b, round(length::numeric, 1) AS length,
+         COALESCE(width, CASE WHEN ref ~ '[LRC]$' THEN 45 ELSE 30 END) AS width, ST_Envelope(geom) AS box
+  FROM runways
+  WHERE straight AND length BETWEEN 100 AND 10000
+    AND CASE WHEN surface IN ('asphalt', 'concrete', 'paved', 'concrete:plates', 'bitumen', 'tarmac', 'metal') THEN true
+             WHEN surface IN ('grass', 'turf', 'grass_paver', 'gravel', 'fine_gravel', 'dirt', 'earth', 'ground', 'sand',
+                              'unpaved', 'compacted', 'clay', 'mud', 'pebblestone', 'rock', 'snow', 'ice', 'water') THEN false
+             ELSE COALESCE(ref ~ '[LRC]$', false) END
+),
+-- Candidates share a cell of a tenth of a degree, so that no runway is held
+-- against every other in the world.
+cells AS (
+  SELECT osm_id, x, y
+  FROM paved, generate_series(floor(ST_XMin(box) * 10 - 0.01)::int, floor(ST_XMax(box) * 10 + 0.01)::int) x,
+       generate_series(floor(ST_YMin(box) * 10 - 0.01)::int, floor(ST_YMax(box) * 10 + 0.01)::int) y
+),
+crossed AS (
+  SELECT m.osm_id, string_agg(concat_ws(' ', round(f.s1::numeric, 1), round(f.t1::numeric, 1), round(f.s2::numeric, 1),
+                                        round(f.t2::numeric, 1), round(o.width::numeric, 1),
+                                        CASE WHEN (o.length, o.width, o.osm_id) > (m.length, m.width, m.osm_id) THEN 1 ELSE 0 END),
+                              ';' ORDER BY o.osm_id) AS crossings
+  FROM (SELECT DISTINCT c.osm_id AS one, d.osm_id AS other FROM cells c JOIN cells d USING (x, y) WHERE c.osm_id <> d.osm_id) p
+  JOIN paved m ON m.osm_id = p.one
+  JOIN paved o ON o.osm_id = p.other,
+  LATERAL (SELECT (ST_X(m.b) - ST_X(m.a)) / m.length::float8 AS ux, (ST_Y(m.b) - ST_Y(m.a)) / m.length::float8 AS uy) u,
+  LATERAL (SELECT u.ux * u.ux + u.uy * u.uy AS size, ST_X(o.a) - ST_X(m.a) AS x1, ST_Y(o.a) - ST_Y(m.a) AS y1,
+                  ST_X(o.b) - ST_X(m.a) AS x2, ST_Y(o.b) - ST_Y(m.a) AS y2) d,
+  LATERAL (SELECT (d.x1 * u.ux + d.y1 * u.uy) / d.size AS s1, (d.x1 * u.uy - d.y1 * u.ux) / d.size AS t1,
+                  (d.x2 * u.ux + d.y2 * u.uy) / d.size AS s2, (d.x2 * u.uy - d.y2 * u.ux) / d.size AS t2) f
+  WHERE ST_DWithin(ST_MakeLine(m.a, m.b), ST_MakeLine(o.a, o.b), (m.width + o.width) / 2 * sqrt(d.size))
+  GROUP BY m.osm_id
+),
 -- What a mark or a pad lies next to is looked up in geo_places, by its index.
 marks AS MATERIALIZED (
   SELECT osm_type, osm_id, geom, COALESCE(lower(tags->>'holding_position:type'), 'runway') AS hold
@@ -1070,7 +1114,7 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) A
             WHEN tags->>'aeroway' = 'taxilane' THEN 'taxiway' ELSE tags->>'aeroway' END AS kind,
        NULLIF(trim(tags->>'ref'), '') AS ref, osm_word(tags->>'surface') AS surface, NULL::real AS width,
        NULL::text AS hold, NULL::real AS length, NULL::text AS a_ref, NULL::text AS b_ref,
-       NULL::float8 AS a_lon, NULL::float8 AS a_lat, NULL::float8 AS b_lon, NULL::float8 AS b_lat
+       NULL::float8 AS a_lon, NULL::float8 AS a_lat, NULL::float8 AS b_lon, NULL::float8 AS b_lat, NULL::text AS crossings
 FROM geo_places
 WHERE geom_type = 'area' AND tags->>'aeroway' IN ('runway', 'taxiway', 'taxilane', 'apron', 'helipad', 'stopway')
 UNION ALL
@@ -1079,14 +1123,14 @@ SELECT osm_id * 4 + 1, geom, 'runway', ref, surface, width, NULL,
        CASE WHEN straight AND one IS NOT NULL AND two IS NOT NULL THEN CASE WHEN onward THEN one ELSE two END END,
        CASE WHEN straight AND one IS NOT NULL AND two IS NOT NULL THEN CASE WHEN onward THEN two ELSE one END END,
        CASE WHEN straight THEN ST_X(a) END, CASE WHEN straight THEN ST_Y(a) END,
-       CASE WHEN straight THEN ST_X(b) END, CASE WHEN straight THEN ST_Y(b) END
-FROM named
+       CASE WHEN straight THEN ST_X(b) END, CASE WHEN straight THEN ST_Y(b) END, c.crossings
+FROM named LEFT JOIN crossed c USING (osm_id)
 UNION ALL
 -- Before a displaced threshold and past the end: as wide as the runway there,
 -- and running toward it.
 SELECT s.osm_id * 4 + 1, CASE WHEN ST_DWithin(ST_StartPoint(s.geom), r.geom, 0.000001) THEN ST_Reverse(s.geom) ELSE s.geom END,
        s.kind, s.ref, COALESCE(s.surface, r.surface), COALESCE(s.width, r.width),
-       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM strips s LEFT JOIN LATERAL (
   SELECT n.geom, osm_word(n.tags->>'surface') AS surface, airfield_width(n.tags->>'width') AS width
   FROM geo_places n
@@ -1097,15 +1141,15 @@ FROM strips s LEFT JOIN LATERAL (
 WHERE s.kind <> 'runway'
 UNION ALL
 SELECT osm_id * 4 + 1, geom, tags->>'aeroway', NULLIF(trim(tags->>'ref'), ''), osm_word(tags->>'surface'),
-       airfield_width(tags->>'width'), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+       airfield_width(tags->>'width'), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM geo_places WHERE geom_type = 'line' AND tags->>'aeroway' IN ('taxiway', 'taxilane')
 UNION ALL
-SELECT osm_id * 4 + 1, geom, 'stand', NULLIF(trim(tags->>'ref'), ''), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+SELECT osm_id * 4 + 1, geom, 'stand', NULLIF(trim(tags->>'ref'), ''), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM geo_places WHERE geom_type = 'line' AND tags->>'aeroway' = 'parking_position'
 UNION ALL
 SELECT h.osm_id * 4 + CASE h.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END,
        CASE WHEN r.left_of THEN h.geom ELSE ST_Reverse(h.geom) END,
-       'hold', NULL, NULL, NULL, h.hold, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+       'hold', NULL, NULL, NULL, h.hold, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM holds h, LATERAL (
   SELECT (ST_X(e) - ST_X(s)) * (ST_Y(p) - ST_Y(s)) - (ST_Y(e) - ST_Y(s)) * (ST_X(p) - ST_X(s)) > 0 AS left_of
   FROM (SELECT ST_StartPoint(h.geom) AS s, ST_EndPoint(h.geom) AS e, ST_ClosestPoint(n.geom, h.geom) AS p

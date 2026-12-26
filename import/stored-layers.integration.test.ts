@@ -155,6 +155,10 @@ const features: Feature[] = [
   path('-79.6 43.60, -79.6 43.62', { aeroway: 'runway', ref: '18/36' }),
   { type: 'W', wkt: 'POLYGON((-79.60025 43.60, -79.59975 43.60, -79.59975 43.62, -79.60025 43.62, -79.60025 43.60))', tags: { aeroway: 'runway' } },
   path('-79.7 43.60, -79.68 43.60', { aeroway: 'runway', ref: '09/27', surface: 'grass', width: '30 m' }),
+  // Across each other: the longer goes through; grass is none of their business.
+  path('-79.9 43.60, -79.9 43.62', { aeroway: 'runway', ref: '18/36', surface: 'asphalt', width: '45' }),
+  path('-79.91 43.61, -79.89 43.61', { aeroway: 'runway', ref: '09/27', surface: 'asphalt', width: '30' }),
+  path('-79.91 43.605, -79.89 43.605', { aeroway: 'runway', ref: '08/26', surface: 'grass', width: '30' }),
   // Bent, and without a direction.
   path('-79.8 43.60, -79.79 43.60, -79.79 43.61', { aeroway: 'runway', ref: 'H1' }),
   area(-73.97, 40.77, 0.0004, { leisure: 'playground', playground: 'swing;slide', surface: 'Woodchips' }),
@@ -272,7 +276,7 @@ const next = async () => Number((await sql`SELECT buildings_3d_added_next() AS n
 
 run('stored tile layers', () => {
   beforeAll(async () => {
-    sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: false } })
+    sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: 'off' } })
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE; CREATE SCHEMA ${SCHEMA};
       CREATE TABLE geo_places (id text, osm_type char(1), osm_id bigint, name text, tags jsonb,
         centroid geometry(Point, 4326), geom geometry(Geometry, 4326), geom_type text,
@@ -347,6 +351,18 @@ run('stored tile layers', () => {
     expect(area.width).toBeLessThan(42)
     expect([of('runway', '09/27')[0].a_ref, of('runway', '09/27')[0].b_ref].sort()).toEqual(['09', '27'])
     expect(of('runway', 'H1')[0]).toMatchObject({ length: null, a_ref: null, a_lat: null })
+
+    // Seen from the south end, the other crosses from left to right, half way.
+    const crossings = await sql`SELECT a_ref, a_lat, length, crossings FROM airfields_live WHERE crossings IS NOT NULL ORDER BY length`
+    expect(crossings).toHaveLength(2)
+    const [shorter, longer] = crossings.map(r => r.crossings.split(' ').map(Number))
+    expect(longer).toHaveLength(6)
+    expect(longer.slice(4)).toEqual([30, 0])
+    expect(shorter.slice(4)).toEqual([45, 1])
+    const { length } = crossings[1]
+    for (const s of [longer[0], longer[2]]) expect(Math.abs(s - length / 2)).toBeLessThan(2)
+    expect(longer[1]).toBeLessThan(-800)
+    expect(longer[3]).toBeGreaterThan(800)
 
     // Across the taxiway with the runway, west of both, on the left.
     const holds = of('hold')
@@ -495,7 +511,7 @@ run('stored tile layers', () => {
     expect(plan.map(r => r['QUERY PLAN']).join('\n')).toContain('buildings_3d_geom_idx')
 
     // During the rebuild another connection reads the old rows.
-    const other = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: false } })
+    const other = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: 'off' } })
     try {
       await sql`SELECT ensure_stored_layer('buildings_3d', 'next')`
       await sql`BEGIN`
@@ -663,7 +679,7 @@ run('stored tile layers', () => {
     // The rebuild the API starts by itself, as the table is of an older
     // definition: held at the swap by a tile being read, the new table is built
     // in full and the old one still serves. Broken off there, it leaves nothing.
-    const reader = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: false } })
+    const reader = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: 'off' } })
     try {
       await reader`BEGIN`
       expect(await bytes(TODAY, reader)).toEqual(today)
