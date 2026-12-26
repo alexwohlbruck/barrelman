@@ -989,7 +989,8 @@ SELECT * FROM (
          CASE WHEN COALESCE(tags->>'covered', 'no') NOT IN ('no', 'partial')
                 OR tags->>'building' IN ('roof', 'canopy') OR tags->>'shelter' = 'yes'
               THEN true END as covered,
-         osm_bearing(tags->>'direction') as direction
+         osm_bearing(tags->>'direction') as direction,
+         CASE WHEN tags->>'leisure' = 'playground' THEN left(osm_word(tags->>'surface'), 40) END as surface
   FROM geo_places
   WHERE geom_type IN ('point', 'line', 'area')
     AND (tags->>'leisure' IN ('playground', 'outdoor_seating') OR tags ? 'playground' OR tags ? 'outdoor_seating')

@@ -609,6 +609,7 @@ postgres:
         place: place
         covered: covered
         direction: direction
+        surface: surface
       buffer: 64
       clip_geom: false
 
