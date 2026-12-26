@@ -3,7 +3,8 @@
  * a full import (import-osm.sh, osm2pgsql --create), a replication cycle
  * without middle tables (replicate-extract.sh's delete-and-copy swap), and a
  * diff applied through the middle tables (osm2pgsql --append, what
- * osm2pgsql-replication runs).
+ * osm2pgsql-replication runs). The nodes an area names for its label follow
+ * the same three ways.
  *
  * Needs osm2pgsql, osmium, psql and wget, so it runs inside a barrelman-db
  * container against a throwaway database:
@@ -34,6 +35,8 @@ function elements(version: number, cafe: string, shop: string) {
     `<node id="1001" ${ts} lat="35.2271" lon="-80.8431">${tags({ amenity: 'cafe', name: cafe })}</node>`,
     ...(version === 1 ? corners.map(([id, lat, lon]) => `<node id="${id}" ${ts} lat="${lat}" lon="${lon}"/>`) : []),
     `<way id="2001" ${ts}>${[1002, 1003, 1004, 1005, 1002].map((n) => `<nd ref="${n}"/>`).join('')}${tags({ building: 'yes', shop: 'books', name: shop })}</way>`,
+    // A park whose label moves from its first corner to the second.
+    `<relation id="3001" ${ts}><member type="way" ref="2001" role="outer"/><member type="node" ref="${version === 1 ? 1002 : 1003}" role="label"/>${tags({ type: 'multipolygon', leisure: 'park', name: 'Fixture Park' })}</relation>`,
   ].join('\n')
 }
 
@@ -64,6 +67,9 @@ describe.skipIf(!enabled)('provider matches across OSM re-imports', () => {
   const matches = async () =>
     (await sql`SELECT osm_type, osm_id::text, provider, provider_place_id, confirmed, label FROM place_provider_matches ORDER BY 1, 2, 3`)
       .map((r) => ({ ...r }))
+
+  const labelNodes = async () => (await sql`SELECT relation_id::text, role, node_id::text FROM area_label_nodes`).map((r) => ({ ...r }))
+  const labelledBy = (node: string) => [{ relation_id: '3001', role: 'label', node_id: node }]
 
   const expected = [
     { osm_type: 'node', osm_id: '1001', provider: 'foursquare', provider_place_id: '4cd3fixture', confirmed: true, label: null },
@@ -101,6 +107,7 @@ describe.skipIf(!enabled)('provider matches across OSM re-imports', () => {
 
     await run(['bash', 'scripts/import-osm.sh'], env())
     expect(await placeName('N', 1001)).toBe('Fixture Coffee')
+    expect(await labelNodes()).toEqual(labelledBy('1002'))
 
     service = await import('../src/services/provider-matches.service')
     await service.setProviderMatch({ osmType: 'node', osmId: '1001' }, 'foursquare', { providerPlaceId: '4cd3fixture', confirmed: true })
@@ -119,6 +126,7 @@ describe.skipIf(!enabled)('provider matches across OSM re-imports', () => {
     expect(out).toContain('REPLICATION_APPLIED=1')
     expect(await placeName('N', 1001)).toBe('Fixture Coffee Roasters')
     expect(await placeName('W', 2001)).toBe('Fixture Books and Maps')
+    expect(await labelNodes()).toEqual(labelledBy('1003'))
     expect(await matches()).toEqual(expected)
   }, 600_000)
 
@@ -130,8 +138,17 @@ describe.skipIf(!enabled)('provider matches across OSM re-imports', () => {
       `--style=${join(PROJECT, 'import/osm2pgsql-flex.lua')}`, '-d', DATABASE_URL!, osc,
     ])
     expect(await placeName('N', 1001)).toBe('Fixture Espresso')
+    expect(await labelNodes()).toEqual(labelledBy('1003'))
     expect(await matches()).toEqual(expected)
   }, 600_000)
+
+  test('a database without label nodes reads them from its extract', async () => {
+    await sql`DROP TABLE area_label_nodes CASCADE`
+    await run(['bash', 'scripts/backfill-area-label-nodes.sh', pbf()], env())
+    expect(await labelNodes()).toEqual(labelledBy('1003'))
+    await run(['bash', 'scripts/backfill-area-label-nodes.sh', pbf()], env())
+    expect(await labelNodes()).toHaveLength(1)
+  }, 60_000)
 
   test('a full re-import recreates geo_places and keeps the matches', async () => {
     const [before] = await sql`SELECT 'geo_places'::regclass::oid AS oid`

@@ -187,16 +187,28 @@ FROM geo_places
 WHERE geom_type = 'area'
   AND admin_level IS NOT NULL;
 
+-- The nodes an area relation names for its label, filled by osm2pgsql-flex.lua.
+-- Created here for a database imported before the style had it, where
+-- scripts/backfill-area-label-nodes.sh fills it.
+--
+-- An area's name stands where OSM puts it: at its `label` member, then its
+-- `admin_centre`, then a quarter or neighbourhood node of the same name, each
+-- only if it lies inside the area. Without any of them it stands at the middle
+-- of the widest part.
+CREATE TABLE IF NOT EXISTS area_label_nodes (relation_id int8 NOT NULL, role text NOT NULL, node_id int8 NOT NULL);
+CREATE INDEX IF NOT EXISTS area_label_nodes_relation_id_idx ON area_label_nodes (relation_id);
+
 -- Indigenous lands: reserves, Inuit Owned Lands, settlement lands, tribal
 -- lands. One row per parcel, because a land claim is often hundreds of them
--- under one relation and each is labelled on its own, with `label` at its
--- pole of inaccessibility. `name_local` is the name in an Indigenous language
--- where one is tagged, shown over `name`. MATERIALIZED so a tile does not
--- dump and label every parcel in view on each request.
+-- under one relation and each is labelled on its own, with `label` at the
+-- place OSM gives it, else at its pole of inaccessibility. `name_local` is the
+-- name in an Indigenous language where one is tagged, shown over `name`.
+-- MATERIALIZED so a tile does not dump and label every parcel in view on each
+-- request.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'aboriginal_lands' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('aboriginal_lands'), 'pg_class'), '') <> 'v1' THEN
+    AND COALESCE(obj_description(to_regclass('aboriginal_lands'), 'pg_class'), '') <> 'v2' THEN
     DROP MATERIALIZED VIEW aboriginal_lands;
   END IF;
 END $$;
@@ -204,6 +216,7 @@ END $$;
 CREATE MATERIALIZED VIEW IF NOT EXISTS aboriginal_lands AS
 WITH lands AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS land_fid,
+         CASE osm_type WHEN 'R' THEN osm_id END AS relation_id,
          id, geom,
          COALESCE(NULLIF(tags->>'name:en', ''), NULLIF(tags->>'name', '')) AS name,
          COALESCE(NULLIF(tags->>'name:iu', ''), NULLIF(tags->>'name:ike', ''), NULLIF(tags->>'name:ikt', ''),
@@ -215,21 +228,37 @@ WITH lands AS MATERIALIZED (
     AND (tags @> '{"boundary": "aboriginal_lands"}'
          OR tags @> '{"boundary": "protected_area", "protect_class": "24"}')
 ),
-parcels AS (
-  SELECT l.land_fid, l.id, l.name, l.name_local, d.path[1] AS part, d.geom
+parcels AS MATERIALIZED (
+  SELECT l.land_fid * 65536 + COALESCE(d.path[1], 1) AS fid,
+         l.relation_id, l.id, l.name, l.name_local, d.geom
   FROM lands l CROSS JOIN LATERAL ST_Dump(l.geom) d
+  WHERE ST_GeometryType(d.geom) = 'ST_Polygon'
+),
+placed AS (
+  SELECT DISTINCT ON (fid) fid, point
+  FROM (
+    SELECT a.fid, CASE m.role WHEN 'label' THEN 0 ELSE 1 END AS choice, n.osm_id, n.centroid AS point
+    FROM parcels a
+    JOIN area_label_nodes m ON m.relation_id = a.relation_id
+    JOIN geo_places n ON n.osm_type = 'N' AND n.osm_id = m.node_id
+    WHERE ST_Intersects(a.geom, n.centroid)
+    UNION ALL
+    SELECT a.fid, 2, n.osm_id, n.centroid
+    FROM parcels a
+    JOIN geo_places n ON lower(n.name) = lower(a.name) AND ST_Intersects(a.geom, n.centroid)
+    WHERE n.geom_type = 'point' AND n.tags->>'place' IN ('quarter', 'neighbourhood') AND n.name IS NOT NULL
+  ) candidates
+  ORDER BY fid, choice, osm_id
 )
-SELECT land_fid * 65536 + COALESCE(part, 1) AS fid,
-       id, name,
+SELECT fid, id, name,
        NULLIF(name_local, name) AS name_local,
        ST_Area(geom::geography)::real AS area,
        geom,
-       (ST_MaximumInscribedCircle(geom)).center AS label
-FROM parcels
-WHERE ST_GeometryType(geom) = 'ST_Polygon'
+       COALESCE(placed.point, (ST_MaximumInscribedCircle(geom)).center) AS label
+FROM parcels LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW aboriginal_lands IS 'v1';
+COMMENT ON MATERIALIZED VIEW aboriginal_lands IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS aboriginal_lands_fid_idx ON aboriginal_lands (fid);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_geom_idx ON aboriginal_lands USING GIST (geom);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_label_idx ON aboriginal_lands USING GIST (label);
@@ -512,8 +541,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
 
 -- Campus labels: the name of a place whose grounds are big enough to read as an
--- area, centred on them. `fid`, served again as `poi_id` for clients that
--- promote a property to the feature id, is the id the basemap gives the same
+-- area, where OSM puts it or else centred on them. `fid`, served again as
+-- `poi_id` for clients that promote a property to the feature id, is the id the basemap gives the same
 -- place's POI (osm_id * 10 + 1 node, 2 way, 3 relation), so a client can hide
 -- that POI and open the same place on a click. `label_zoom` is the first zoom at which the
 -- grounds are about 250 px across on a 512 px tile.
@@ -535,15 +564,15 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v4' THEN
+    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v5' THEN
     DROP MATERIALIZED VIEW campus_labels;
   END IF;
 END $$;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
-SELECT fid, fid AS poi_id, id, name, class, label_zoom, campus_label_point(geom) AS label_point, geom
-FROM (
+WITH areas AS (
   SELECT (osm_id * 10 + CASE osm_type WHEN 'W' THEN 2 ELSE 3 END) AS fid,
+         CASE osm_type WHEN 'R' THEN osm_id END AS relation_id,
          id, name, geom,
          CASE
            WHEN tags->>'aeroway' = 'aerodrome' THEN 'airport'
@@ -570,11 +599,30 @@ FROM (
          OR (tags->>'landuse' IN ('residential', 'commercial', 'industrial') AND area_m2 < 1000000))
     AND COALESCE(tags->>'amenity', '') NOT IN ('parking', 'parking_space', 'bicycle_parking', 'motorcycle_parking')
     AND COALESCE(tags->>'leisure', '') NOT IN ('pitch', 'track', 'swimming_pool')
-) areas
-WHERE label_zoom <= 18
+),
+grounds AS MATERIALIZED (SELECT * FROM areas WHERE label_zoom <= 18),
+placed AS (
+  SELECT DISTINCT ON (fid) fid, point
+  FROM (
+    SELECT a.fid, CASE m.role WHEN 'label' THEN 0 ELSE 1 END AS choice, n.osm_id, n.centroid AS point
+    FROM grounds a
+    JOIN area_label_nodes m ON m.relation_id = a.relation_id
+    JOIN geo_places n ON n.osm_type = 'N' AND n.osm_id = m.node_id
+    WHERE ST_Intersects(a.geom, n.centroid)
+    UNION ALL
+    SELECT a.fid, 2, n.osm_id, n.centroid
+    FROM grounds a
+    JOIN geo_places n ON lower(n.name) = lower(a.name) AND ST_Intersects(a.geom, n.centroid)
+    WHERE n.geom_type = 'point' AND n.tags->>'place' IN ('quarter', 'neighbourhood') AND n.name IS NOT NULL
+  ) candidates
+  ORDER BY fid, choice, osm_id
+)
+SELECT fid, fid AS poi_id, id, name, class, label_zoom,
+       COALESCE(placed.point, campus_label_point(geom)) AS label_point, geom
+FROM grounds LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW campus_labels IS 'v4';
+COMMENT ON MATERIALIZED VIEW campus_labels IS 'v5';
 CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
 CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
 CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (geom);

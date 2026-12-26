@@ -64,6 +64,26 @@ local bicycle_routes = osm2pgsql.define_table({
     },
 })
 
+-- The nodes an area relation names for its label: members with the role `label`
+-- or `admin_centre`. Where the node stands is read from geo_places.
+local area_label_nodes = osm2pgsql.define_table({
+    name = 'area_label_nodes',
+    ids = { type = 'relation', id_column = 'relation_id' },
+    columns = {
+        { column = 'role', type = 'text', not_null = true },
+        { column = 'node_id', type = 'int8', not_null = true },
+    },
+})
+
+-- scripts/backfill-area-label-nodes.sh mirrors this for an existing database.
+local function insert_area_label_nodes(object)
+    for _, member in ipairs(object.members) do
+        if member.type == 'n' and (member.role == 'label' or member.role == 'admin_centre') then
+            area_label_nodes:insert({ role = member.role, node_id = member.ref })
+        end
+    end
+end
+
 -- One row per from x to way pair of a type=restriction relation with a via node.
 local turn_restrictions = osm2pgsql.define_table({
     name = 'turn_restrictions',
@@ -592,6 +612,7 @@ function osm2pgsql.process_relation(object)
             geom_type = 'area',
             admin_level = get_admin_level(tags),
         })
+        insert_area_label_nodes(object)
     elseif rtype == 'route' then
         local line = object:as_multilinestring()
         if line:is_null() then return end
@@ -644,5 +665,6 @@ function osm2pgsql.process_relation(object)
             geom_type = 'area',
             admin_level = get_admin_level(tags),
         })
+        insert_area_label_nodes(object)
     end
 end

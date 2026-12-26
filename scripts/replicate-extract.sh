@@ -351,7 +351,7 @@ apply_cycle() {
   sed -E 's/^n/N\t/; s/^w/W\t/; s/^r/R\t/' "$dir/affected.ids" > "$dir/affected.tsv"
   sed -E 's/^n/N\t/; s/^w/W\t/; s/^r/R\t/' "$dir/changed.ids" > "$dir/edited.tsv"
 
-  local places_cols ways_cols routes_cols
+  local places_cols ways_cols routes_cols labels_cols="relation_id, role, node_id"
   places_cols="$(common_columns geo_places)"
   ways_cols="$(common_columns bicycle_ways)"
   routes_cols="$(common_columns bicycle_routes)"
@@ -367,6 +367,7 @@ ANALYZE affected;
 \copy (SELECT $s_places FROM geo_places s JOIN affected a ON a.osm_type = s.osm_type AND a.osm_id = s.osm_id) TO '$dir/geo_places.copy'
 \copy (SELECT $s_ways FROM bicycle_ways s JOIN affected a ON a.osm_type = 'W' AND a.osm_id = s.osm_id) TO '$dir/bicycle_ways.copy'
 \copy (SELECT $s_routes FROM bicycle_routes s JOIN affected a ON a.osm_type = 'R' AND a.osm_id = s.osm_id) TO '$dir/bicycle_routes.copy'
+\copy (SELECT $labels_cols FROM area_label_nodes s JOIN affected a ON a.osm_type = 'R' AND a.osm_id = s.relation_id) TO '$dir/area_label_nodes.copy'
 SQL
 
   log "[4/5] Swapping rows and re-deriving their columns (one transaction)"
@@ -434,6 +435,10 @@ WHERE a.osm_type = 'W' AND b.osm_id = a.osm_id;
 DELETE FROM bicycle_routes b USING osm_replay.affected a
 WHERE a.osm_type = 'R' AND b.osm_id = a.osm_id;
 \copy bicycle_routes ($routes_cols) FROM '$dir/bicycle_routes.copy'
+
+DELETE FROM area_label_nodes l USING osm_replay.affected a
+WHERE a.osm_type = 'R' AND l.relation_id = a.osm_id;
+\copy area_label_nodes ($labels_cols) FROM '$dir/area_label_nodes.copy'
 
 CREATE UNLOGGED TABLE osm_replay.changed AS
 SELECT g.id FROM geo_places g
