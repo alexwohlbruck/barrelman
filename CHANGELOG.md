@@ -16,6 +16,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* **Bridges no longer end on the water where the terrain has lost their abutments.** Bare-earth terrain can lose the ground at a bridge's end with the bridge, down to the river or a shelf of its bank, and the deck came down to that, metres under the street and under the bridge beside it. The end now lands on the street past the bank, where the deck's other end or a deck beside it stands at about that height. The change reaches existing decks as they are rebuilt.
 * **One failed download no longer ends a landmark import.** A single HTTP 503 from the host among thousands of files stopped the import and left the old release in place. Each file is now tried up to 6 times with growing pauses, or after the wait the server asks for in `Retry-After`, up to two minutes. Dropped connections and timeouts are tried again as well; a refusal such as a 404 is not.
 
 ## [0.10.98] - 2026-12-26

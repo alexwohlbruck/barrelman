@@ -59,6 +59,8 @@ import {
   type Pin,
   type Point,
   type Way,
+  LOST,
+  lostEnd,
 } from './profile'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
 import { climbs, pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
@@ -931,6 +933,35 @@ function onDeck(chain: Chain, p: Point): boolean {
 /** Metres over which an eased end is brought back onto the road it lands on. */
 const SETTLE_RUN = 30
 
+/** How far from an end's road the deck's other end, or that of a deck beside it, may stand and still bear it out, and at most, in metres. */
+const BORNE = { by: 1, most: 3 }
+
+/**
+ * Lands the ends whose ground the terrain has `lost` on the road beyond them,
+ * where the deck's other end or the end of a deck beside it stands about as
+ * high: a street may lie under a bank or a wall and be meant to.
+ */
+function foundEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, lands: Array<[Landing | null, Landing | null]>, lost: Array<[Landing | null, Landing | null]>) {
+  const ends = shaped.flatMap((chain, k) => {
+    const g = ground[k]
+    return g ? ([0, 1] as const).filter(end => grounded[k][end]).map(end => {
+      const i = end ? g.length - 1 : 0
+      return { k, end, kind: chain.kind, at: chain.points[end ? chain.points.length - 1 : 0], height: lost[k][end]?.height ?? lands[k][end]?.height ?? g[i] }
+    }) : []
+  })
+  for (const e of ends) {
+    const land = lost[e.k][e.end]
+    if (!land) continue
+    const near = FILL.twin / metresPerUnit(e.at[1])
+    const d = along(shaped[e.k].points)
+    const slack = Math.min(BORNE.most, BORNE.by + (MAX_GRADE / 2) * d[d.length - 1])
+    const borne = ends.some(o => o !== e && (o.k === e.k
+      ? Math.abs(o.height - land.height) <= slack
+      : o.kind === e.kind && Math.hypot(o.at[0] - e.at[0], o.at[1] - e.at[1]) < near && Math.abs(o.height - land.height) <= BORNE.by + BORNE.by / 2))
+    if (borne) lands[e.k][e.end] = land
+  }
+}
+
 /** Ground under each deck, and the road each grounded end lands on, loaded a few decks at a time and nearby decks together. */
 async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks) {
   const out: Array<number[] | null> = shaped.map(() => null)
@@ -943,6 +974,7 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
     for (let b = 14; b >= 0; b--) m = m * 4 + ((yi >> b) & 1) * 2 + ((xi >> b) & 1)
     return m
   }
+  const lost: Array<[Landing | null, Landing | null]> = shaped.map(() => [null, null])
   const place = shaped.map(c => morton(c.points[Math.floor(c.points.length / 2)]))
   const order = shaped.map((_, k) => k).sort((a, b) => place[a] - place[b])
   const read = (points: Point[]) => points.map(p => ground.at(p))
@@ -967,15 +999,22 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
         const junction = junctionAhead(shaped[k].points, end as 0 | 1, onward, road, road ? roadsOnly : onward) - JUNCTION_ROOM
         return land.bank || land.run <= junction ? land : null
       }) as [Landing | null, Landing | null]
+      const least = Math.min(...g)
+      lost[k] = far.map((r, end) => {
+        const at = g[end ? g.length - 1 : 0]
+        const land = shaped[k].kind === 'path' || at - least > LOST.low ? null : lostEnd(r, at, lands[k][end]?.height)
+        return land && !overruled(shaped[k], end, land.height, marks) ? land : null
+      }) as [Landing | null, Landing | null]
       // No deck climbs so between its ends: the far edge found is another road's.
       const level = [g[0], g[g.length - 1]]
-      const [a, b] = lands[k].map((l, end) => l?.height ?? level[end])
+      const [a, b] = lands[k].map((l, end) => lost[k][end]?.height ?? l?.height ?? level[end])
       const length = along(shaped[k].points)[g.length - 1]
       if (grounded[k][0] && grounded[k][1] && Math.abs(a - b) > Math.max(MAX_GRADE * length, Math.abs(level[0] - level[1])))
         lands[k] = lands[k].map(l => (l?.far ? null : l)) as [Landing | null, Landing | null]
       lands[k] = lands[k].map((l, end) => (l?.far && overruled(shaped[k], end, l.height, marks) ? null : l)) as [Landing | null, Landing | null]
     }
   }
+  foundEnds(shaped, out, grounded, lands, lost)
   const links = shaped.flatMap((chain, k) => (out[k] ? [{ chain, ground: out[k], grounded: grounded[k], lands: lands[k] }] : []))
   for (const k of shaped.keys())
     lands[k] = lands[k].map((l, end) => (l?.far && linkedDown(shaped[k], end, l.height, links) ? null : l)) as [Landing | null, Landing | null]

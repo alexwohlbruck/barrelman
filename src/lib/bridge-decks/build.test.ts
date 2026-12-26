@@ -246,6 +246,23 @@ describe('buildDecks', () => {
     expect(road[0]).toBeLessThan(203)
   })
 
+  describe('an end whose ground the terrain has lost with the bridge', () => {
+    // A river 60 m wide at 200 between streets at 207, and what the terrain has between it and the street on the far bank.
+    const over = (far: (past: number) => number, near = 207) => ({ async load() {}, at: ([x]: Point) => (x < east(0)[0] ? near : x <= east(60)[0] ? 200 : far(((x - east(0)[0]) / (east(1)[0] - east(0)[0])) - 60)) })
+    const heights = (far: (past: number) => number, near?: number) => buildDecks(input({ ways: [way(1, 0, 60)], onGround: new Set([key(east(0)), key(east(60))]) }), over(far, near)).then(([deck]) => deck.heights)
+    const slanted = (s: number) => Math.min(207, 200 + Math.max(0, s - 6) * 0.23)
+    const shelved = (s: number) => (s < 4 ? 200 + s * 0.75 : s < 40 ? 203 : Math.min(207, 203 + (s - 40)))
+
+    it('lands on the street past a slanted bank or a shelf of it, not on the water', async () => {
+      expect((await heights(slanted)).at(-1)!).toBeCloseTo(207, 0)
+      expect((await heights(shelved)).at(-1)!).toBeCloseTo(207, 0)
+    })
+    it('stays down where the other end does, or where a street climbs from it', async () => {
+      expect((await heights(slanted, 200.5)).at(-1)!).toBeLessThan(201)
+      expect((await heights(s => Math.min(207, 200 + s * 0.12))).at(-1)!).toBeLessThan(203)
+    })
+  })
+
   describe('room for ships', () => {
     // A tidal river 300 m wide, mapped by its coast alone.
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
