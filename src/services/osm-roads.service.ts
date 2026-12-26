@@ -105,7 +105,7 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
       SELECT g.osm_id FROM geo_places g, near
       WHERE g.geom && near.box AND ST_Intersects(g.geom, near.box) AND g.osm_type = 'W'
         AND (g.tags->>'railway' = ANY(${RAILWAYS}) OR g.tags->>'public_transport' = 'platform'
-          OR g.tags->>'man_made' = 'pier' OR g.tags->>'barrier' = 'kerb')
+          OR g.tags->>'man_made' = 'pier' OR g.tags->>'barrier' = 'kerb' OR g.tags->>'aeroway' = 'runway')
     ), ways AS MATERIALIZED (
       SELECT w.id, w.nodes, w.tags FROM found JOIN planet_osm_ways w ON w.id = found.osm_id
     ), refs AS (
