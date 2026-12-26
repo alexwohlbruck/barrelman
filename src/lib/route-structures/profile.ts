@@ -274,20 +274,66 @@ function merged(all: PathStructure[]): PathStructure[] {
 }
 
 /**
+ * The path past a tunnel's end, for as long as the tunnel's own line carries on
+ * beside it, down or up the cut to its portal; null where it does not. Points
+ * run along the path, and stop at `limit`.
+ */
+function throughCut(path: PathLine, carriers: Carrier[], tunnel: PathStructure, past: 'start' | 'end', limit: number): ProfilePoint[] | null {
+  const [from, way] = past === 'end' ? [tunnel.endDistance, tunnel.ways.at(-1)] : [tunnel.startDistance, tunnel.ways[0]]
+  const edge = past === 'end' ? tunnel.profile?.at(-1) : tunnel.profile?.[0]
+  if (tunnel.kind !== 'tunnel' || way === undefined || !edge || edge[1] === null) return null
+  const at = past === 'end' ? stations(path, from, limit) : stations(path, limit, from).reverse()
+  for (const carrier of carriers) {
+    if (carrier.kind !== 'tunnel' || !carrier.heights || !carrier.ways.includes(way)) continue
+    const shape = shapeOf(carrier)
+    const total = shape.lengths[shape.lengths.length - 1]
+    const out: ProfilePoint[] = []
+    let last: number | null = null
+    for (const d of at) {
+      const hit = hitOn(carrier, shape, positionAt(path, d), last)
+      // Another way off the same mouth is not this one's cut; nor does the line turn back.
+      if (!hit || hit.height === null || (last !== null && hit.along === last)) break
+      last = hit.along
+      out.push([d, hit.height, hit.lift])
+      if (hit.along <= 0.01 || hit.along >= total - 0.01) break
+    }
+    if (out.length < 2) continue
+    // The tunnel's end may have been eased to its neighbour's.
+    const by = edge[1] - out[0][1]!
+    const line = past === 'end' ? out : out.reverse()
+    return Math.abs(by) > FLUSH ? shiftEnd(line, past === 'start', by) : line
+  }
+  return null
+}
+
+/**
  * The ground next to structures that end off it. Between two that both do and
  * are too close for the path to come down, it goes straight from one to the
  * other; else it eases to the ground. The ground's own height is not known
- * here, so an easing stretch says only how far off it the path is.
+ * here, so an easing stretch says only how far off it the path is. Out of a
+ * tunnel the path climbs its cut first, whose floor is known.
  */
-function landings(all: PathStructure[], length: number): PathStructure[] {
+function landings(all: PathStructure[], length: number, path: PathLine, carriers: Carrier[]): PathStructure[] {
   const out: PathStructure[] = []
   const off = (p: ProfilePoint | undefined) => (p && Math.abs(p[2] ?? 0) > LANDED ? p : undefined)
   const add = (profile: ProfilePoint[]) => out.push({
     startDistance: profile[0][0], endDistance: profile[profile.length - 1][0], kind: 'ground', ways: [], source: 'estimated', profile })
   for (let i = 0; i <= all.length; i++) {
+    let later: ProfilePoint[] | null = null
     const [before, after] = [all[i - 1], all[i]]
-    const [from, to] = [before?.endDistance ?? 0, after?.startDistance ?? length]
-    const [down, up] = [off(before?.profile?.at(-1)), off(after?.profile?.[0])]
+    let [from, to] = [before?.endDistance ?? 0, after?.startDistance ?? length]
+    let [down, up] = [off(before?.profile?.at(-1)), off(after?.profile?.[0])]
+    if (to - from > JOINT) {
+      const [climb, dive] = [down && throughCut(path, carriers, before, 'end', to), up && throughCut(path, carriers, after, 'start', from)]
+      const [foot, head] = [climb?.at(-1)![0] ?? from, dive?.[0][0] ?? to]
+      // Cuts that run into each other leave no ground between: straight from one tunnel to the next.
+      if (foot <= head) {
+        if (climb) [from, down] = [foot, off(climb.at(-1))]
+        if (dive) [to, up] = [head, off(dive[0])]
+        if (climb) add(climb)
+        if (dive) later = dive
+      }
+    }
     if (to - from > JOINT) {
       const [fall, rise] = [Math.abs(down?.[2] ?? 0) / LANDING_GRADE, Math.abs(up?.[2] ?? 0) / LANDING_GRADE]
       if (down && up && fall + rise > to - from) add([[from, down[1], down[2]], [to, up[1], up[2]]])
@@ -302,6 +348,7 @@ function landings(all: PathStructure[], length: number): PathStructure[] {
         }
       }
     }
+    if (later) add(later)
     if (after) out.push(after)
   }
   return out
@@ -335,7 +382,7 @@ export function pathStructures(path: PathLine, tagged: TaggedStretch[], carriers
       const level = layer ?? carrier.layer
       return [{ ...plain, ...(level !== undefined && { layer: level }), ...(carrier.id !== undefined && { deck: carrier.id }), ...(carrier.source && { source: carrier.source }), profile }]
     })
-  return landings(joined(merged(found)), path.distances[path.distances.length - 1]).map(s => ({
+  return landings(joined(merged(found)), path.distances[path.distances.length - 1], path, carriers).map(s => ({
     ...s,
     startDistance: round(s.startDistance, 1)!,
     endDistance: round(s.endDistance, 1)!,

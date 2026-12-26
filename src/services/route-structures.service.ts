@@ -1,8 +1,8 @@
 /**
  * The bridges, tunnels and covered ways along a path, with the height the path
  * has there: on a bridge from bridge_decks, the same rows the road tiles send,
- * so a map lays the path on the deck it draws; in a tunnel from the bores
- * lines on the map are sunk by.
+ * so a map lays the path on the deck it draws; in a tunnel from tunnel_bores,
+ * and down to it from tunnel_cuts, the rows the tunnel tiles send.
  *
  * Heights are never guessed here. A structure whose height is not known, or
  * not read within the budget, is listed without one.
@@ -12,7 +12,7 @@ import { AREA_PATH_WAY_ID_BASE } from '../lib/area-paths/round-path'
 import { executeWithin } from '../lib/bounded-query'
 import { mercator, type Point } from '../lib/bridge-mesh/decks'
 import { LRUCache } from 'lru-cache'
-import { cachedLineSources, tileBounds, tunnelsNear } from '../lib/line-elevation/lookup'
+import { boresNear, cachedLineSources, tileBounds } from '../lib/line-elevation/lookup'
 import { deckSource, type DeckRow, type HeightSource } from '../lib/line-elevation/sources'
 import { pathStructures, positionAt, type Carrier, type HeightSourceName, type PathLine, type PathStructure, type TaggedStretch } from '../lib/route-structures/profile'
 import { taggedStretches, wayIdsOf, type StructureTags } from '../lib/route-structures/tagged'
@@ -73,7 +73,7 @@ const tunnelCarrier = ({ points, heights, lifts, relative, half, ways }: HeightS
 
 /** Tunnels a path can run through, by tile. Read again after a day: they change with an import only. */
 const tunnelCarriersIn = cachedLineSources(
-  async (z, x, y) => (await tunnelsNear(tileBounds(z, x, y)))
+  async (z, x, y) => (await boresNear(tileBounds(z, x, y)))
     .filter(s => s.kind !== 'rail' && s.ways.length === 1 && s.lifts.every(l => l <= 0)).map(tunnelCarrier),
   { ttl: 24 * 3_600_000, stale: true },
 )

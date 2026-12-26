@@ -16,6 +16,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
+* A route through a tunnel has the heights of `tunnel_bores`, and climbs to the ground through the tunnel's own cut (`structures` in `/route` and `/match`), so a line drawn by them runs down the ramp, through the portal and out again without a step. The stretch in the open cut comes as kind `ground` with heights. Tunnels without a bore, and databases that have none yet, are answered as before. Transit and cycle lines in the tiles do not use the bores yet
 * **Roads stay even under bridges.** `tunnel_cuts` tiles carry a level bed for every road, path and railway that passes under a bridge: motorways, trunk and primary roads as kind `bed` with `under` true, as before, and all others as the new kind `underpass`, which a client may ignore. Until now it was only the major roads, and only where the terrain was already more than 0.3 m off. Railway bridges count as structures overhead: a street under one used to follow the bridge's own hump in the terrain, 5 m high on North Tryon Street in Charlotte. The bed runs on 72 m past the bridge (24 m on paths), a scrap of terrain between two bridges no longer pulls it off its line, and roads that meet under a bridge meet at one height. A road coming off a bridge is no longer taken to run under it. `ele` on a road's nodes is kept exactly, as before. Takes effect with the next run of Build Road Beds.
 
 ## [0.10.95] - 2026-12-25
