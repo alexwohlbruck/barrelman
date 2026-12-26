@@ -28,6 +28,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
   play_seating: 'VIEW',
+  wind_turbines: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -138,6 +139,13 @@ const features: Feature[] = [
   point(-73.9, 40.77, { amenity: 'cafe', outdoor_seating: 'no' }),
   point(-73.89, 40.77, { amenity: 'cafe', outdoor_seating: 'separate' }),
   point(-73.88, 40.77, { amenity: 'bar', outdoor_seating: 'roof' }),
+
+  point(-101.1, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:output:electricity': '1.5 MW' }),
+  point(-101.2, 32.4, { power: 'generator', 'generator:source': 'wind', height: '150', 'height:hub': '95 m', 'rotor:diameter': '110,5 m' }),
+  point(-101.3, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:type': 'vertical_axis', 'generator:output:electricity': '225kW' }),
+  point(-101.4, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:output:electricity': 'yes', location: 'roof' }),
+  point(-101.5, 32.4, { power: 'generator', 'generator:source': 'solar' }),
+  area(4.64, 51.88, 0.0002, { man_made: 'windmill', building: 'yes', 'generator:output:electricity': 'small' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -275,6 +283,19 @@ run('stored tile layers', () => {
       row('seating', { covered: true }),
       row('venue', { place: 'sidewalk' }),
       row('venue'),
+    ])
+  })
+
+  test('wind_turbines are points with their sizes in metres and kilowatts', async () => {
+    const rows = await sql`SELECT GeometryType(geom) AS type, kind, axis, height, hub, rotor, output
+      FROM wind_turbines_live ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ type: 'POINT', kind, axis: null, height: null, hub: null, rotor: null, output: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('turbine', { output: 1500 }),
+      row('turbine', { height: 150, hub: 95, rotor: 110.5 }),
+      row('turbine', { axis: 'vertical', output: 225 }),
+      row('windmill'),
     ])
   })
 

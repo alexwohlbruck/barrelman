@@ -613,6 +613,29 @@ postgres:
       buffer: 64
       clip_geom: false
 
+    # Wind turbines and windmills, from `wind_turbines` (see
+    # import/create-detail-views.sql). Served from far out: they are taller
+    # than anything around them.
+    wind_turbines:
+      schema: public
+      table: wind_turbines
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 10
+      maxzoom: 14
+      properties:
+        id: id
+        kind: kind
+        axis: axis
+        height: height
+        hub: hub
+        rotor: rotor
+        output: output
+      buffer: 0
+      clip_geom: true
+
     # Golf course surfaces, hole lines, hole numbers and pins, from
     # `golf_features` (see import/create-detail-views.sql).
     golf_features:

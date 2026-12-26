@@ -1000,6 +1000,38 @@ SELECT * FROM (
 WHERE kind IS NOT NULL;
 SELECT ensure_stored_layer('play_seating', 'v1');
 
+-- Kilowatts of `generator:output:electricity`: "2 MW", "2,3 MW", "225 kW".
+CREATE OR REPLACE FUNCTION osm_kilowatts(value text) RETURNS real
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT (replace(substring(value from '^\s*([0-9]{1,7}(?:[.,][0-9]{1,6})?)\s*(?:[kKMGgm]?[Ww])'), ',', '.')::numeric
+    * CASE substring(value from '^\s*[0-9.,]+\s*([kKMGgm]?)[Ww]')
+        WHEN 'M' THEN 1000 WHEN 'm' THEN 1000 WHEN 'G' THEN 1000000 WHEN 'g' THEN 1000000
+        WHEN '' THEN 0.001 ELSE 1 END)::real
+$$;
+
+-- Wind turbines and old windmills, one point each, for a client that stands
+-- models of them. They are seen from far off, so they start at low zooms and
+-- carry nothing but what their size follows from. Few say it all: a client
+-- takes the rotor from the output where neither height nor rotor is mapped.
+DROP VIEW IF EXISTS wind_turbines_live;
+CREATE VIEW wind_turbines_live AS
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       id,
+       CASE WHEN geom_type = 'point' THEN geom ELSE ST_PointOnSurface(geom) END as geom,
+       CASE WHEN tags->>'power' = 'generator' THEN 'turbine' ELSE tags->>'man_made' END as kind,
+       CASE WHEN osm_word(tags->>'generator:type') = 'vertical_axis' THEN 'vertical' END as axis,
+       osm_metres(tags->>'height') as height,
+       osm_metres(COALESCE(tags->>'height:hub', tags->>'hub:height', tags->>'turbine:height:hub')) as hub,
+       osm_metres(COALESCE(tags->>'rotor:diameter', tags->>'turbine:rotor:diameter')) as rotor,
+       osm_kilowatts(tags->>'generator:output:electricity') as output
+FROM geo_places
+WHERE geom_type IN ('point', 'area')
+  AND ((tags->>'power' = 'generator' AND tags->>'generator:source' = 'wind')
+       OR tags->>'man_made' IN ('windmill', 'windpump'))
+  AND COALESCE(tags->>'location', '') NOT IN ('roof', 'rooftop')
+  AND COALESCE(tags->>'generator:place', '') <> 'roof';
+SELECT ensure_stored_layer('wind_turbines', 'v1');
+
 -- Materials worth a colour of their own. A fixed list, so free text does not
 -- fill a tile's dictionary.
 CREATE OR REPLACE FUNCTION building_material(value text) RETURNS text
