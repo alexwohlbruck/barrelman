@@ -45,8 +45,15 @@ function kept(tags: RawTags, keys: ReadonlySet<string>, prefixes: readonly strin
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
+/** Whether an outline is a hatched area painted on the road. */
+export const isPaintedArea = (tags: RawTags) =>
+  tags?.road_marking === 'restriction' || tags?.traffic_calming === 'painted_island'
+
+/** How a painted area looks. Only painted areas carry these; a path's `colour` says nothing about the street. */
+const PAINTED_KEYS = new Set([...WAY_KEYS, 'colour', 'pattern', 'road_marking', 'stroke'])
+
 /** The tags of a way that shape a street, sorted by key. */
-export const roadWayTags = (tags: RawTags) => kept(tags, WAY_KEYS, WAY_PREFIXES)
+export const roadWayTags = (tags: RawTags) => kept(tags, isPaintedArea(tags) ? PAINTED_KEYS : WAY_KEYS, WAY_PREFIXES)
 
 /** The tags of a node that mark something on a road (signals, crossings, signs, kerbs), sorted by key. */
 export function roadNodeTags(tags: RawTags): [string, string][] {

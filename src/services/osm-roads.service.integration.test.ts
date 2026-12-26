@@ -64,6 +64,10 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     await way(30, northOf(-90), { aeroway: 'runway', surface: 'asphalt', width: '61' })
     await way(31, ring, { aeroway: 'runway' }, 'area')
     await way(32, northOf(-90), { aeroway: 'taxiway' })
+    await way(33, ring, { road_marking: 'restriction', pattern: 'chevron' }, 'area')
+    await way(34, ring, { traffic_calming: 'painted_island' }, 'area')
+    await way(35, ring, { road_marking: 'text' }, 'area')
+    await way(36, ring, { traffic_calming: 'island' }, 'area')
   })
   afterAll(() => sql.end())
 
@@ -72,9 +76,9 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     expect(ways.map((w) => w.id).filter((id) => id <= 12).sort((a, b) => a - b)).toEqual([1, 2, 4, 6, 7, 8, 9])
   })
 
-  test('finds plazas, rails, platforms, piers, kerbs, runways and parking bays beside them', async () => {
+  test('finds plazas, rails, platforms, piers, kerbs, runways, parking bays and painted areas beside them', async () => {
     const { ways } = await read()
-    expect(ways.map((w) => w.id).filter((id) => id > 12).sort((a, b) => a - b)).toEqual([13, 20, 21, 22, 23, 24, 25, 26, 30, 31])
+    expect(ways.map((w) => w.id).filter((id) => id > 12).sort((a, b) => a - b)).toEqual([13, 20, 21, 22, 23, 24, 25, 26, 30, 31, 33, 34])
   })
 
   test('returns whole ways, with their nodes as numbers and exact coordinates', async () => {
