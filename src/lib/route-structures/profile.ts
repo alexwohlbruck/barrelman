@@ -47,6 +47,8 @@ export interface Carrier {
   half: number
   /** Absent where the deck was built before this was kept. */
   source?: HeightSourceName
+  /** `lifts` are assumed, as the terrain could not be read this time. */
+  unread?: boolean
 }
 
 /** A stretch of the path along one way that is tagged, or routed, as a structure. */

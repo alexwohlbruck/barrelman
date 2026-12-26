@@ -50,7 +50,7 @@ export async function tunnelsNear(box: Bounds): Promise<HeightSource[]> {
     () => new Map(points.map(p => [p, dem.at(p)])),
     error => (console.warn('[line elevation] terrain:', error), null),
   )
-  if (!ground) return sunk
+  if (!ground) return sunk.map(t => ({ ...t, unread: true }))
   const job = settling.then(() => settledTunnels(sunk, p => ground.get(p) ?? NaN))
   settling = job.catch(() => undefined)
   return job
@@ -92,9 +92,10 @@ export async function boresNear(box: Bounds): Promise<HeightSource[]> {
   const points = lines.flatMap(l => l.points)
   const ground = await dem.load(points).then(
     () => new Map(points.map(p => [p, dem.at(p)])),
-    error => (console.warn('[line elevation] terrain:', error), new Map<Point, number>()),
+    error => (console.warn('[line elevation] terrain:', error), null),
   )
-  return [...lines.map(l => boreSource(l, p => ground.get(p) ?? NaN, -DEPTH[l.kind])), ...rest]
+  const bores = lines.map(l => boreSource(l, p => ground?.get(p) ?? NaN, -DEPTH[l.kind]))
+  return [...(ground ? bores : bores.map(b => ({ ...b, unread: true }))), ...rest]
 }
 
 /** The decks and tunnels a line within `box` may ride. */
@@ -114,11 +115,12 @@ export const readLineSources: LineSources = (z, x, y) => sourcesIn(tileBounds(z,
 /**
  * Sources by tile, read once however many ask at the same time, and kept a
  * while. With `stale`, a tile past its time is still answered from while it is
- * read again, so nobody waits for one that was ever read.
+ * read again, so nobody waits for one that was ever read. An answer that is
+ * not `whole` is kept for `retry` only, and never in place of one that is.
  */
 export function cachedLineSources<T = HeightSource>(
   read: (z: number, x: number, y: number) => Promise<T[]>,
-  { max = 2000, ttl = 600_000, stale = false } = {},
+  { max = 2000, ttl = 600_000, stale = false, retry = 60_000, whole = () => true }: { max?: number; ttl?: number; stale?: boolean; retry?: number; whole?: (sources: T[]) => boolean } = {},
 ): (z: number, x: number, y: number) => Promise<T[]> {
   const cache = new LRUCache<string, T[]>({ max, ttl, allowStale: stale, noDeleteOnStaleGet: stale })
   const pending = new Map<string, Promise<T[]>>()
@@ -129,12 +131,17 @@ export function cachedLineSources<T = HeightSource>(
     let job = pending.get(key)
     if (!job) {
       job = read(z, x, y).then(sources => {
-        cache.set(key, sources)
-        return sources
+        if (whole(sources)) {
+          cache.set(key, sources)
+          return sources
+        }
+        const kept = hit && whole(hit) ? hit : sources
+        cache.set(key, kept, { ttl: Math.min(ttl, retry) })
+        return kept
       }).finally(() => pending.delete(key))
       pending.set(key, job)
     }
-    if (!hit) return job
+    if (!hit || !whole(hit)) return job
     job.catch(error => console.warn('[line elevation] refresh:', error))
     return Promise.resolve(hit)
   }

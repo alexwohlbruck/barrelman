@@ -17,9 +17,9 @@ const cuts: CutLine[] = [
   { kind: 'road', open: 1, at: 3, floor: [100, 100, 97, 94, 94], points: [at(-3), at(0), at(30), at(60), at(63)] },
   { kind: 'road', open: 0, at: 2, floor: [100, 97, 94, 94], points: [at(900), at(880), at(860), at(857)] },
 ]
-const carrier = (): Carrier => {
-  const [line] = boreLines(pieces, cuts)
-  const source = boreSource({ ...line, ...withGroundPoints(line) }, () => 100, -8)
+const carrier = (ground: (p: Point) => number = () => 100, open = cuts): Carrier => {
+  const [line] = boreLines(pieces, open)
+  const source = boreSource({ ...line, ...withGroundPoints(line) }, ground, -8)
   return { ...source, kind: 'tunnel', source: 'estimated' }
 }
 const path: PathLine = { points: [at(-200), at(1100)], distances: [0, 1300] }
@@ -42,10 +42,30 @@ describe('boreLines', () => {
 })
 
 describe('boreSource', () => {
-  test('is never over the ground, and lies at its usual depth where the terrain is unknown', () => {
+  test('is never over the ground', () => {
     const [line] = boreLines(pieces, cuts)
     expect(boreSource(line, () => 93, -8).lifts).toEqual([0, 0, 0, -1, -2, 0, 0, 0])
+  })
+
+  test('lies at its usual depth where nothing is known of the ground', () => {
+    const [line] = boreLines(pieces, [])
     expect(boreSource(line, () => NaN, -8).lifts.every(l => l === -8)).toBe(true)
+  })
+
+  test('without terrain is on the ground at the open end of a cut, and at its usual depth or deeper inside', () => {
+    for (const open of [cuts, [cuts[0]]]) {
+      const { points, lifts } = carrier(() => NaN, open)
+      expect(lifts[0]).toBe(0)
+      if (open.length === 2) expect(lifts.at(-1)).toBe(0)
+      else expect(lifts.at(-1)).toBe(-8)
+      points.forEach((p, i) => { if (metres(p) > 200 && metres(p) < 700) expect(lifts[i]).toBeLessThanOrEqual(-7.9) })
+    }
+  })
+
+  test('has no step where the terrain is known for a part only', () => {
+    const { points, lifts } = carrier(p => (metres(p) < 300 ? 100 : NaN))
+    lifts.slice(1).forEach((l, i) => expect(Math.abs(l - lifts[i])).toBeLessThan(0.16 * (metres(points[i + 1]) - metres(points[i]))))
+    expect(lifts.at(-1)).toBe(0)
   })
 })
 
@@ -62,6 +82,18 @@ describe('a path through the tunnel', () => {
       expect(steepest(p)).toBeLessThan(0.16)
       expect(Math.min(...p.map(q => q[1]!))).toBeCloseTo(91, 1)
     })
+
+  test('leaves and meets the ground without a step where the terrain could not be read', () => {
+    const all = pathStructures(path, [tunnel(60, 860)], [carrier(() => NaN)])
+    const p = all.flatMap(s => s.profile ?? [])
+    expect(p[0].slice(1)).toEqual([100, 0])
+    expect(p.at(-1)!.slice(1)).toEqual([100, 0])
+    // Nothing is eased past the cuts: the path is on the ground from there on.
+    expect(p[0][0]).toBeGreaterThanOrEqual(194)
+    expect(p.at(-1)![0]).toBeLessThanOrEqual(1106)
+    expect(steepest(p)).toBeLessThan(0.16)
+    expect(steepest(p.map(([d, , above]) => [d, above, above]))).toBeLessThan(0.16)
+  })
 
   test('has the same heights the other way round', () => {
     const back: PathLine = { points: [at(1100), at(-200)], distances: [0, 1300] }

@@ -21,6 +21,8 @@ export type HeightSource = {
   kind: SourceKind
   /** OSM ways the line is made of. */
   ways: number[]
+  /** The terrain could not be read this time, so `lifts` are assumed. */
+  unread?: boolean
 }
 
 /** A bridge_decks row, with `coords` in degrees. */

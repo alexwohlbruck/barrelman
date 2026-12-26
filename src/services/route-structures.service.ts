@@ -68,14 +68,14 @@ export function deckCarrier(row: Row): Carrier | null {
   return source && { ...source, id: row.id ?? undefined, kind: 'bridge', layer: row.layer, ...(row.height_source && { source: row.height_source }) }
 }
 
-const tunnelCarrier = ({ points, heights, lifts, relative, half, ways }: HeightSource): Carrier => (
-  { kind: 'tunnel', ways, points, heights: relative ? null : heights, lifts, half, source: 'estimated' })
+const tunnelCarrier = ({ points, heights, lifts, relative, half, ways, unread }: HeightSource): Carrier => (
+  { kind: 'tunnel', ways, points, heights: relative ? null : heights, lifts, half, source: 'estimated', ...(unread && { unread }) })
 
-/** Tunnels a path can run through, by tile. Read again after a day: they change with an import only. */
+/** Tunnels a path can run through, by tile. Read again after a day: they change with an import only. Those read without terrain are read again soon. */
 const tunnelCarriersIn = cachedLineSources(
   async (z, x, y) => (await boresNear(tileBounds(z, x, y)))
     .filter(s => s.kind !== 'rail' && s.ways.length === 1 && s.lifts.every(l => l <= 0)).map(tunnelCarrier),
-  { ttl: 24 * 3_600_000, stale: true },
+  { ttl: 24 * 3_600_000, stale: true, whole: carriers => !carriers.some(c => c.unread) },
 )
 
 /**
