@@ -4,11 +4,13 @@
  *
  *   bun run import/generate-tunnel-cuts.ts                  the REGIONS areas
  *   bun run import/generate-tunnel-cuts.ts --bbox w,s,e,n   one area
+ *   bun run import/generate-tunnel-cuts.ts --bores          only the ways through, from the cuts as stored
  *
  * The area's tunnels are read once, by their tag's index, and only the cells
  * a tunnel's portals can lie in are rebuilt, each in place (see
  * tunnel-cut-cells.ts), so a run can be stopped and started again.
  * GENERATOR_WORKERS cells are solved at once and stored in the cells' order.
+ * Then the ways through between them are solved (tunnel-bores.ts).
  * Update Tunnel Cuts keeps them in step with OSM afterwards.
  */
 import postgres from 'postgres'
@@ -24,6 +26,7 @@ import type { Way } from '../src/lib/tunnel-cuts/build'
 import { CUT_MAX } from '../src/lib/tunnel-cuts/tunnels'
 import { cutsIn, LOCK, READ_PAST, storeCuts, tableMissing } from './tunnel-cut-cells'
 import { tunnelsIn } from '../src/lib/tunnel-cuts/way-rows'
+import { boresMissing, buildBores } from './tunnel-bores'
 
 const args = process.argv.slice(2)
 const CELL = Number(argValue(args, 'cell') ?? 0.25)
@@ -88,12 +91,14 @@ async function main(sql: Sql, workers: number) {
   const dems = Array.from({ length: workers }, () => new Dem())
   let total = 0
   let built = 0
-  for (const area of areas) {
+  for (const area of args.includes('--bores') ? [] : areas) {
     const result = await buildArea(sql, dems, area)
     total += result.total
     built += result.built
   }
   console.log(`Tunnel cuts: ${total} built in ${built} cells.`)
+  if (await boresMissing(sql)) console.warn('WARNING: tunnel_bores does not exist yet, so no ways through were built; run import/create-detail-views.sql.')
+  else console.log(`Tunnel bores: ${await buildBores(sql, dems[0], areas)} tunnels solved.`)
   await lock`SELECT pg_advisory_unlock(${LOCK[0]}, ${LOCK[1]})`
   lock.release()
   await sql.end({ timeout: 5 })

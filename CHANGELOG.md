@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* The way through a tunnel has a height from portal to portal. `tunnel_cuts` tiles carry it as kind `bore`: the floor of every highway and railway tunnel mapped below ground, meeting each cut at the cut's own floor, under the ground, the water and the tunnels over it, and no steeper than its kind of way climbs. Build Tunnel Cuts solves them once the cuts are stored, and Update Tunnel Cuts keeps them current; run Build Tunnel Cuts with "Only the ways through" to add them to a database that has its cuts. The busiest Manhattan tile at z14 grows by 13 KB compressed, downtown Dallas by 2 KB
+
 ### Changed
 
 * **Roads stay even under bridges.** `tunnel_cuts` tiles carry a level bed for every road, path and railway that passes under a bridge: motorways, trunk and primary roads as kind `bed` with `under` true, as before, and all others as the new kind `underpass`, which a client may ignore. Until now it was only the major roads, and only where the terrain was already more than 0.3 m off. Railway bridges count as structures overhead: a street under one used to follow the bridge's own hump in the terrain, 5 m high on North Tryon Street in Charlotte. The bed runs on 72 m past the bridge (24 m on paths), a scrap of terrain between two bridges no longer pulls it off its line, and roads that meet under a bridge meet at one height. A road coming off a bridge is no longer taken to run under it. Nor is one taken to run under the sidewalk beside the bridge it goes onto. `ele` on a road's nodes is kept exactly, as before. Takes effect with the next run of Build Road Beds.
