@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.97] - 2026-12-26
+
 ### Fixed
 
 * **Bridges nobody has surveyed stand nearer their real height.** The rules, checked against lidar:
