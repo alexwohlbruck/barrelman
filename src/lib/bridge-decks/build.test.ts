@@ -274,6 +274,13 @@ describe('buildDecks', () => {
     it('leaves the Harvard Bridge low over the wide Charles', async () => {
       expect(await crest('harvard-bridge', 89636663)).toBeLessThan(8)
     })
+    it('leaves the toll bridge over Mountain Creek Lake low, 2 km of water with no way out to sea', async () => {
+      expect(await crest('mountain-creek-lake-bridge', 25858382)).toBeLessThan(8)
+    })
+    it('keeps the Betsy Ross Bridge high over the ship channel of the Delaware', async () => {
+      expect(await crest('betsy-ross-bridge', 30071247)).toBeGreaterThan(18)
+      expect(await crest('betsy-ross-bridge', 11595934)).toBeGreaterThan(18)
+    })
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {
