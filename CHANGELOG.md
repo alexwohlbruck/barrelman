@@ -14,6 +14,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * `/health` says when a transit rebuild was held back: `timetable` in the transit section carries the last rebuild's verdict and the number of feeds it would have lost.
 * **Wind turbines.** A new tile source `wind_turbines` (zooms 10 to 14) carries wind turbines, windmills and wind pumps as points, with their height, hub height, rotor diameter and output where those are mapped. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
+* **Hydrants, post boxes, flagpoles and bike docks.** A new tile source `street_objects` (zooms 15 and 16) carries them as points, post boxes and docks turned to the road.
 * **Playgrounds and outdoor seating.** A new tile source `play_seating` (zooms 14 to 16) carries playground and seating outlines, each mapped piece of play equipment, and the cafés and restaurants that say they have outdoor seating. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
 
 ### Fixed

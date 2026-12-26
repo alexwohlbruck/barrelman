@@ -636,6 +636,26 @@ postgres:
       buffer: 0
       clip_geom: true
 
+    # Hydrants, post boxes, flagpoles and bike docks, from `street_objects` (see
+    # import/create-detail-views.sql).
+    street_objects:
+      schema: public
+      table: street_objects
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 15
+      maxzoom: 16
+      properties:
+        id: id
+        kind: kind
+        direction: direction
+        height: height
+        capacity: capacity
+      buffer: 0
+      clip_geom: true
+
     # Golf course surfaces, hole lines, hole numbers and pins, from
     # `golf_features` (see import/create-detail-views.sql).
     golf_features:

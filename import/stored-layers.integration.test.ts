@@ -29,6 +29,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   sport_tracks: 'VIEW',
   play_seating: 'VIEW',
   wind_turbines: 'VIEW',
+  street_objects: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -146,6 +147,15 @@ const features: Feature[] = [
   point(-101.4, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:output:electricity': 'yes', location: 'roof' }),
   point(-101.5, 32.4, { power: 'generator', 'generator:source': 'solar' }),
   area(4.64, 51.88, 0.0002, { man_made: 'windmill', building: 'yes', 'generator:output:electricity': 'small' }),
+
+  point(-102.1, 32.4, { emergency: 'fire_hydrant', 'fire_hydrant:type': 'pillar' }),
+  point(-102.2, 32.4, { emergency: 'fire_hydrant', 'fire_hydrant:type': 'underground' }),
+  point(-102.3, 32.4, { amenity: 'post_box' }),
+  { type: 'W', wkt: 'LINESTRING(-102.301 32.4001, -102.299 32.4001)', tags: { highway: 'residential' } },
+  point(-102.4, 32.4, { amenity: 'post_box', direction: 'W' }),
+  point(-102.5, 32.4, { amenity: 'bicycle_rental', capacity: '19' }),
+  point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
+  point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -296,6 +306,19 @@ run('stored tile layers', () => {
       row('turbine', { height: 150, hub: 95, rotor: 110.5 }),
       row('turbine', { axis: 'vertical', output: 225 }),
       row('windmill'),
+    ])
+  })
+
+  test('street_objects face the road where they have a front', async () => {
+    const rows = await sql`SELECT kind, round(direction)::int AS direction, height, capacity
+      FROM street_objects_live ORDER BY fid`
+    const row = (kind: string, more = {}) => ({ kind, direction: null, height: null, capacity: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('hydrant'),
+      row('post_box', { direction: 0 }),
+      row('post_box', { direction: 270 }),
+      row('bike_share', { capacity: 19 }),
+      row('flagpole', { height: 12 }),
     ])
   })
 

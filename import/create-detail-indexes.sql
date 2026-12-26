@@ -105,6 +105,12 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_wind_turbines_geom_idx
   AND ((tags->>'power' = 'generator' AND tags->>'generator:source' = 'wind')
        OR tags->>'man_made' IN ('windmill', 'windpump'));
 
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_street_objects_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type = 'point'
+  AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
+       OR tags->>'man_made' = 'flagpole');
+
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_golf_geom_idx
   ON geo_places USING gist (geom)
   WHERE (geom_type = 'area'

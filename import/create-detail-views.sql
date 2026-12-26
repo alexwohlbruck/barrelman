@@ -1032,6 +1032,54 @@ WHERE geom_type IN ('point', 'area')
   AND COALESCE(tags->>'generator:place', '') <> 'roof';
 SELECT ensure_stored_layer('wind_turbines', 'v1');
 
+-- Small things along streets that street_furniture leaves out. Hydrants and
+-- flagpoles look the same from every side; a post box and a bike dock face the
+-- nearest road unless OSM gives a direction. Hydrants in a wall or under a lid
+-- and shops that rent out bikes are left out.
+DROP VIEW IF EXISTS street_objects_live;
+CREATE VIEW street_objects_live AS
+SELECT o.fid, o.id, o.geom, o.kind,
+       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity
+FROM (
+  SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+         id, geom,
+         CASE
+           WHEN tags->>'emergency' = 'fire_hydrant' THEN 'hydrant'
+           WHEN tags->>'amenity' = 'post_box' THEN 'post_box'
+           WHEN tags->>'amenity' = 'bicycle_rental' THEN 'bike_share'
+           ELSE 'flagpole'
+         END as kind,
+         osm_bearing(tags->>'direction') as direction,
+         osm_metres(tags->>'height') as height,
+         CASE WHEN tags->>'capacity' ~ '^[0-9]{1,3}$' THEN (tags->>'capacity')::int END as capacity
+  FROM geo_places
+  WHERE geom_type = 'point'
+    AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
+         OR tags->>'man_made' = 'flagpole')
+    AND COALESCE(tags->>'fire_hydrant:type', 'pillar') = 'pillar'
+    AND COALESCE(tags->>'post_box:type', 'pillar') <> 'wall'
+    AND NOT (tags->>'amenity' = 'bicycle_rental'
+             AND (tags ? 'shop' OR COALESCE(tags->>'bicycle_rental', 'docking_station') <> 'docking_station'))
+    AND COALESCE(tags->>'indoor', 'no') = 'no'
+    AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop')
+) o
+LEFT JOIN LATERAL (
+  SELECT degrees(ST_Azimuth(m.p, m.closest))::real as bearing
+  FROM geo_places r
+  CROSS JOIN LATERAL (
+    SELECT q.p, ST_ClosestPoint(ST_Transform(r.geom, 3857), q.p) as closest
+    FROM (SELECT ST_Transform(o.geom, 3857) as p) q
+  ) m
+  WHERE o.kind IN ('post_box', 'bike_share') AND o.direction IS NULL
+    AND r.geom_type = 'line' AND r.tags ? 'highway'
+    AND r.tags->>'highway' IN ('trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
+                               'residential', 'living_street', 'service', 'pedestrian', 'busway')
+    AND ST_DWithin(r.geom, o.geom, 25 / 111320.0 / cos(radians(ST_Y(o.geom))))
+  ORDER BY ST_Distance(m.p, m.closest), r.osm_id
+  LIMIT 1
+) near ON true;
+SELECT ensure_stored_layer('street_objects', 'v1');
+
 -- Materials worth a colour of their own. A fixed list, so free text does not
 -- fill a tile's dictionary.
 CREATE OR REPLACE FUNCTION building_material(value text) RETURNS text
