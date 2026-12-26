@@ -358,34 +358,31 @@ SELECT ensure_stored_layer('woods', 'v2');
 -- with a front is otherwise turned to face its nearest way: benches, tables,
 -- racks and fountains face a road or path within 14 m; lamps and billboards
 -- face a carriageway (25 m and 60 m), lamps falling back to a path. An object
--- standing on its way turns side-on to it. Bins and bollards have no front and
--- no bearing.
+-- standing on its way turns side-on to it, those on one way all to the same
+-- side. Bins and bollards have no front and no bearing.
 --
--- MATERIALIZED for the same reason as buildings_3d below: the nearest-way
--- lookup is a join, which Martin cannot push its tile envelope into. Created
--- empty, filled by scripts/refresh-view.sh after an import or update and by the
--- API on startup if still empty. The view carries a version in its comment;
--- bump it with any change to the SELECT and startup rebuilds it empty, to be
--- filled again in the background.
+-- What is right beside a bench says more than its path does. It has its back to
+-- a building, wall, fence or lawn directly behind it, and looks at water or a
+-- playground directly in front. `beside` below lists these with the distance up
+-- to which they agree with benches that have a mapped direction.
+--
+-- A bench mapped as a line or an area stands at its middle and faces across its
+-- length, to the side the rules above say.
+--
+-- Stored for the same reason as buildings_3d below: these lookups are joins,
+-- which Martin cannot push its tile envelope into.
 --
 -- A fountain standing in any body of water, or tagged fountain=nozzle, is a
 -- `fountain_jet`, a plume rather than a basin; few carry the tag. A fountain's
 -- own basin mapped as an area doesn't count. A drinking fountain mapped as
 -- amenity=fountain is `drinking_water`.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'v') THEN
-    DROP VIEW street_furniture;
-  ELSIF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('street_furniture'), 'pg_class'), '') <> 'v4' THEN
-    DROP MATERIALIZED VIEW street_furniture;
-  END IF;
-END $$;
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS street_furniture AS
+DROP VIEW IF EXISTS street_furniture_live;
+CREATE VIEW street_furniture_live AS
 WITH furniture AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
-         osm_id, id, centroid,
+         osm_id, id,
+         CASE WHEN geom_type = 'line' THEN ST_LineInterpolatePoint(geom, 0.5) ELSE centroid END as centroid,
+         CASE WHEN geom_type <> 'point' THEN geom END as shape,
          CASE
            WHEN tags->>'leisure' = 'picnic_table' THEN 'picnic_table'
            WHEN tags->>'highway' = 'street_lamp' THEN 'street_lamp'
@@ -397,7 +394,8 @@ WITH furniture AS MATERIALIZED (
          NULLIF(tags->>'direction', '') as direction,
          COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle
   FROM geo_places
-  WHERE geom_type = 'point'
+  WHERE (geom_type = 'point' OR (tags->>'amenity' = 'bench'
+           AND (geom_type = 'area' OR GeometryType(geom) = 'LINESTRING')))
     AND (tags->>'amenity' IN ('bench', 'waste_basket', 'recycling', 'waste_disposal',
                               'drinking_water', 'bicycle_parking', 'fountain')
          OR tags->>'leisure' = 'picnic_table'
@@ -419,6 +417,22 @@ facing AS (
            WHEN f.kind IN ('bench', 'picnic_table', 'bicycle_parking', 'drinking_water') THEN 'path'
            WHEN f.kind IN ('street_lamp', 'billboard') THEN 'road'
          END as faces,
+         -- The bearing a bench's length runs in, where it is longer than wide.
+         CASE WHEN f.direction IS NULL AND f.shape IS NOT NULL THEN (
+           SELECT CASE WHEN ST_GeometryType(b.box) = 'ST_LineString'
+                         THEN degrees(ST_Azimuth(ST_StartPoint(b.box), ST_EndPoint(b.box)))
+                       WHEN ST_GeometryType(b.box) <> 'ST_Polygon' THEN NULL
+                       WHEN s.a > 1.5 * s.b THEN degrees(ST_Azimuth(s.p1, s.p2))
+                       WHEN s.b > 1.5 * s.a THEN degrees(ST_Azimuth(s.p2, s.p3)) END
+           FROM (SELECT ST_OrientedEnvelope(ST_Transform(f.shape, 3857)) as box) b
+           LEFT JOIN LATERAL (
+             SELECT p1, p2, p3, ST_Distance(p1, p2) as a, ST_Distance(p2, p3) as b
+             FROM (SELECT ST_PointN(ST_ExteriorRing(b.box), 1) as p1,
+                          ST_PointN(ST_ExteriorRing(b.box), 2) as p2,
+                          ST_PointN(ST_ExteriorRing(b.box), 3) as p3
+                   WHERE ST_GeometryType(b.box) = 'ST_Polygon') p
+           ) s ON true
+         ) END as along,
          CASE f.kind WHEN 'billboard' THEN 60 WHEN 'street_lamp' THEN 25 ELSE 14 END as reach
   FROM furniture f
 )
@@ -433,16 +447,49 @@ SELECT f.fid, f.id, f.centroid,
                 AND w.tags->>'water' IS DISTINCT FROM 'fountain'
                 AND ST_Contains(w.geom, f.centroid)))
             THEN 'fountain_jet' ELSE f.kind END as kind,
-       COALESCE(f.direction, nearest.bearing::text, '') as direction
+       COALESCE(f.direction, ((round(CASE
+         WHEN f.along IS NULL THEN COALESCE(beside.bearing, nearest.bearing)
+         WHEN cos(radians(COALESCE(beside.bearing, nearest.bearing, 0) - f.along - 90)) >= 0 THEN f.along + 90
+         ELSE f.along + 270
+       END)::int + 360) % 360)::text, '') as direction
 FROM facing f
+LEFT JOIN LATERAL (
+  SELECT degrees(ST_Azimuth(m.p, m.closest)) + CASE WHEN c.front THEN 0 ELSE 180 END as bearing
+  FROM geo_places s
+  CROSS JOIN LATERAL (
+    SELECT CASE
+             WHEN COALESCE(s.tags->>'building', 'no') NOT IN ('no', 'roof') THEN 1
+             WHEN s.tags->>'barrier' IN ('wall', 'retaining_wall', 'city_wall') THEN 2
+             WHEN s.tags->>'barrier' = 'fence' THEN 3
+             WHEN s.tags->>'natural' IN ('water', 'coastline') OR s.tags->>'waterway' = 'riverbank' THEN 4
+             WHEN s.tags->>'landuse' IN ('grass', 'flowerbed') OR s.tags->>'leisure' = 'garden'
+               OR s.tags->>'natural' IN ('shrubbery', 'scrub') THEN 5
+             WHEN s.tags->>'leisure' = 'playground' THEN 6
+           END as rank
+  ) k
+  CROSS JOIN LATERAL (
+    SELECT k.rank IN (4, 6) as front, (ARRAY[3, 2, 2, 5, 1.5, 3])[k.rank] as reach
+  ) c
+  CROSS JOIN LATERAL (
+    SELECT p, ST_ClosestPoint(ST_Transform(s.geom, 3857), p) as closest
+    FROM (SELECT ST_Transform(f.centroid, 3857) as p) q
+  ) m
+  WHERE f.kind = 'bench' AND f.direction IS NULL
+    AND s.geom_type IN ('line', 'area') AND k.rank IS NOT NULL
+    AND ST_DWithin(s.geom, f.centroid, 5 / 111320.0 / cos(radians(ST_Y(f.centroid))))
+    -- Touching or around the bench it says nothing about a side.
+    AND ST_Distance(m.p, m.closest) * cos(radians(ST_Y(f.centroid))) BETWEEN 0.1 AND c.reach
+  ORDER BY k.rank, ST_Distance(m.p, m.closest), s.osm_id
+  LIMIT 1
+) beside ON true
 LEFT JOIN LATERAL (
   SELECT (round(CASE
             WHEN m.dist < 0.5
-              THEN degrees(ST_Azimuth(m.behind, m.ahead)) + CASE WHEN f.osm_id % 2 = 0 THEN 90 ELSE 270 END
+              THEN degrees(ST_Azimuth(m.behind, m.ahead)) + CASE WHEN r.osm_id % 2 = 0 THEN 90 ELSE 270 END
             ELSE degrees(ST_Azimuth(g.p, m.closest))
           END)::int + 360) % 360 as bearing
   FROM (
-    SELECT r.geom,
+    SELECT r.geom, r.osm_id,
            r.tags->>'highway' IN ('motorway', 'motorway_link', 'trunk', 'trunk_link',
              'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary',
              'tertiary_link', 'unclassified', 'residential', 'living_street', 'service',
@@ -469,12 +516,8 @@ LEFT JOIN LATERAL (
   WHERE m.dist <= CASE WHEN f.faces = 'road' AND r.carriageway THEN f.reach ELSE 14 END
   ORDER BY (f.faces = 'road' AND NOT r.carriageway), m.dist
   LIMIT 1
-) nearest ON true
-WITH NO DATA;
-
-COMMENT ON MATERIALIZED VIEW street_furniture IS 'v4';
-CREATE UNIQUE INDEX IF NOT EXISTS street_furniture_fid_idx ON street_furniture (fid);
-CREATE INDEX IF NOT EXISTS street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
+) nearest ON true;
+SELECT ensure_stored_layer('street_furniture', 'v5');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
