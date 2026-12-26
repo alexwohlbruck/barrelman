@@ -660,6 +660,17 @@ postgres:
         kind: kind
         height: height
         line: line
+        fence_type: fence_type
+        wall: wall
+        material: material
+        colour: colour
+        kerb: kerb
+        width: width
+        metres: metres
+        area: area
+        sides: sides
+        layer: layer
+        min_height: min_height
       buffer: 64
       clip_geom: true
 
