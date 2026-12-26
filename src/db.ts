@@ -352,6 +352,7 @@ const STORED_LAYERS = [
   'buildings_3d', 'coaster_tracks', 'parking_areas', 'street_trees', 'tree_rows', 'woods',
   'object_lines', 'stairs', 'object_areas', 'golf_features', 'ski_features', 'sport_tracks',
   'play_seating', 'wind_turbines', 'street_objects', 'tall_structures',
+  'substations',
 ]
 
 /**

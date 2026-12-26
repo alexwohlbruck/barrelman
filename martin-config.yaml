@@ -676,6 +676,27 @@ postgres:
       buffer: 0
       clip_geom: true
 
+    # Substation yards as whole outlines, and the equipment mapped in them, from
+    # `substations` (see import/create-detail-views.sql). Not clipped: a client
+    # lays a yard out from its outline.
+    substations:
+      schema: public
+      table: substations
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 13
+      maxzoom: 15
+      properties:
+        id: id
+        kind: kind
+        type: type
+        voltage: voltage
+        barrier: barrier
+      buffer: 0
+      clip_geom: false
+
     # Golf course surfaces, hole lines, hole numbers and pins, from
     # `golf_features` (see import/create-detail-views.sql).
     golf_features:

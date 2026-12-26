@@ -1104,6 +1104,60 @@ WHERE geom_type IN ('point', 'area')
   AND COALESCE(tags->>'location', '') NOT IN ('roof', 'rooftop', 'indoor');
 SELECT ensure_stored_layer('tall_structures', 'v1');
 
+-- Substations that stand in the open, as whole outlines, and what is mapped
+-- inside them. A client lays a yard out from its outline, voltage and type, so
+-- the tiles do not clip it. Transformers and switches out on the poles of a
+-- line are left out. `entry` is the point of the outline nearest to a service
+-- road, where its gate is, for yards mapped as a way.
+DROP VIEW IF EXISTS substations_live;
+CREATE VIEW substations_live AS
+WITH yards AS (
+  SELECT osm_id, osm_type, id, geom, geom_type, tags
+  FROM geo_places
+  WHERE geom_type IN ('point', 'area')
+    AND tags->>'power' = 'substation'
+    AND COALESCE(tags->>'building', 'no') = 'no'
+    AND COALESCE(tags->>'indoor', 'no') = 'no'
+    AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop', 'kiosk')
+)
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       id, geom,
+       CASE WHEN geom_type = 'area' THEN 'yard' ELSE 'cabinet' END as kind,
+       CASE WHEN tags->>'substation' IN ('transmission', 'distribution', 'minor_distribution', 'switching',
+                                         'industrial', 'generation', 'traction', 'converter', 'transition',
+                                         'compensation')
+            THEN tags->>'substation' END as type,
+       CASE WHEN tags->>'voltage' ~ '^[0-9]{2,7}( *; *[0-9]{2,7})*$' THEN replace(tags->>'voltage', ' ', '') END as voltage,
+       CASE WHEN tags->>'barrier' IN ('fence', 'wall') THEN tags->>'barrier' END as barrier
+FROM yards
+WHERE geom_type = 'area' OR tags->>'substation' = 'minor_distribution'
+UNION ALL
+SELECT DISTINCT ON (e.osm_type, e.osm_id)
+       (e.osm_id * 4 + CASE e.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
+       e.id, e.geom, e.tags->>'power' as kind, NULL::text as type,
+       CASE WHEN e.tags->>'voltage' ~ '^[0-9]{2,7}( *; *[0-9]{2,7})*$' THEN replace(e.tags->>'voltage', ' ', '') END as voltage,
+       NULL::text as barrier
+FROM yards y
+JOIN geo_places e ON e.geom && y.geom AND ST_Intersects(e.geom, y.geom)
+WHERE y.geom_type = 'area'
+  AND e.geom_type IN ('point', 'line')
+  AND e.tags->>'power' IN ('transformer', 'portal', 'switch', 'compensator')
+UNION ALL
+SELECT y.osm_id * 4 + 3 as fid,
+       y.id, entry.geom, 'entry' as kind, NULL::text as type, NULL::text as voltage, NULL::text as barrier
+FROM yards y
+CROSS JOIN LATERAL (
+  SELECT ST_ClosestPoint(ST_Boundary(y.geom), r.geom) as geom
+  FROM geo_places r
+  WHERE r.geom_type = 'line' AND r.tags ? 'highway'
+    AND r.tags->>'highway' IN ('service', 'track')
+    AND ST_DWithin(r.geom, y.geom, 15 / 111320.0)
+  ORDER BY ST_Distance(ST_Boundary(y.geom), r.geom), r.osm_id
+  LIMIT 1
+) entry
+WHERE y.geom_type = 'area' AND y.osm_type = 'W';
+SELECT ensure_stored_layer('substations', 'v1');
+
 -- Materials worth a colour of their own. A fixed list, so free text does not
 -- fill a tile's dictionary.
 CREATE OR REPLACE FUNCTION building_material(value text) RETURNS text

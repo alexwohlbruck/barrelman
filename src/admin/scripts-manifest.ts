@@ -433,6 +433,7 @@ export const SCRIPTS: ScriptDef[] = [
           { label: 'Wind turbines and windmills', value: 'wind_turbines' },
           { label: 'Hydrants, post boxes, flagpoles and bike docks', value: 'street_objects' },
           { label: 'Masts, chimneys and water towers', value: 'tall_structures' },
+          { label: 'Electrical substations', value: 'substations' },
           { label: 'Tree rows', value: 'tree_rows' },
           { label: 'Woods', value: 'woods' },
           { label: 'Golf courses', value: 'golf_features' },

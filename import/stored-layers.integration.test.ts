@@ -31,6 +31,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   wind_turbines: 'VIEW',
   street_objects: 'VIEW',
   tall_structures: 'VIEW',
+  substations: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -164,6 +165,16 @@ const features: Feature[] = [
   point(-103.4, 32.4, { man_made: 'chimney', height: '60 m' }),
   point(-103.5, 32.4, { man_made: 'water_tower' }),
   area(-103.6, 32.4, 0.0001, { man_made: 'water_tower', building: 'yes' }),
+
+  area(-104.1, 32.4, 0.002, { power: 'substation', substation: 'transmission', voltage: '230000; 100000', barrier: 'fence' }),
+  point(-104.099, 32.401, { power: 'transformer', voltage: '230000' }),
+  line(-104.0995, 32.4005, { power: 'portal' }),
+  line(-104.1021, 32.401, { highway: 'service' }),
+  point(-104.2, 32.4, { power: 'transformer' }),
+  area(-104.3, 32.4, 0.0001, { power: 'substation', building: 'yes' }),
+  area(-104.4, 32.4, 0.0001, { power: 'substation', location: 'underground' }),
+  point(-104.5, 32.4, { power: 'substation', substation: 'minor_distribution' }),
+  point(-104.6, 32.4, { power: 'substation' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -338,6 +349,20 @@ run('stored tile layers', () => {
       row('mast', { construction: 'lattice' }),
       row('chimney', { height: 60 }),
       row('water_tower'),
+    ])
+  })
+
+  test('substations carry whole yards, what stands in them and their gate', async () => {
+    const rows = await sql`
+      SELECT kind, type, voltage, barrier, ST_GeometryType(geom) as shape FROM substations_live ORDER BY kind`
+    const row = (kind: string, shape: string, more = {}) =>
+      ({ kind, type: null, voltage: null, barrier: null, shape, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('cabinet', 'ST_Point', { type: 'minor_distribution' }),
+      row('entry', 'ST_Point'),
+      row('portal', 'ST_LineString'),
+      row('transformer', 'ST_Point', { voltage: '230000' }),
+      row('yard', 'ST_Polygon', { type: 'transmission', voltage: '230000;100000', barrier: 'fence' }),
     ])
   })
 
