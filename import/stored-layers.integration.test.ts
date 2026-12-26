@@ -27,6 +27,11 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  play_seating: 'VIEW',
+  wind_turbines: 'VIEW',
+  street_objects: 'VIEW',
+  tall_structures: 'VIEW',
+  substations: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -125,6 +130,51 @@ const features: Feature[] = [
   ring(-71.3, 42.39, 0.001, { leisure: 'track', sport: 'running;athletics', lanes: 'eight' }),
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
+
+  area(-73.97, 40.77, 0.0004, { leisure: 'playground', playground: 'swing;slide', surface: 'Woodchips' }),
+  point(-73.97, 40.77, { playground: 'Swing; slide', direction: 'SW' }),
+  line(-73.96, 40.77, { playground: 'slide', direction: 'down' }),
+  point(-73.95, 40.77, { playground: 'hopscotch' }),
+  point(-73.94, 40.77, { leisure: 'playground', indoor: 'yes' }),
+  area(-73.93, 40.77, 0.0002, { leisure: 'outdoor_seating', covered: 'yes', outdoor_seating: 'yes' }),
+  point(-73.92, 40.77, { amenity: 'cafe', outdoor_seating: 'sidewalk;street' }),
+  area(-73.91, 40.77, 0.0002, { amenity: 'restaurant', building: 'yes', outdoor_seating: 'yes' }),
+  point(-73.9, 40.77, { amenity: 'cafe', outdoor_seating: 'no' }),
+  point(-73.89, 40.77, { amenity: 'cafe', outdoor_seating: 'separate' }),
+  point(-73.88, 40.77, { amenity: 'bar', outdoor_seating: 'roof' }),
+
+  point(-101.1, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:output:electricity': '1.5 MW' }),
+  point(-101.2, 32.4, { power: 'generator', 'generator:source': 'wind', height: '150', 'height:hub': '95 m', 'rotor:diameter': '110,5 m' }),
+  point(-101.3, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:type': 'vertical_axis', 'generator:output:electricity': '225kW' }),
+  point(-101.4, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:output:electricity': 'yes', location: 'roof' }),
+  point(-101.5, 32.4, { power: 'generator', 'generator:source': 'solar' }),
+  area(4.64, 51.88, 0.0002, { man_made: 'windmill', building: 'yes', 'generator:output:electricity': 'small' }),
+
+  point(-102.1, 32.4, { emergency: 'fire_hydrant', 'fire_hydrant:type': 'pillar' }),
+  point(-102.2, 32.4, { emergency: 'fire_hydrant', 'fire_hydrant:type': 'underground' }),
+  point(-102.3, 32.4, { amenity: 'post_box' }),
+  { type: 'W', wkt: 'LINESTRING(-102.301 32.4001, -102.299 32.4001)', tags: { highway: 'residential' } },
+  point(-102.4, 32.4, { amenity: 'post_box', direction: 'W' }),
+  point(-102.5, 32.4, { amenity: 'bicycle_rental', capacity: '19' }),
+  point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
+  point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
+
+  point(-103.1, 32.4, { man_made: 'mast', 'tower:type': 'communication', 'tower:construction': 'guyed_lattice', height: '175' }),
+  point(-103.2, 32.4, { man_made: 'mast', 'tower:type': 'lighting' }),
+  point(-103.3, 32.4, { man_made: 'tower', 'tower:type': 'communication', 'tower:construction': 'lattice' }),
+  point(-103.4, 32.4, { man_made: 'chimney', height: '60 m' }),
+  point(-103.5, 32.4, { man_made: 'water_tower' }),
+  area(-103.6, 32.4, 0.0001, { man_made: 'water_tower', building: 'yes' }),
+
+  area(-104.1, 32.4, 0.002, { power: 'substation', substation: 'transmission', voltage: '230000; 100000', barrier: 'fence' }),
+  point(-104.099, 32.401, { power: 'transformer', voltage: '230000' }),
+  line(-104.0995, 32.4005, { power: 'portal' }),
+  line(-104.102, 32.401, { highway: 'service' }),
+  point(-104.2, 32.4, { power: 'transformer' }),
+  area(-104.3, 32.4, 0.0001, { power: 'substation', building: 'yes' }),
+  area(-104.4, 32.4, 0.0001, { power: 'substation', location: 'underground' }),
+  point(-104.5, 32.4, { power: 'substation', substation: 'minor_distribution' }),
+  point(-104.6, 32.4, { power: 'substation' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -250,6 +300,71 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('play_seating tells places, equipment and venues apart', async () => {
+    const rows = await sql`SELECT kind, item, place, covered, direction, surface FROM play_seating_live ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ kind, item: null, place: null, covered: null, direction: null, surface: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('playground', { surface: 'woodchips' }),
+      row('equipment', { item: 'swing', direction: 225 }),
+      row('equipment', { item: 'slide' }),
+      row('seating', { covered: true }),
+      row('venue', { place: 'sidewalk' }),
+      row('venue'),
+    ])
+  })
+
+  test('wind_turbines are points with their sizes in metres and kilowatts', async () => {
+    const rows = await sql`SELECT GeometryType(geom) AS type, kind, axis, height, hub, rotor, output
+      FROM wind_turbines_live ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ type: 'POINT', kind, axis: null, height: null, hub: null, rotor: null, output: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('turbine', { output: 1500 }),
+      row('turbine', { height: 150, hub: 95, rotor: 110.5 }),
+      row('turbine', { axis: 'vertical', output: 225 }),
+      row('windmill'),
+    ])
+  })
+
+  test('street_objects face the road where they have a front', async () => {
+    const rows = await sql`SELECT kind, round(direction)::int AS direction, height, capacity
+      FROM street_objects_live ORDER BY fid`
+    const row = (kind: string, more = {}) => ({ kind, direction: null, height: null, capacity: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('hydrant'),
+      row('post_box', { direction: 0 }),
+      row('post_box', { direction: 270 }),
+      row('bike_share', { capacity: 19 }),
+      row('flagpole', { height: 12 }),
+    ])
+  })
+
+  test('tall_structures leave out buildings and lamp posts', async () => {
+    const rows = await sql`SELECT kind, height, width, construction FROM tall_structures_live ORDER BY fid`
+    const row = (kind: string, more = {}) => ({ kind, height: null, width: null, construction: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('mast', { height: 175, construction: 'guyed' }),
+      row('mast', { construction: 'lattice' }),
+      row('chimney', { height: 60 }),
+      row('water_tower'),
+    ])
+  })
+
+  test('substations carry whole yards, what stands in them and their gate', async () => {
+    const rows = await sql`
+      SELECT kind, type, voltage, barrier, ST_GeometryType(geom) as shape FROM substations_live ORDER BY kind`
+    const row = (kind: string, shape: string, more = {}) =>
+      ({ kind, type: null, voltage: null, barrier: null, shape, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('cabinet', 'ST_Point', { type: 'minor_distribution' }),
+      row('entry', 'ST_Point'),
+      row('portal', 'ST_LineString'),
+      row('transformer', 'ST_Point', { voltage: '230000' }),
+      row('yard', 'ST_Polygon', { type: 'transmission', voltage: '230000;100000', barrier: 'fence' }),
+    ])
+  })
 
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {
     const colour = async () => (await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`)[0].colour
