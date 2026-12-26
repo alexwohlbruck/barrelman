@@ -19,6 +19,7 @@ type Recorded = {
   water: LngLat[][]
   wikidata: Array<[number, string]>
   seamarks?: Array<{ point: LngLat; clearance: number }>
+  shipping?: LngLat[][]
   ground: { west: number; north: number; dLng: number; dLat: number; cols: number; rows: number; decimetres: string }
 }
 
@@ -36,6 +37,7 @@ export async function recorded(name: string): Promise<{ input: DeckInput; ground
     water: raw.water.map(r => r.map(toPoint)),
     wikidata: new Map(raw.wikidata),
     seamarks: (raw.seamarks ?? []).map(m => ({ point: toPoint(m.point), clearance: m.clearance })),
+    shipping: (raw.shipping ?? []).map(line => line.map(toPoint)),
   }
   const { west, north, dLng, dLat, cols, rows, decimetres } = raw.ground
   const heights = new Int16Array(Buffer.from(decimetres, 'base64').buffer.slice(0))

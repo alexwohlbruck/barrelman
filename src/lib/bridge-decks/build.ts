@@ -117,6 +117,8 @@ export type DeckInput = {
   wikidata: Map<number, string>
   /** Seamarks charting a bridge's clearance, other than on its outline. */
   seamarks?: Seamark[]
+  /** Where OSM has ships pass: lines they follow, and the waters laid out for them as closed rings. */
+  shipping?: Point[][]
 }
 
 export type Deck = {
@@ -308,9 +310,9 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   if (base) out.push(...levelNeeds(s.chain.points, s.chain.points.map(p => within(p, outline!.rings)), outline!, base.ground).map(n => (hung !== null ? { ...n, height: n.height - hung } : { ...n, exact: n.exact && s.chain.layer === base.layer })))
   if (input.seamarks?.length) out.push(...clearanceNeeds(s.chain.points, s.d, s.g.map(surface), input.seamarks.filter(m => covers(grow(own, SEAMARK_REACH), m.point))))
   out.push(...wayEle(s, input))
-  // Nothing says how high it is: over wide water, high enough for ships, but for a bridge that opens for them.
+  // Nothing says how high it is: high enough for ships where they pass, but for a bridge that opens for them.
   const opens = input.ways.some(w => w.movable && s.chain.ways.includes(w.id))
-  if (tall && !base && !opens && !out.some(n => !n.span && n.exact)) sailed(out, s.d)
+  if (tall && !base && !outline?.limited && !opens && !out.some(n => !n.span && n.exact)) sailed(out, s.d, passing(s, input.shipping ?? []))
   return out
 }
 
@@ -334,21 +336,33 @@ export function still(d: number[], g: number[]): boolean[] {
 }
 
 /**
- * Room for ships where nothing records it: `per` metre of water wider than
- * `from`, up to `most`, reached from the banks at `bank`. Stretches less than
- * `gap` apart, as at a pier's island, are one.
+ * Room for ships where they pass and nothing records it: `per` metre of water
+ * wider than `from`, up to `most`, reached from the banks at `bank`. Stretches
+ * less than `gap` apart, as at a pier's island, are one. Width alone says
+ * nothing: a lake or a dammed river is as wide, and its bridges stand low.
  */
 const SAILED = { from: 100, per: 0.12, most: 20, bank: 0.08, gap: 5 * STEP }
 
-/** Raises the needs over each stretch of water by how wide it is, less toward its banks. */
-function sailed(needs: Need[], d: number[]) {
+/** Where ships pass beneath a deck, in metres along it. */
+function passing(s: Pick<Solved, 'chain' | 'd'>, shipping: Point[][]): number[] {
+  const { points } = s.chain
+  const own = box(points)
+  return shipping.filter(line => meet(own, box(line))).flatMap(line => {
+    const closed = line.length > 3 && key(line[0]) === key(line[line.length - 1])
+    return [...crossings(points, line, 0, s.d), ...(closed ? s.d.filter((_, i) => inside(points[i], line)) : [])]
+  })
+}
+
+/** Raises the needs over each stretch of water ships pass on, at `ships` along the deck, by how wide it is, less toward its banks. */
+function sailed(needs: Need[], d: number[], ships: number[]) {
+  if (!ships.length) return
   const wet = needs.filter(n => n.span).sort((a, b) => a.at - b.at)
   for (let i = 0; i < wet.length; ) {
     let j = i
     while (j + 1 < wet.length && wet[j + 1].at - wet[j].at <= SAILED.gap) j++
     const [a, b] = [wet[i].at, wet[j].at]
     const more = Math.min(SAILED.most, CLEARANCE.water + SAILED.per * (b - a - SAILED.from)) - CLEARANCE.water
-    if (more > 0) for (let k = i; k <= j; k++) wet[k].height += Math.min(more, SAILED.bank * Math.min(wet[k].at - a, b - wet[k].at))
+    if (more > 0 && ships.some(at => at >= a - SAILED.gap && at <= b + SAILED.gap)) for (let k = i; k <= j; k++) wet[k].height += Math.min(more, SAILED.bank * Math.min(wet[k].at - a, b - wet[k].at))
     i = j + 1
   }
 }
