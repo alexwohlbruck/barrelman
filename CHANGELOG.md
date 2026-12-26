@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Whole buildings.** The tile source `buildings_3d_whole` serves the buildings of `buildings_3d` with their whole outline in every tile they reach into, so a client can stand a building that a tile edge cuts at one height. It reads the same table, so nothing is rebuilt. To serve it, add its entry to your `martin-config.yaml` and restart Martin.
+
 ## [0.10.95] - 2026-12-25
 
 ### Fixed
