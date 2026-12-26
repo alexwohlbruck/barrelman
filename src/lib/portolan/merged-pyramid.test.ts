@@ -111,6 +111,22 @@ describe('mergePyramids', () => {
     expect(feedsAt(0, 0, 0)).toEqual(['a:A', 'b:B2'])
   })
 
+  test("names each feed's time zone and keeps one it can no longer read", () => {
+    const entries = [feed('a', [0, 0, 1, 1]), feed('b', [0, 0, 1, 1])]
+    index(entries)
+    put('a', 0, 0, 0, tile('A'))
+    put('b', 0, 0, 0, tile('B'))
+    const [first] = mergePyramids(dir)
+    expect(tileJson()).not.toHaveProperty('timezones')
+
+    const [zoned] = mergePyramids(dir, undefined, () => ({ a: 'Asia/Tokyo', gone: 'Europe/Paris' }))
+    expect(tileJson().timezones).toEqual({ a: 'Asia/Tokyo' })
+    expect(zoned).toMatchObject({ written: 0, version: first.version })
+
+    mergePyramids(dir, undefined, () => ({ b: 'America/Chicago' }))
+    expect(tileJson().timezones).toEqual({ a: 'Asia/Tokyo', b: 'America/Chicago' })
+  })
+
   test('drops what a feed leaving the index drew', () => {
     const a = feed('a', [0, 0, 1, 1])
     const b = feed('b', [0, 0, 1, 1])

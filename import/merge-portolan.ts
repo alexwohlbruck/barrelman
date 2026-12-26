@@ -12,6 +12,7 @@
 import { join } from 'path'
 import { resolvePortolanTilesDir } from '../src/config/portolan'
 import { argValue } from '../src/lib/cli-args'
+import { readFeedTimezones } from '../src/lib/portolan/feed-timezones'
 import { mergeIsStale, mergePyramids } from '../src/lib/portolan/merged-pyramid'
 
 export function liveTilesDir(): string {
@@ -19,9 +20,12 @@ export function liveTilesDir(): string {
   return resolvePortolanTilesDir(process.env.PORTOLAN_TILES_DIR ? undefined : workspace && join(workspace, 'build/tiles'))
 }
 
+/** The workspace the live pyramids were built in, two levels above them unless it is set. */
+const workspaceOf = (tilesDir: string) => process.env.PORTOLAN_WORKSPACE || join(tilesDir, '../..')
+
 export function mergeLive(dir = liveTilesDir()): boolean {
   const started = Date.now()
-  const tallies = mergePyramids(dir, line => console.log(`  ${line}`))
+  const tallies = mergePyramids(dir, line => console.log(`  ${line}`), feeds => readFeedTimezones(workspaceOf(dir), feeds))
   for (const t of tallies) {
     console.log(
       `${t.tier}: ${t.feeds} feeds, ${t.tiles} tiles, ${t.written} written, ${t.removed} removed` +
