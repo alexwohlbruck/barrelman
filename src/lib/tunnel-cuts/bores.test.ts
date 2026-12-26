@@ -113,6 +113,20 @@ describe('a way that lies in its cut from end to end', () => {
   })
 })
 
+test('two mouths too close for their heights make only the way between them steep', () => {
+  const bend: [number, number][] = [[0, 0], [60, 0], [700, 0], [1400, 0]]
+  const ways = bend.slice(1).map(([x], i) => road(i + 1, [at(bend[i][0]), at(x)]))
+  const branch = road(9, [at(60), at(60, 30)])
+  const up: Mouth = { kind: 'road', line: [30, 27, 24].map(y => at(60, y)), floor: [96, 96, 96], edges: [4, 4] }
+  // 86 m at one mouth, 96 m at the next, 90 m on: over the usual grade; the other end lies low and far, under a dip.
+  const out = solve([...ways, branch], [mouth(0, 1, 86), mouth(1400, -1, 86), up], { ground: p => (metres(p) > 900 && metres(p) < 1000 ? 80 : 100) })
+  const by = new Map(out.map(b => [b.way, b]))
+  expect(by.get(9)!.floor.at(-1)).toBeCloseTo(96, 1)
+  expect(by.get(1)!.floor[0]).toBeCloseTo(86, 1)
+  expect(Math.max(steepest(by.get(1)!), steepest(by.get(9)!))).toBeGreaterThan(0.1)
+  expect(steepest(by.get(3)!)).toBeLessThan(0.066)
+})
+
 test('a cut near both ends of a short way is the mouth of the one it leads in from', () => {
   for (const [points, open] of [[[at(0), at(30)], [true, false]], [[at(30), at(0)], [false, true]]] as const) {
     const cut: Mouth = { kind: 'road', line: [4, 7, 10, 13, 16, 19, 22].map(d => at(d)), floor: Array(7).fill(94), edges: [4, 4] }

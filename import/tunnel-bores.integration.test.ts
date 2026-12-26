@@ -12,7 +12,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { Dem } from '../src/lib/bridge-decks/dem'
 import { buildArea } from './generate-tunnel-cuts'
-import { buildBores, buildNetworks, type Box } from './tunnel-bores'
+import { buildBores, buildNetwork, type Box } from './tunnel-bores'
 
 const DATABASE_URL = process.env.BARRELMAN_INTEGRATION_TESTS ? process.env.DATABASE_URL : undefined
 const SCHEMA = 'tunnel_bores_test'
@@ -111,8 +111,8 @@ run('tunnel bores', () => {
 
   test('comes out the same whichever tunnel is asked for', async () => {
     const before = await bores()
-    await buildNetworks(sql, ridge(), [5])
-    await buildNetworks(sql, ridge(), [3])
+    await buildNetwork(sql, ridge(), 5)
+    await buildNetwork(sql, ridge(), 3)
     expect(await bores()).toEqual(before)
     await sql`TRUNCATE tunnel_bores`
     await buildBores(sql, ridge(), [[-80.831, 35.224, -80.829, 35.226], [-80.82, 35.2, -80.8, 35.22]])

@@ -19,8 +19,6 @@ import { nodeHeights } from './bridge-deck-cells'
 type Sql = postgres.Sql
 export type Box = [number, number, number, number]
 
-/** Tunnels started from at once. */
-const BATCH = 100
 /** Ways whose ground is read at once: a decoded terrain tile is about 1 MB. */
 const GROUND_BATCH = 16
 /** Metres around a tunnel's end its cut's portal lies within. */
@@ -32,10 +30,10 @@ const metresOf = (v: string | null) => (v && /^\s*\d+(\.\d+)?\s*(m|metres|meters
 
 type Tunnel = BoreWay & { id: number }
 
-/** Every tunnel underground that `ids` join or cross, and those that these do, and so on. */
-async function network(sql: Sql, ids: number[]): Promise<Tunnel[]> {
+/** Every tunnel underground that this one joins or crosses, and those that these do, and so on. */
+async function network(sql: Sql, id: number): Promise<Tunnel[]> {
   const found = new Map<number, Tunnel>()
-  for (let from = ids; from.length;) {
+  for (let from = [id]; from.length;) {
     const rows: Array<WayRow & { width: string | null; lanes: string | null }> = await sql`
       SELECT DISTINCT ON (g.osm_id) ${wayColumns(sql)}, g.tags->>'width' AS width, g.tags->>'lanes' AS lanes
       FROM geo_places a JOIN geo_places g ON g.geom && a.geom AND ST_Intersects(g.geom, a.geom)
@@ -46,7 +44,7 @@ async function network(sql: Sql, ids: number[]): Promise<Tunnel[]> {
       const way = toWay(r)
       if (way?.id === undefined || found.has(way.id)) continue
       found.set(way.id, { ...way, id: way.id, width: metresOf(r.width) || undefined, lanes: Number.parseInt(r.lanes ?? '') || undefined })
-      if (!ids.includes(way.id)) from.push(way.id)
+      if (way.id !== id) from.push(way.id)
     }
   }
   // In one order whatever was asked for, so sums come out the same to the last bit.
@@ -100,9 +98,9 @@ async function waterOver(sql: Sql, tunnels: Tunnel[]) {
   return waterDepth(areas.map(a => a.coords.map(ring => ring.map(mercator))), coasts.map(c => c.coords.map(mercator)))
 }
 
-/** Solves and stores the whole networks these tunnels belong to; the ways done. */
-export async function buildNetworks(sql: Sql, dem: Dem, ids: number[]): Promise<Set<number>> {
-  const tunnels = await network(sql, ids)
+/** Solves and stores the whole network a tunnel belongs to; the ways done. */
+export async function buildNetwork(sql: Sql, dem: Dem, id: number): Promise<Set<number>> {
+  const tunnels = await network(sql, id)
   if (tunnels.length) {
     const laid = layOut(tunnels, await mouthsOf(sql, tunnels))
     const heights = new Map<string, number>()
@@ -152,11 +150,11 @@ export async function buildBores(sql: Sql, dem: Dem, boxes: Box[], skip = new Se
       GROUP BY s.way`
     const orphaned = new Set(gone.map(g => Number(g.way)))
     const wanted = [...new Set([...ids, ...gone.flatMap(g => g.beside.map(Number)).filter(w => !orphaned.has(w))])]
-    for (let i = 0; i < wanted.length; i += BATCH) {
-      const next = wanted.slice(i, i + BATCH).filter(id => !skip.has(id))
-      if (!next.length) continue
-      const done = await buildNetworks(sql, dem, next)
-      for (const id of [...done, ...next]) skip.add(id)
+    // One network at a time: the water over another would reach into this one's.
+    for (const id of wanted) {
+      if (skip.has(id)) continue
+      const done = await buildNetwork(sql, dem, id)
+      for (const way of [...done, id]) skip.add(way)
       solved += done.size
     }
   }

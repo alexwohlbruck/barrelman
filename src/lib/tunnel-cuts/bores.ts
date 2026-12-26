@@ -37,6 +37,9 @@ const OFF_LINE = 0.1
 const OFF_FLOOR = 0.05
 /** Metres of bore served as one piece, so a tile carries only what is near it. */
 const PIECE = 500
+/** Rounds in which ways between mouths too far apart in height are made steeper, and the most times a way's own grade. */
+const STEEPER = 40
+const STEEPEST = 15
 /** Rounds in which tunnels make room for those over them. */
 const ROUNDS = 4
 
@@ -88,8 +91,8 @@ function fromPortal(points: Point[], mouth: Mouth, unit: number): Point[] {
   return points
 }
 
-/** Every point's least `value`, or that of a point near it raised by `grade` for each metre between them. */
-function lowered(vertices: Vertex[], value: number[], grade: number[]): number[] {
+/** Every point's least `value`, or that of a point near it raised by `grade` for each metre between them; `from` is filled with the point next to it on the way there. */
+function lowered(vertices: Vertex[], value: number[], grade: number[], from?: number[]): number[] {
   const out = [...value]
   const queue = new Heap()
   value.forEach((v, i) => Number.isFinite(v) && queue.push(v, i))
@@ -97,9 +100,10 @@ function lowered(vertices: Vertex[], value: number[], grade: number[]): number[]
     const [v, i] = next
     if (v > out[i]) continue
     for (const [to, metres] of vertices[i].links) {
-      const h = v + metres * grade[i]
+      const h = v + metres * Math.max(grade[i], grade[to])
       if (h < out[to] - 1e-6) {
         out[to] = h
+        if (from) from[to] = i
         queue.push(h, to)
       }
     }
@@ -322,19 +326,26 @@ export function solveBores(laid: Laid[], { ground, water = () => 0, open = () =>
   }
   const parts = partsOf(vertices)
   const grade = vertices.map(v => PROFILES[v.kind].grade)
-  // Mouths too far apart in height for that grade are met by a steeper one.
-  for (const part of parts) {
-    let steep = 1
-    const inPart = new Set(part)
-    const pins = part.filter(i => vertices[i].pin !== undefined)
-    if (pins.length < 2) continue
-    for (let round = 0; round < 12; round++) {
-      const own = grade.map(g => g * steep)
-      const low = lowered(vertices, vertices.map((v, i) => (v.pin !== undefined && inPart.has(i) ? v.pin : Infinity)), own)
-      if (pins.every(i => low[i] > vertices[i].pin! - 0.01)) break
-      steep *= 1.25
+  // Mouths too far apart in height for that grade are met by a steeper one, on the way between them alone: a whole subway hangs together.
+  const own = [...grade]
+  for (let round = 0; round < STEEPER; round++) {
+    const from: number[] = []
+    const low = lowered(vertices, vertices.map(v => v.pin ?? Infinity), grade, from)
+    const more = new Map<number, number>()
+    vertices.forEach((v, i) => {
+      if (v.pin === undefined || low[i] > v.pin - 0.01) return
+      const between = [i]
+      let at = i
+      while (from[at] !== undefined) between.push(at = from[at])
+      const by = (v.pin - low[at]) / Math.max(low[i] - low[at], 1e-6)
+      for (const k of between) more.set(k, Math.max(more.get(k) ?? 1, by))
+    })
+    let moved = false
+    for (const [i, by] of more) {
+      const next = Math.min(own[i] * STEEPEST, grade[i] * by * 1.0001)
+      if (next > grade[i]) [grade[i], moved] = [next, true]
     }
-    if (steep > 1) for (const i of part) grade[i] *= steep
+    if (!moved) break
   }
 
   const line = straight(vertices, parts)
