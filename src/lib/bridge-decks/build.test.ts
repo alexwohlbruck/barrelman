@@ -194,6 +194,30 @@ describe('buildDecks', () => {
     expect(await end(30)).toBeCloseTo(200, 0)
   })
 
+  it('leaves an end where a survey has it, whatever step the terrain has further on', async () => {
+    // A step up of 5 m, 60 m past the end.
+    const walled = { async load() {}, at: ([x]: Point) => (x > east(260)[0] ? 205 : 200) }
+    const end = (pins?: Way['pins']) => buildDecks(input({
+      ways: [{ ...way(1, 0, 200), points: [east(0), east(180), east(200)], ...(pins ? { pins } : {}) }],
+      onGround: new Set([key(east(0)), key(east(200))]),
+    }), walled).then(([deck]) => deck.heights.at(-1)!)
+    expect(await end()).toBeCloseTo(205, 0)
+    expect(await end([{ vertex: 0, height: 200, surveyed: true }, { vertex: 1, height: 200.5, surveyed: true }])).toBeLessThan(201)
+  })
+
+  it('a short road down to the ground keeps a deck off lost fill, a link lying on the deck rises with it', async () => {
+    const build = (from: Point, to: Point) => buildDecks(input({
+      ways: [way(1, 0, 312), { id: 2, points: [from, to], kind: 'road', layer: 1, width: 4 }],
+      onGround: new Set([key(east(0)), key(east(312)), key(from), key(to)]),
+      crossed: [{ kind: 'road', points: [east(12, -30), east(12, 30)] }],
+    }), ground(200)).then(decks => [1, 2].map(w => decks.find(d => d.ways.includes(w))!.heights))
+    const [low] = await build(east(5, 1), east(5, 26))
+    expect(low[0]).toBeLessThan(201)
+    const [high, link] = await build(east(4, 3), east(30, 3))
+    expect(high[0]).toBeGreaterThan(204)
+    expect(Math.min(...link)).toBeGreaterThan(203)
+  })
+
   it('leaves room for ships over a tidal river mapped by its coast alone, and none over a road as level', async () => {
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
     const middle = (level: number, over: Partial<Way> = {}) => buildDecks(input({
