@@ -12,6 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* **Bridge heights from the National Bridge Inventory.** Where OSM has no height for a US road bridge over navigable water, its deck now stands at the clearance the federal inventory records for it (3,850 bridges, in `config/bridge-clearances/`), rather than at a guess by the width of the water. Heights in OSM and surveyed heights still come first. The change reaches existing decks as they are rebuilt.
 * **Landmarks that go below the ground.** Landmark tiles carry `opening`, the outline of the ground a client may leave out, and `below`, the model to draw while it does. Only landmarks whose dataset gives them have either, and a client that keeps its ground closed can ignore both.
 
 ### Fixed

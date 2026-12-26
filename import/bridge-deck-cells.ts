@@ -18,6 +18,7 @@ import type { Dem } from '../src/lib/bridge-decks/dem'
 import { clip, contains, degreeBox, toDegrees, toUnits, UNITS_PER_DEGREE, type UnitBox, type UnitPoint } from '../src/lib/bridge-decks/grid'
 import type { Built } from '../src/lib/bridge-decks/queue'
 import { clearance, deckLevel, metres, TOWER, type Seamark, type Support } from '../src/lib/bridge-decks/elevation'
+import { chartedIn } from '../src/lib/bridge-decks/charted'
 import { geoidGap, terrainHeight } from '../src/lib/bridge-decks/datum'
 import { surveyedWays, type Surveyed } from '../src/lib/bridge-decks/surveyed'
 import { inside, lngLat, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
@@ -326,7 +327,7 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
 
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, shipping }
+  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping }
 }
 
 /**
