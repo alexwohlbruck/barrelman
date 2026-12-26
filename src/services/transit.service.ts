@@ -27,6 +27,7 @@ import {
 } from './rental-pricing.service'
 import { attributionFor, excludedFeedIds, servableOnly } from './feed-license.service'
 import { directionLabelsFor, stopKey } from './station-labels.service'
+import { findMovedStops, withoutMovedStops, type PlacedStop } from './motis-stop-places'
 import { settleTransferWalks } from '../lib/transfer-walks'
 import { GATED_MODES, relocateTransfer, type Trip } from '../lib/transfer-relocation'
 import { EXTRA_FARE_S } from '../lib/station-graph/guidance'
@@ -670,8 +671,7 @@ function planParams(request: IntermodalRouteRequest, fromPlace: string, toPlace:
 }
 
 /** A stop a search may start or end at, and the seconds between it and the query point. */
-interface StopOffset {
-  stopId: string
+interface StopOffset extends PlacedStop {
   duration: number
 }
 
@@ -694,7 +694,10 @@ async function motisPlan(
     ? await fetchFn(`${getMotisUrl()}/api/v6/plan?${params}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(offsets),
+        body: JSON.stringify({
+          fromOffsets: offsets.fromOffsets.map(({ stopId, duration }) => ({ stopId, duration })),
+          toOffsets: offsets.toOffsets.map(({ stopId, duration }) => ({ stopId, duration })),
+        }),
         signal: AbortSignal.timeout(20_000),
       })
     : await fetchFn(`${getMotisUrl()}/api/v1/plan?${params}`, {
@@ -1000,10 +1003,10 @@ export function skipDetourRides(
 const unbakedStops = new Set<string>()
 const UNBAKED_STOP = /timetable location \\?"([^"\\]+)/
 /**
- * How long one search goes on dropping unbaked stops. MOTIS refuses within
+ * How long one search goes on dropping stops. MOTIS refuses within
  * milliseconds, before it searches, so this is room for thousands.
  */
-const UNBAKED_BUDGET_MS = 10_000
+const DROP_BUDGET_MS = 10_000
 
 /** Station search radius for a walk of up to `seconds`. */
 const walkRadius = (seconds = 900) =>
@@ -1013,13 +1016,16 @@ const motisStopId = (s: Station) => `${s.feedId}_${s.stationId}`
 
 /** Each stop with its walk to or from `at`, weighed `factor` times. */
 const walkOffsets = (stops: Station[], at: { lat: number; lng: number }, factor = 1): StopOffset[] =>
-  stops.map((s) => ({ stopId: motisStopId(s), duration: Math.round(walkSeconds(at, s) * factor) }))
+  stops.map((s) => ({ stopId: motisStopId(s), lat: s.lat, lng: s.lng, duration: Math.round(walkSeconds(at, s) * factor) }))
 
 /**
  * One MOTIS search between the request's coordinates, starting and ending at
  * the given stops. A stop the bake lacks 404s the whole search, so it is
  * remembered, dropped and the search retried, for as many as there are:
  * nothing is remembered after a restart, and MOTIS names one at a time.
+ *
+ * A stop the bake has elsewhere is dropped the same way: a trip that starts or
+ * ends there is impossible, and may have pushed the real ones out.
  */
 async function searchBetween(
   request: IntermodalRouteRequest,
@@ -1035,14 +1041,17 @@ async function searchBetween(
   params.set('maxDirectTime', '0')
   for (const [key, value] of Object.entries(extraParams)) params.set(key, value)
 
-  const baked = (list: StopOffset[]) => list.filter((o) => !unbakedStops.has(o.stopId))
-  const giveUpAt = Date.now() + UNBAKED_BUDGET_MS
+  const baked = (list: StopOffset[]) => withoutMovedStops(list).filter((o) => !unbakedStops.has(o.stopId))
+  const giveUpAt = Date.now() + DROP_BUDGET_MS
   for (;;) {
     const known = { fromOffsets: baked(offsets.fromOffsets), toOffsets: baked(offsets.toOffsets) }
     // An empty list asks MOTIS to compute that side itself.
     if (!known.fromOffsets.length || !known.toOffsets.length) return []
     try {
-      return (await motisPlan(params, request, fetchFn, known)).itineraries
+      const { itineraries } = await motisPlan(params, request, fetchFn, known)
+      const sent = [...known.fromOffsets, ...known.toOffsets]
+      const { found, sound } = await findMovedStops(itineraries, sent, getMotisUrl(), fetchFn)
+      if (!found || Date.now() > giveUpAt) return sound
     } catch (err) {
       const stop = err instanceof MotisError && err.statusCode === 404 ? UNBAKED_STOP.exec(err.body)?.[1] : undefined
       // Only a stop that was sent can be dropped; for any other the next answer would be the same.
@@ -1168,7 +1177,7 @@ async function planParkAndRide(request: IntermodalRouteRequest, fetchFn: FetchFn
   if (!origins.length) return { itineraries: [], metadata: { searchWindow: 0 } }
   const toOffsets = walkOffsets(dests, request.to)
   const searches = origins.map(async (o) => {
-    const fromOffsets = [{ stopId: motisStopId(o.station), duration: o.seconds }]
+    const fromOffsets = [{ stopId: motisStopId(o.station), lat: o.station.lat, lng: o.station.lng, duration: o.seconds }]
     const itineraries = await searchBetween(request, fetchFn, { fromOffsets, toOffsets })
     return itineraries.filter(boardsRailOrFerry).map((it) => withStreetLegs(it, o.legs, request.to))
   })
