@@ -12,13 +12,19 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Routes know their bridges and tunnels.** Each path of `/route` and `/match` carries `structures`: the bridges, tunnels and covered ways along it, with their OSM ways and layer, the bridge deck the path rides, and a height profile in metres above sea level and above the ground, taken from the same decks `/tiles/osm_roads` sends. A map can so lay a route on a bridge instead of under it. A height that is not known is left out, never 0. The third coordinate of a path's points is still the ground, and nothing else in the answer changes. `/match` also gives `osm_way_id` and `country` details, and `osmWayId` on its edge segments, where the graph has them, as `/route` does.
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
+
+## [0.10.94] - 2026-12-25
+
+### Added
+
+* **Routes know their bridges and tunnels.** Each path of `/route` and `/match` carries `structures`: the bridges, tunnels and covered ways along it, with their OSM ways and layer, the bridge deck the path rides, and a height profile in metres above sea level and above the ground, taken from the same decks `/tiles/osm_roads` sends. A map can so lay a route on a bridge instead of under it. A height that is not known is left out, never 0. The third coordinate of a path's points is still the ground, and nothing else in the answer changes. `/match` also gives `osm_way_id` and `country` details, and `osmWayId` on its edge segments, where the graph has them, as `/route` does.
 
 ### Fixed
 
 * `POST /match` on foot or by bike also routes across spaces that 26 to 100 paths cross, such as the one at Grand Central, instead of matching in them. A 160 m walk there kept the matcher busy past its ten seconds and answered only after that; it now takes under half a second and gives the same route.
+* `POST /match` no longer takes the long way round in a plaza. A recorded point a few metres off could snap to a neighbouring path with no link to the right one, and the route went there and back: a 376 m walk beside the Brooklyn Bridge came back as 1,468 m, now 385 m. Such a stretch is routed again without the points to blame, and the shorter route is taken if it follows the trace no worse.
 
 ## [0.10.93] - 2026-12-25
 
