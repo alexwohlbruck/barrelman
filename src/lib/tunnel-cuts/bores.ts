@@ -234,12 +234,18 @@ export function layOut(ways: BoreWay[], mouths: Mouth[]): Laid[] {
     // Each at its own scale, not that of whatever it is solved beside.
     const unit = metresPerUnit(way.points[0][1])
     const own: [Point, Point] = [way.points[0], way.points.at(-1)!]
-    const [first, last] = own.map(p => {
+    let [first, last] = own.map(p => {
       if (ends.get(key(p, kind))! > 1) return undefined
       return mouths.filter(m => m.kind === kind)
         .map(m => ({ m, far: Math.min(...m.line.slice(0, 7).map(q => Math.hypot(q[0] - p[0], q[1] - p[1]) * unit)) }))
         .filter(n => n.far < MOUTH_NEAR).sort((a, b) => a.far - b.far)[0]?.m
     })
+    // One cut near both ends of a short way is the mouth of the end it leads in from.
+    if (first && first === last) {
+      const [a, b] = [first.line[0], first.line.at(-1)!]
+      if ((b[0] - a[0]) * (own[1][0] - own[0][0]) + (b[1] - a[1]) * (own[1][1] - own[0][1]) > 0) last = undefined
+      else first = undefined
+    }
     let points = way.points
     if (first) points = fromPortal(points, first, unit)
     if (last) points = fromPortal([...points].reverse(), last, unit).reverse()
@@ -292,6 +298,10 @@ export function solveBores(laid: Laid[], { ground, water = () => 0, open = () =>
     }) as [boolean, boolean]
     return { way, kind, points, at, open: isOpen }
   })
+  // A way that lies in its cut from end to end has nothing under the ground: the next one comes out at its portal.
+  const inCut = (r: Run) => new Set(r.at).size < 2
+  const portals = new Set(runs.filter(r => inCut(r) && (r.open[0] || r.open[1])).map(r => r.at[0]))
+  for (const r of runs) for (const e of [0, 1]) if (portals.has(r.at[e ? r.at.length - 1 : 0])) r.open[e] = true
 
   const room = (v: Vertex) => PROFILES[v.kind].headroom + ROOF
   const top = vertices.map(v => ground(v.p))
@@ -348,7 +358,7 @@ export function solveBores(laid: Laid[], { ground, water = () => 0, open = () =>
     floor = solve()
   }
 
-  return runs.flatMap(({ way, kind, points, at, open }) => {
+  return runs.filter(r => !inCut(r)).flatMap(({ way, kind, points, at, open }) => {
     if (way.id === undefined || at.some(i => !Number.isFinite(floor[i]))) return []
     return [{ way: way.id, kind, points, floor: rounded(at.map(i => floor[i]), along(points)), half: halfOf(way), headroom: PROFILES[kind].headroom, open }]
   })

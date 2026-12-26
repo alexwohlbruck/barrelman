@@ -97,6 +97,33 @@ describe('width', () => {
   })
 })
 
+describe('a way that lies in its cut from end to end', () => {
+  const cut: Mouth = { kind: 'road', line: [16, 19, 22].map(d => at(d)), floor: [94, 94, 94], edges: [4, 4] }
+  const [short, long] = [road(1, [at(0), at(16)]), road(2, [at(16), at(300)])]
+
+  test('has no bore of its own, and the next one comes out at its portal', () => {
+    for (const ways of [[short, long], [road(1, [at(16), at(0)]), road(2, [at(300), at(16)])]]) {
+      const out = solve(ways, [cut])
+      expect(out.map(b => b.way)).toEqual([2])
+      const end = metres(out[0].points[0]) < 20 ? 0 : 1
+      expect(out[0].open).toEqual(end ? [false, true] : [true, false])
+      expect(out[0].floor.at(end ? -1 : 0)).toBeCloseTo(94, 5)
+      for (const p of out.flatMap(pieces)) expect(p.points.length).toBeGreaterThan(1)
+    }
+  })
+})
+
+test('a cut near both ends of a short way is the mouth of the one it leads in from', () => {
+  for (const [points, open] of [[[at(0), at(30)], [true, false]], [[at(30), at(0)], [false, true]]] as const) {
+    const cut: Mouth = { kind: 'road', line: [4, 7, 10, 13, 16, 19, 22].map(d => at(d)), floor: Array(7).fill(94), edges: [4, 4] }
+    const [b] = solve([road(1, [...points])], [cut])
+    expect(b.open).toEqual([...open])
+    expect(b.points.map(metres).sort((x, y) => x - y).at(0)).toBeCloseTo(4, 5)
+    expect(b.points.map(metres).sort((x, y) => x - y).at(-1)).toBeCloseTo(30, 5)
+    expect(b.floor.at(open[0] ? 0 : -1)).toBeCloseTo(94, 5)
+  }
+})
+
 describe('pieces', () => {
   test('hold every height within 5 cm and join up', () => {
     const [b] = solve([road(1, [at(0), at(1400)])], [mouth(0, 1, 50), mouth(1400, -1, 50)], { ground: () => 58, water: p => (metres(p) > 500 && metres(p) < 800 ? 12 : 0) })
