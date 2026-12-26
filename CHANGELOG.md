@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* "Update Bridge Decks" takes the newest changes first. It took the oldest, so behind a backlog a bridge changed in OpenStreetMap, or given a height with `ele`, kept its old deck for weeks; now it shows after the next night's update. Older entries whose cells are rebuilt anyway are cleared along with it, so a backlog shrinks without more work. Cells per run stay as they are.
+
 ## [0.10.95] - 2026-12-25
 
 ### Fixed

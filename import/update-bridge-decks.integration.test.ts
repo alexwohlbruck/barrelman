@@ -127,8 +127,11 @@ run('incremental bridge decks', () => {
 
     test('queues the deck it meets when the diff edited it, once however often', async () => {
       await replay(['way/4'], ['way/4'], 'SELECT 1')
+      await sql`UPDATE detail_dirty SET queued_at = now() - interval '40 days'`
       await replay(['way/4'], ['way/4'], 'SELECT 1')
       expect(await queued()).toBe(1)
+      // It counts as queued by the last of them, so a run takes it among the newest.
+      expect((await sql`SELECT queued_at > now() - interval '1 hour' AS fresh FROM detail_dirty`)[0].fresh).toBe(true)
       await sql`DELETE FROM detail_dirty`
     })
   })
@@ -208,6 +211,37 @@ run('incremental bridge decks', () => {
       expect(await updateDecks(sql, flat(), 100)).toBe(0)
       expect(await ofWay(8)).toHaveLength(0)
       expect(await snapshot()).toEqual(before)
+    }, 60_000)
+  })
+
+  describe('which entries a run takes', () => {
+    const waiting = async () => (await sql`SELECT ST_YMin(box)::float8 AS s FROM detail_dirty WHERE layer = 'bridge_decks' ORDER BY s`).map(r => r.s)
+    /** An empty spot in the built cell, waiting for `days`: below 35.225 in one update cell, above it in another. */
+    const wait = (s: number, days: number) =>
+      sql`INSERT INTO detail_dirty (layer, box, queued_at)
+        VALUES ('bridge_decks', ST_MakeEnvelope(-80.8395, ${s}, -80.8394, ${s + 0.0001}, 4326), now() - make_interval(days => ${days}))`
+
+    test('the newest first, with the older ones over its cells; the rest wait', async () => {
+      await wait(35.221, 40)
+      await wait(35.231, 30)
+      await wait(35.222, 20)
+      await wait(35.232, 1)
+      expect(await updateDecks(sql, flat(), 1)).toBe(0)
+      expect(await waiting()).toEqual([35.221, 35.222])
+      expect(await updateDecks(sql, flat(), 1)).toBe(0)
+      expect(await queued()).toBe(0)
+    }, 60_000)
+
+    test('one queued again while the run works stays for the next', async () => {
+      await wait(35.231, 1)
+      const during = new Dem(async () => {
+        await sql`UPDATE detail_dirty SET queued_at = now() WHERE layer = 'bridge_decks'`
+        return { size: 4, data: new Float32Array(16).fill(200) }
+      })
+      expect(await updateDecks(sql, during, 100)).toBe(0)
+      expect(await waiting()).toEqual([35.231])
+      expect(await updateDecks(sql, flat(), 100)).toBe(0)
+      expect(await queued()).toBe(0)
     }, 60_000)
   })
 

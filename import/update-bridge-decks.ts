@@ -14,10 +14,12 @@
  * Entries outside the cells Build Bridge Decks recorded are dropped, and a
  * cell is only written where it overlaps one, so an update never stores a deck
  * where nobody asked for decks. A deck whose id a cell outside the run still
- * holds is rebuilt together with that cell. A run takes whole entries
- * while their cells fit in BRIDGE_DECKS_MAX_CELLS; the rest stay queued. An
- * entry over a cell that fails is retried in later runs, and dropped after
- * three. Steps aside, leaving the queue, while Build Bridge Decks runs.
+ * holds is rebuilt together with that cell. A run takes whole entries, the
+ * newest first, while their cells fit in BRIDGE_DECKS_MAX_CELLS; the rest stay
+ * queued. So a change shows after the next run however long the queue is, and a
+ * backlog gets the cells left over, along with every entry the run's cells
+ * cover anyway. An entry over a cell that fails is retried in later runs, and
+ * dropped after three. Steps aside, leaving the queue, while Build Bridge Decks runs.
  *
  * Called by update-osm.sh after each replication run, and runnable on its own.
  * Exits 1 when a cell failed, which update-osm.sh reports as a warning.
@@ -82,15 +84,17 @@ export async function updateDecks(sql: Sql, dem: Dem, maxCells: number): Promise
   if (unbuilt) log(`Bridge decks: dropped ${unbuilt} entries where no decks are built.`)
   if (gaveUp) console.warn(`WARNING: bridge decks: gave up on ${gaveUp} entries after ${MAX_ATTEMPTS} failed runs.`)
 
-  // Plenty to fill a run; the rest are read by the next one.
+  // All of them, however many wait: an old entry whose cells are rebuilt for a
+  // newer one is done with it.
   const rows = await sql`
     SELECT d.id::text AS id, ARRAY[ST_XMin(d.box), ST_YMin(d.box), ST_XMax(d.box), ST_YMax(d.box)] AS box,
+           d.queued_at::text AS "queuedAt",
            ARRAY(SELECT ARRAY[b.anchor_x, b.anchor_y] FROM bridge_decks b
                  WHERE b.geom && d.box AND ST_Intersects(b.geom, d.box)) AS anchors
     FROM detail_dirty d
     WHERE d.layer = 'bridge_decks'
-    ORDER BY d.attempts, d.queued_at, d.id
-    LIMIT ${maxCells * 20}`
+    ORDER BY d.queued_at DESC, d.id`
+  const queuedAt = new Map<string, string>(rows.map(r => [r.id, r.queuedAt]))
   const entries: Entry[] = rows.map(r => ({ id: r.id, box: r.box, anchors: r.anchors }))
   if (!entries.length) {
     log('Bridge decks: nothing queued.')
@@ -152,12 +156,15 @@ export async function updateDecks(sql: Sql, dem: Dem, maxCells: number): Promise
 
   const retry = entriesOver(failed, planned)
   const clear = picked.map(e => e.id).filter(id => !retry.has(id))
-  if (clear.length) await sql`DELETE FROM detail_dirty WHERE id = ANY(${clear}::bigint[])`
+  // Unless it was queued again meanwhile, for a change this run did not see.
+  if (clear.length)
+    await sql`DELETE FROM detail_dirty d USING unnest(${clear}::text[], ${clear.map(id => queuedAt.get(id)!)}::text[]) AS c(id, at)
+      WHERE d.id = c.id::bigint AND d.queued_at = c.at::timestamptz`
   if (retry.size) await sql`UPDATE detail_dirty SET attempts = attempts + 1 WHERE id = ANY(${[...retry]}::bigint[])`
   const [{ remaining }] = await sql`SELECT count(*)::int AS remaining FROM detail_dirty WHERE layer = 'bridge_decks'`
   log(`Bridge decks: rebuilt ${done} cell(s), ${stored} decks, in ${((Date.now() - started) / 1000).toFixed(1)} s; cleared ${clear.length} entries, ${remaining} left.`)
   if (failed.size) {
-    console.warn(`WARNING: bridge decks: ${failed.size} cell(s) failed; ${retry.size} entries over them go to the back of the queue.`)
+    console.warn(`WARNING: bridge decks: ${failed.size} cell(s) failed; ${retry.size} entries over them are tried again.`)
     return 1
   }
   return 0

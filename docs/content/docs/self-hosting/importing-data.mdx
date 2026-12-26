@@ -1016,8 +1016,10 @@ so the API, the build and SQL always agree which cell a deck is in. A rebuild
 never takes over a deck id another cell holds: it rebuilds the holding cell, or the part of
 it an earlier build recorded, in the same transaction (see
 [Troubleshooting](/self-hosting/troubleshooting#data) if that does not settle
-it). It takes up to `BRIDGE_DECKS_MAX_CELLS` cells a run and leaves the rest
-queued, and drops entries outside the recorded cells. Replication queues
+it). It takes up to `BRIDGE_DECKS_MAX_CELLS` cells a run, the newest changes
+first, and leaves the rest queued, so a changed bridge shows after the next
+update even behind a long backlog. Older entries whose cells a run rebuilds
+anyway are cleared with it. Entries outside the recorded cells are dropped. Replication queues
 nothing until Build Bridge Decks has recorded a cell. Without `bridge_decks` and
 `bridge_deck_cells` the update does nothing. With `BRIDGE_DECKS_DEM_TILES=off`,
 replication still queues, because it runs in `barrelman-db`, which never reads
