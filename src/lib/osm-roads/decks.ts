@@ -11,7 +11,9 @@
  *   tag        4 bytes  "DECK"
  *   length     of the rest in bytes, so a reader can pass over it
  *   decks      count, then per deck: length in bytes, then:
- *                kind: 0 road, 1 path, 2 rail
+ *                kind: 0 road, 1 path, 2 rail, 3 no bridge: a road on the
+ *                  ground near one, whose height is not the terrain's.
+ *                  Readers pass over kinds they do not know
  *                layer (signed)
  *                flags: 1 the start lands on the ground, 2 the end does,
  *                  4 the line begins at the deck's start, 8 it runs to its end,
@@ -36,6 +38,8 @@ import { Writer } from './format'
 
 export const DECK_TAG = 'DECK'
 export const DECK_KINDS = ['road', 'path', 'rail'] as const
+/** The kind sent for a road on the ground. */
+const ON_GROUND = DECK_KINDS.length
 export type DeckKind = (typeof DECK_KINDS)[number]
 
 export interface TileDeck {
@@ -45,6 +49,8 @@ export interface TileDeck {
   grounded: readonly [boolean, boolean]
   /** Whether the line has the deck's own start and end, not cut at the margin. */
   whole: readonly [boolean, boolean]
+  /** Whether it is no deck but a road on the ground, which the terrain is to meet. */
+  onGround?: boolean
   /** `highway` or `railway` of its ways. */
   what: string
   ways: readonly number[]
@@ -96,7 +102,7 @@ export function encodeDecks(decks: readonly TileDeck[]): Uint8Array {
   for (const deck of decks) {
     const out = new Writer()
     const own = deck.edges.length > 1
-    out.uint(DECK_KINDS.indexOf(deck.kind))
+    out.uint(deck.onGround ? ON_GROUND : DECK_KINDS.indexOf(deck.kind))
     out.sint(deck.layer)
     out.uint(
       (deck.grounded[0] ? FLAGS.startGrounded : 0) | (deck.grounded[1] ? FLAGS.endGrounded : 0) |
@@ -160,7 +166,8 @@ export function decodeDecks(bytes: Uint8Array): TileDeck[] {
     if (tag === DECK_TAG) {
       for (let left = uint(); left > 0; left--) {
         const next = uint() + at
-        const kind = DECK_KINDS[uint()]
+        const number = uint()
+        const kind = number === ON_GROUND ? 'road' : DECK_KINDS[number]
         const layer = sint()
         const flags = uint()
         const name = uint()
@@ -178,6 +185,7 @@ export function decodeDecks(bytes: Uint8Array): TileDeck[] {
             kind, layer, what, ways,
             grounded: [has(FLAGS.startGrounded), has(FLAGS.endGrounded)],
             whole: [has(FLAGS.start), has(FLAGS.end)],
+            ...(number === ON_GROUND && { onGround: true }),
             points: lngs.map((lng, i) => [lng / 1e7, lats[i] / 1e7] as const),
             heights: heights.map((h) => h / 100),
             edges: lefts.map((left, i) => [left / 10, rights[i] / 10] as const),

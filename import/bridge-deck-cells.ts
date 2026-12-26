@@ -61,14 +61,14 @@ const INSERT_BATCH = 500
 
 
 type Row = { id: string; kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
-  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; coords: number[][] }
+  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; movable: boolean; coords: number[][] }
 
 const bridgeWays = (sql: Sql) => sql`
   SELECT osm_id::text AS id, bridge_deck_class(tags) AS kind, bridge_deck_highway(tags) AS highway,
          COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') AS road, tags->>'layer' AS layer,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'oneway' AS oneway,
          COALESCE(tags->>'bridge:wikidata', tags->>'wikidata') AS wikidata, tags->>'ele' AS ele, tags->>'covered' AS covered,
-         tags->>'footway' AS footway, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
+         tags->>'footway' AS footway, tags->>'bridge' = 'movable' OR tags ? 'bridge:movable' AS movable, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
   FROM geo_places`
 // Which ways make decks is bridge_deck_class() in create-detail-views.sql,
 // which queue-bridge-decks.sql reads too.
@@ -95,7 +95,7 @@ function toWay(r: Row, pins: Map<string, number>): Way {
   const ele = taggedEle === null ? null : terrainHeight(taggedEle, middle[0], middle[1])
   return {
     id: Number(r.id), points: r.coords.map(([lng, lat]) => mercator(lng, lat)), kind, layer: Math.max(1, layer || 1), untagged: Number.isNaN(layer), width, road: r.road ?? undefined,
-    ...(vertices.length ? { pins: vertices } : {}), ...(ele !== null ? { ele } : {}), ...(r.footway === 'sidewalk' ? { sidewalk: true } : {}),
+    ...(vertices.length ? { pins: vertices } : {}), ...(ele !== null ? { ele } : {}), ...(r.footway === 'sidewalk' ? { sidewalk: true } : {}), ...(r.movable ? { movable: true } : {}),
   }
 }
 
@@ -258,7 +258,7 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const ids = rows.map(r => r.id)
   const crossable = sql`g.geom_type = 'line' AND COALESCE(g.tags->>'bridge', 'no') = 'no' AND COALESCE(g.tags->>'tunnel', 'no') = 'no'
       AND COALESCE(g.tags->>'location', '') NOT IN ('underground', 'underwater')`
-  const crossedRows: Array<{ kind: Crossed['kind']; coords: number[][][]; width: string | null; lanes: string | null; covered: boolean }> = await sql`
+  const crossedRows: Array<{ id: string; kind: Crossed['kind']; coords: number[][][]; width: string | null; lanes: string | null; covered: boolean }> = await sql`
     WITH pieces AS MATERIALIZED (
       SELECT ST_Subdivide(geom, 8) AS piece FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${ids}::bigint[]) AND geom_type = 'line'
       -- and round each end as far as a deck reads the road beyond it, for the junctions there.
@@ -266,16 +266,17 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
       SELECT ST_Buffer(e, ${END_REACH_DEG}) FROM geo_places,
         LATERAL (VALUES (ST_StartPoint(geom)), (ST_EndPoint(geom))) v(e)
       WHERE osm_type = 'W' AND osm_id = ANY(${ids}::bigint[]) AND geom_type = 'line')
-    SELECT DISTINCT ON (g.osm_type, g.osm_id) bridge_deck_class(g.tags) AS kind, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates' AS coords,
+    SELECT DISTINCT ON (g.osm_type, g.osm_id) g.osm_id::text AS id, bridge_deck_class(g.tags) AS kind, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates' AS coords,
            g.tags->>'width' AS width, g.tags->>'lanes' AS lanes, g.tags->>'covered' = 'yes' AS covered
     FROM pieces JOIN geo_places g ON g.geom && piece AND ST_Intersects(g.geom, piece)
     WHERE g.tags ? 'highway' AND ${crossable} AND bridge_deck_class(g.tags) IS NOT NULL
     UNION ALL
-    SELECT CASE WHEN g.tags ? 'waterway' THEN 'water' ELSE bridge_deck_class(g.tags) END, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates',
+    SELECT g.osm_id::text, CASE WHEN g.tags ? 'waterway' THEN 'water' ELSE bridge_deck_class(g.tags) END, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates',
            g.tags->>'width', g.tags->>'lanes', g.tags->>'covered' = 'yes'
     FROM geo_places g
     WHERE (${anyTag(sql, UNDER)}) AND g.geom && ${box} AND NOT g.tags ? 'highway' AND ${crossable}`
   const crossed: Crossed[] = crossedRows.flatMap(r => r.coords.map(line => ({
+    id: Number(r.id),
     kind: r.kind,
     points: line.map(([lng, lat]) => mercator(lng, lat)),
     ...(r.kind === 'water' ? {} : { half: wayHalf(r.kind, metres(r.width), r.lanes) }),
@@ -376,19 +377,21 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
         id: d.id, bridge: d.bridge, ways: d.ways, kind: d.kind, layer: d.layer, edges: d.edges, grounded: d.grounded,
         length: d.length, heights: d.heights, ground: d.ground, piers: d.piers, x: at[0], y: at[1],
         left_edges: d.sides?.[0] ?? null, right_edges: d.sides?.[1] ?? null, caps: d.caps,
+        // One with no way named is of no use to a map: nothing says which road it is.
+        approaches: d.approaches?.filter(a => a.ways.length).map(a => ({ ways: a.ways, line: a.points.map(q => lngLat(q)), heights: a.heights, half: a.half })) ?? null,
         line: `LINESTRING(${lngLats.map(p => p.join(' ')).join(',')})`,
       }))
       // The boxes' own decks are gone by now, so a clash is with a deck
       // another box owns, under the same id: refuse rather than take it over.
       const stored: Array<{ id: string }> = await tx`
         INSERT INTO bridge_decks (id, bridge, ways, kind, layer, edges, grounded, step, length, heights, ground, piers, anchor, anchor_x, anchor_y, geom,
-          format, left_edges, right_edges, caps)
+          format, left_edges, right_edges, caps, approaches)
         SELECT r.id, r.bridge, r.ways, r.kind, r.layer, r.edges, r.grounded, ${STEP}, r.length, r.heights, r.ground, r.piers,
                ST_SetSRID(ST_MakePoint(r.x / ${UNITS_PER_DEGREE}::float8, r.y / ${UNITS_PER_DEGREE}::float8), 4326), r.x, r.y,
-               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps
+               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.approaches
         FROM jsonb_to_recordset(${tx.json(batch)}::jsonb) AS r(id text, bridge text, ways bigint[], kind text, layer int,
           edges real[], grounded boolean[], length real, heights real[], ground real[], piers real[], x int, y int, line text,
-          left_edges real[], right_edges real[], caps real[])
+          left_edges real[], right_edges real[], caps real[], approaches jsonb)
         ON CONFLICT (id) DO NOTHING
         RETURNING id`
       if (stored.length < batch.length) {
