@@ -27,6 +27,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  airfields: 'VIEW',
   play_seating: 'VIEW',
   wind_turbines: 'VIEW',
   street_objects: 'VIEW',
@@ -40,6 +41,7 @@ type Feature = { type: 'N' | 'W' | 'R'; wkt: string; tags: Tags; name?: string }
 const point = (x: number, y: number, tags: Tags): Feature => ({ type: 'N', wkt: `POINT(${x} ${y})`, tags })
 const line = (x: number, y: number, tags: Tags, name?: string): Feature =>
   ({ type: 'W', wkt: `LINESTRING(${x} ${y}, ${x + 0.001} ${y + 0.0005}, ${x + 0.002} ${y})`, tags, name })
+const path = (points: string, tags: Tags): Feature => ({ type: 'W', wkt: `LINESTRING(${points})`, tags })
 const area = (x: number, y: number, size: number, tags: Tags, type: 'W' | 'R' = 'W', name?: string): Feature =>
   ({ type, wkt: `POLYGON((${x} ${y}, ${x + size} ${y}, ${x + size} ${y + size}, ${x} ${y + size}, ${x} ${y}))`, tags, name })
 const ring = (x: number, y: number, size: number, tags: Tags): Feature => {
@@ -131,6 +133,24 @@ const features: Feature[] = [
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
 
+  // An airfield: a runway in two pieces with a displaced threshold and a blast
+  // pad south of it, a taxiway with a holding position, and a stand.
+  path('-73.78 40.60, -73.78 40.61', { aeroway: 'runway', ref: '04L/22R', width: '150', surface: 'concrete' }),
+  path('-73.78 40.62, -73.78 40.61', { aeroway: 'runway', ref: '04L/22R', surface: 'concrete' }),
+  path('-73.78 40.60, -73.78 40.598', { aeroway: 'runway', runway: 'displaced_threshold', ref: '04L/22R' }),
+  path('-73.78 40.598, -73.78 40.597', { aeroway: 'stopway' }),
+  path('-73.78 40.61, -73.777 40.61', { aeroway: 'taxiway', ref: 'K', width: '23' }),
+  point(-73.779, 40.61, { aeroway: 'holding_position' }),
+  path('-73.7785 40.6099, -73.7785 40.6101', { aeroway: 'holding_position', 'holding_position:type': 'ILS' }),
+  path('-73.776 40.6099, -73.776 40.6101', { aeroway: 'holding_position', 'holding_position:type': 'movement' }),
+  path('-73.776 40.612, -73.7755 40.612', { aeroway: 'parking_position', ref: '7' }),
+  area(-73.776, 40.612, 0.002, { aeroway: 'apron', surface: 'concrete' }),
+  // Mapped as an area, 40 m wide; Canada keeps the zero.
+  path('-79.6 43.60, -79.6 43.62', { aeroway: 'runway', ref: '18/36' }),
+  { type: 'W', wkt: 'POLYGON((-79.60025 43.60, -79.59975 43.60, -79.59975 43.62, -79.60025 43.62, -79.60025 43.60))', tags: { aeroway: 'runway' } },
+  path('-79.7 43.60, -79.68 43.60', { aeroway: 'runway', ref: '09/27', surface: 'grass', width: '30 m' }),
+  // Bent, and without a direction.
+  path('-79.8 43.60, -79.79 43.60, -79.79 43.61', { aeroway: 'runway', ref: 'H1' }),
   area(-73.97, 40.77, 0.0004, { leisure: 'playground', playground: 'swing;slide', surface: 'Woodchips' }),
   point(-73.97, 40.77, { playground: 'Swing; slide', direction: 'SW' }),
   line(-73.96, 40.77, { playground: 'slide', direction: 'down' }),
@@ -246,7 +266,7 @@ const next = async () => Number((await sql`SELECT buildings_3d_added_next() AS n
 
 run('stored tile layers', () => {
   beforeAll(async () => {
-    sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: false } })
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE; CREATE SCHEMA ${SCHEMA};
       CREATE TABLE geo_places (id text, osm_type char(1), osm_id bigint, name text, tags jsonb,
         centroid geometry(Point, 4326), geom geometry(Geometry, 4326), geom_type text,
@@ -300,6 +320,38 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('airfields are laid out from their thresholds', async () => {
+    const rows = await sql`SELECT kind, ref, surface, round(width::numeric)::int AS width, hold, a_ref, b_ref, a_lat, b_lat,
+      round(length)::int AS length, ST_AsText(geom, 4) AS wkt, ST_Length(geom::geography) AS metres FROM airfields_live`
+    const of = (kind: string, ref?: string) => rows.filter(r => r.kind === kind && (!ref || r.ref === ref) && r.wkt.startsWith('LINE'))
+
+    // Joined from both pieces, its width from feet; the lower number is read going north.
+    const [main, ...rest] = of('runway', '04L/22R')
+    expect(rest).toEqual([])
+    expect(main).toMatchObject({ width: 46, surface: 'concrete', length: 2221 })
+    expect(main.a_lat < main.b_lat ? [main.a_ref, main.b_ref] : [main.b_ref, main.a_ref]).toEqual(['4L', '22R'])
+
+    // Both run toward the threshold, as wide as the runway where they touch it.
+    expect(of('displaced')).toMatchObject([{ width: 46, wkt: 'LINESTRING(-73.78 40.598,-73.78 40.6)' }])
+    expect(of('stopway')).toHaveLength(1)
+
+    const area = of('runway', '18/36')[0]
+    expect(area.width).toBeGreaterThan(38)
+    expect(area.width).toBeLessThan(42)
+    expect([of('runway', '09/27')[0].a_ref, of('runway', '09/27')[0].b_ref].sort()).toEqual(['09', '27'])
+    expect(of('runway', 'H1')[0]).toMatchObject({ length: null, a_ref: null, a_lat: null })
+
+    // Across the taxiway with the runway, west of both, on the left.
+    const holds = of('hold')
+    expect(holds.map(h => h.hold).sort()).toEqual(['ils', 'runway'])
+    for (const h of holds) {
+      const [y0, y1] = h.wkt.match(/\d+\.\d+(?=[,)])/g).map(Number)
+      expect(y1).toBeGreaterThan(y0)
+    }
+    expect(Math.round(holds.find(h => h.hold === 'runway')!.metres)).toBe(23)
+    expect(of('stand')).toMatchObject([{ ref: '7' }])
+  })
 
   test('play_seating tells places, equipment and venues apart', async () => {
     const rows = await sql`SELECT kind, item, place, covered, direction, surface FROM play_seating_live ORDER BY fid`
@@ -437,7 +489,7 @@ run('stored tile layers', () => {
     expect(plan.map(r => r['QUERY PLAN']).join('\n')).toContain('buildings_3d_geom_idx')
 
     // During the rebuild another connection reads the old rows.
-    const other = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    const other = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: false } })
     try {
       await sql`SELECT ensure_stored_layer('buildings_3d', 'next')`
       await sql`BEGIN`
@@ -605,7 +657,7 @@ run('stored tile layers', () => {
     // The rebuild the API starts by itself, as the table is of an older
     // definition: held at the swap by a tile being read, the new table is built
     // in full and the old one still serves. Broken off there, it leaves nothing.
-    const reader = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    const reader = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: false } })
     try {
       await reader`BEGIN`
       expect(await bytes(TODAY, reader)).toEqual(today)

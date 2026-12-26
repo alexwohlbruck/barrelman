@@ -276,7 +276,7 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
     [
       'osmium', 'tags-filter', '--no-progress', '-f', 'pbf,pbf_compression=none', '-o', '-', pbf,
       `w/highway=${[...MOTOR, ...PATHWAYS].join(',')}`, 'w/footway=sidewalk,crossing,traffic_island',
-      `w/railway=${RAILWAYS.join(',')}`, 'w/public_transport=platform', 'w/man_made=pier', 'w/barrier=kerb',
+      `w/railway=${RAILWAYS.join(',')}`, 'w/public_transport=platform', 'w/man_made=pier', 'w/barrier=kerb', 'w/aeroway=runway',
       'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking,parking_space',
     ],
     { stdout: 'pipe', stderr: 'inherit' },
