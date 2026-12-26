@@ -326,6 +326,13 @@ run('stored tile layers', () => {
     expect(await count('coaster_tracks')).toBe(rows)
   })
 
+  test('whole buildings are the same source, only not cut at the edges of tiles', () => {
+    const config = readFileSync(join(import.meta.dir, '../martin-config.yaml'), 'utf8')
+    const { buildings_3d, buildings_3d_whole } = (Bun.YAML.parse(config) as any).postgres.tables
+    expect(buildings_3d.clip_geom).toBe(true)
+    expect(buildings_3d_whole).toEqual({ ...buildings_3d, layer_id: 'buildings_3d', clip_geom: false })
+  })
+
   // Martin leaves out a source whose relation lacks a property its configuration
   // names, so what is served must have them all at every step of an upgrade.
   test('a materialized view from before new columns serves them empty until it is replaced', async () => {

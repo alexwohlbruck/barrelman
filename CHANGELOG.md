@@ -14,6 +14,22 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Airfields.** A new `airfields` detail source, in the `detail` bundle: runways, taxiways, aprons and helipads with their surface and width, whole runways with both thresholds and the numbers painted there, displaced thresholds, blast pads, stands, and holding positions turned across their taxiway. The basemap has only a class and a ref for these
 
+## [0.10.96] - 2026-12-26
+
+### Added
+
+* **Whole buildings.** The tile source `buildings_3d_whole` serves the buildings of `buildings_3d` with their whole outline in every tile they reach into, so a client can stand a building that a tile edge cuts at one height. It reads the same table, so nothing is rebuilt. To serve it, add its entry to your `martin-config.yaml` and restart Martin.
+
+### Changed
+
+* "Update Bridge Decks" takes the newest changes first. It took the oldest, so behind a backlog a bridge changed in OpenStreetMap, or given a height with `ele`, kept its old deck for weeks; now it shows after the next night's update. Older entries whose cells are rebuilt anyway are cleared along with it, so a backlog shrinks without more work. Cells per run stay as they are.
+
+### Fixed
+
+* **`ele` on a bridge's nodes holds past its survey.** A way with a surveyed height lost every `ele` tagged on it, also where the survey does not reach, such as at an end that meets the ground. Two decks of the Williamsburg Bridge would have come down 6 m there.
+* **A bridge's surveyed height runs out along the ramps and viaducts joined to it.** They keep the heights they have without the survey, and its correction fades along them, at most 10% steep. Before, a survey made walls of short ramps, pulled long viaducts straight, and let a deck drop to the terrain within a few metres of its end. Where a survey stands high over the road a deck ends at, the deck now leaves it and comes down to that road by itself, at most 10% steep; a railway bridge keeps its survey to its end. Where the terrain is at the surveyed height within 60 m past the end, as on a hillside, the survey is kept and the end is no longer `grounded`. No deck gets a sharp bend from a survey: it leaves the last surveyed point in a curve, and where the points of a survey disagree it runs between them.
+* A road or track without a bridge tag between two bridges, up to 200 m long, is part of the deck where a landmark's survey names it. Before, the bridges at either end of it each came down to the ground there, up to 7 m below the survey.
+
 ## [0.10.95] - 2026-12-25
 
 ### Fixed
