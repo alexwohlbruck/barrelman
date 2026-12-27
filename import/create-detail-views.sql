@@ -417,12 +417,14 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
            WHEN 'bicycle_parking' THEN (SELECT w FROM (SELECT osm_word(tags->>'bicycle_parking') AS w) x
              WHERE w IN ('wave', 'rack', 'wall_loops', 'ground_slots', 'bollard', 'anchors', 'two_tier', 'handlebar_holder'))
            WHEN 'street_lamp' THEN (SELECT CASE
-               WHEN m IN ('bent_mast', 'double_bent_mast', 'curved_mast') THEN 'bent'
+               WHEN 'high_mast' IN (m, s) THEN 'high'
+               WHEN m IN ('bent_mast', 'double_bent_mast', 'curved_mast', 'angled_mast', 'cantilever_mast', 'bent_arm',
+                          'straight_arm', 'straight_truss_arm', 'curved_truss_arm') THEN 'bent'
                WHEN m IN ('wall', 'wall_mounted', 'wall_mount', 'building') OR s IN ('wall', 'wall_mounted', 'building') THEN 'wall'
                WHEN m IN ('suspended', 'catenary', 'wire', 'cable') OR s IN ('suspended', 'catenary', 'wire', 'cable') THEN 'suspended'
                WHEN 'ceiling' IN (m, s) THEN 'ceiling'
                WHEN 'ground' IN (m, s) THEN 'ground'
-               WHEN m IN ('straight_mast', 'mast', 'pole') THEN 'straight' END
+               WHEN m IN ('straight_mast', 'mast', 'pole', 'lamppost') THEN 'straight' END
              FROM (SELECT osm_word(tags->>'lamp_mount') AS m, osm_word(tags->>'support') AS s) x)
          END,
          CASE WHEN kind = 'bench' THEN CASE tags->>'backrest' WHEN 'yes' THEN true WHEN 'no' THEN false END END,

@@ -159,6 +159,9 @@ run('street_furniture benches', () => {
     const lamp = { highway: 'street_lamp' }
     expect(await fields({ ...lamp, lamp_mount: 'bent_mast', 'light:count': '2', height: "30'" })).toEqual({ kind: 'street_lamp', form: 'bent', lights: 2 })
     expect(await fields({ ...lamp, support: 'wall_mounted', 'light:count': '1' })).toEqual({ kind: 'street_lamp', form: 'wall' })
+    for (const [lamp_mount, form] of [['straight_truss_arm', 'bent'], ['high_mast', 'high'], ['lamppost', 'straight']]) {
+      expect((await fields({ ...lamp, lamp_mount })).form).toBe(form)
+    }
     expect(await fields({ emergency: 'fire_hydrant', colour: 'yellow', 'bonnet:colour': 'blue' }, 'street_objects_live'))
       .toEqual({ kind: 'hydrant', colour: '#f2c500', cap: '#2255cc' })
   })
