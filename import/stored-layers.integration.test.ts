@@ -201,6 +201,24 @@ const features: Feature[] = [
   point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
   point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
 
+  { type: 'W', wkt: 'LINESTRING(-102.81 32.4001, -102.79 32.4001)', tags: { highway: 'secondary' } },
+  point(-102.8, 32.4, { highway: 'bus_stop', shelter: 'yes', direction: 'W' }),
+  point(-102.80005, 32.4, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.801, 32.4, { highway: 'bus_stop' }),
+  point(-102.802, 32.4001, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.803, 32.4002, { amenity: 'shelter', shelter_type: 'public_transport' }),
+  point(-102.80305, 32.4002, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.804, 32.4, { amenity: 'shelter', shelter_type: 'picnic_shelter' }),
+  point(-102.85, 32.4, { highway: 'bus_stop', shelter: 'yes' }),
+
+  path('-102.91 32.4, -102.89 32.4', { highway: 'motorway', oneway: 'yes' }),
+  path('-102.9 32.3999, -102.9 32.4001', { man_made: 'gantry' }),
+  path('-102.95 32.3999, -102.95 32.4001', { man_made: 'gantry' }),
+
+  area(-102.97, 32.4, 0.0005, { leisure: 'pitch' }),
+  { type: 'W', wkt: 'POLYGON((-102.9699 32.39995, -102.9696 32.39995, -102.9696 32.39998, -102.9699 32.39998, -102.9699 32.39995))', tags: { leisure: 'bleachers' } },
+  area(-102.98, 32.4, 0.0001, { leisure: 'bleachers' }),
+
   point(-103.1, 32.4, { man_made: 'mast', 'tower:type': 'communication', 'tower:construction': 'guyed_lattice', height: '175' }),
   point(-103.2, 32.4, { man_made: 'mast', 'tower:type': 'lighting' }),
   point(-103.3, 32.4, { man_made: 'tower', 'tower:type': 'communication', 'tower:construction': 'lattice' }),
@@ -431,15 +449,24 @@ run('stored tile layers', () => {
   })
 
   test('street_objects face the road where they have a front', async () => {
-    const rows = await sql`SELECT kind, round(direction)::int AS direction, height, capacity
+    const rows = await sql`SELECT kind, round(direction)::int AS direction, height, capacity, round(width)::int AS width, round(depth)::int AS depth
       FROM street_objects_live ORDER BY fid`
-    const row = (kind: string, more = {}) => ({ kind, direction: null, height: null, capacity: null, ...more })
+    const row = (kind: string, more = {}) => ({ kind, direction: null, height: null, capacity: null, width: null, depth: null, ...more })
     expect(rows.map(r => ({ ...r }))).toEqual([
       row('hydrant'),
       row('post_box', { direction: 0 }),
       row('post_box', { direction: 270 }),
       row('bike_share', { capacity: 19 }),
       row('flagpole', { height: 12 }),
+      // The second stop shares the first one's; the third has none; the next is
+      // on the road; then one mapped itself, for its stop too; no road is near
+      // the last.
+      row('bus_shelter', { direction: 0 }),
+      row('bus_shelter', { direction: 180 }),
+      // Its traffic goes east, so it faces west. The other spans no road.
+      row('gantry', { direction: 270, width: 22 }),
+      // The pitch is north of them. The others have nothing to look at.
+      row('bleachers', { direction: 0, width: 28, depth: 3 }),
     ])
   })
 

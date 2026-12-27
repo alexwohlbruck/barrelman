@@ -10,6 +10,11 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Bus shelters, sign gantries and bleachers.** The tile source `street_objects` has a new `kind`, `bus_shelter`, for shelters mapped by themselves and for bus stops tagged `shelter=yes`, turned to the nearest road. Another new `kind`, `gantry`, has the sign gantries over roads with their `width`, facing the traffic, and `bleachers` has those beside a pitch or track with `width` and `depth`, facing it. Nothing else in the layer changes. Run **Map Detail Indexes** once, then rebuild `street_objects`.
+* **Bridge decks that a rebuild leaves alone.** Where stored heights are known to be better than what the rules make, `UPDATE bridge_decks SET kept = true WHERE id = ANY(...)` marks the rows. Build Bridge Decks and Update Bridge Decks keep a marked row while its ways, their layer and their line are the same in OSM and give it no height; else they replace it, unmarked.
+
 ### Fixed
 
 * **A long bridge is one deck from whichever area it is built.** Decks are built area by area, and a road was followed past an area's edge only from an end that stood alone. Where a ramp joined it just outside, the area built the near stretch as a deck of its own, beside the whole one of the next area: the Pulaski Skyway in New Jersey was served twice, 25 m apart in height. Every way at every joint of a deck that reaches into the area is read now.
@@ -18,7 +23,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Bridge decks that a rebuild leaves alone.** Where stored heights are known to be better than what the rules make, `UPDATE bridge_decks SET kept = true WHERE id = ANY(...)` marks the rows. Build Bridge Decks and Update Bridge Decks keep a marked row while its ways, their layer and their line are the same in OSM and give it no height; else they replace it, unmarked.
 * **Racing circuits.** A new `raceways` detail source, in the `detail` bundle: `highway=raceway` from kart tracks to speedways, with sport, surface, bridge, layer and a width in metres, from the tag or from what is usual for the sport and fits between the bends. Built like the other stored layers, on the first refresh after the upgrade.
 
 ### Fixed
