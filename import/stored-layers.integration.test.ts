@@ -215,6 +215,10 @@ const features: Feature[] = [
   path('-102.9 32.3999, -102.9 32.4001', { man_made: 'gantry' }),
   path('-102.95 32.3999, -102.95 32.4001', { man_made: 'gantry' }),
 
+  area(-102.97, 32.4, 0.0005, { leisure: 'pitch' }),
+  { type: 'W', wkt: 'POLYGON((-102.9699 32.39995, -102.9696 32.39995, -102.9696 32.39998, -102.9699 32.39998, -102.9699 32.39995))', tags: { leisure: 'bleachers' } },
+  area(-102.98, 32.4, 0.0001, { leisure: 'bleachers' }),
+
   point(-103.1, 32.4, { man_made: 'mast', 'tower:type': 'communication', 'tower:construction': 'guyed_lattice', height: '175' }),
   point(-103.2, 32.4, { man_made: 'mast', 'tower:type': 'lighting' }),
   point(-103.3, 32.4, { man_made: 'tower', 'tower:type': 'communication', 'tower:construction': 'lattice' }),
@@ -445,9 +449,9 @@ run('stored tile layers', () => {
   })
 
   test('street_objects face the road where they have a front', async () => {
-    const rows = await sql`SELECT kind, round(direction)::int AS direction, height, capacity, round(width)::int AS width
+    const rows = await sql`SELECT kind, round(direction)::int AS direction, height, capacity, round(width)::int AS width, round(depth)::int AS depth
       FROM street_objects_live ORDER BY fid`
-    const row = (kind: string, more = {}) => ({ kind, direction: null, height: null, capacity: null, width: null, ...more })
+    const row = (kind: string, more = {}) => ({ kind, direction: null, height: null, capacity: null, width: null, depth: null, ...more })
     expect(rows.map(r => ({ ...r }))).toEqual([
       row('hydrant'),
       row('post_box', { direction: 0 }),
@@ -461,6 +465,8 @@ run('stored tile layers', () => {
       row('bus_shelter', { direction: 180 }),
       // Its traffic goes east, so it faces west. The other spans no road.
       row('gantry', { direction: 270, width: 22 }),
+      // The pitch is north of them. The others have nothing to look at.
+      row('bleachers', { direction: 0, width: 28, depth: 3 }),
     ])
   })
 

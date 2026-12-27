@@ -1384,10 +1384,14 @@ SELECT ensure_stored_layer('wind_turbines', 'v1');
 -- A sign gantry is mapped as a line from one post to the other. It is served as
 -- its middle, with its `width` in metres and facing the traffic of the road it
 -- spans, the fastest if there are more. One over no road is left out.
+--
+-- Bleachers are the box around them, `width` metres along the rows and `depth`
+-- across, facing the nearest pitch or track within 30 m. Those of another shape
+-- than a box, or beside nothing to look at, are left out.
 DROP VIEW IF EXISTS street_objects_live;
 CREATE VIEW street_objects_live AS
 SELECT o.fid, o.id, o.geom, o.kind,
-       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity, NULL::real as width
+       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity, NULL::real as width, NULL::real as depth
 FROM (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          id, geom,
@@ -1452,7 +1456,7 @@ UNION ALL
 SELECT (g.osm_id * 4 + 1), g.id, ST_Transform(ST_SetSRID(ST_MakePoint((ST_X(e.a) + ST_X(e.b)) / 2, (ST_Y(e.a) + ST_Y(e.b)) / 2), 3857), 4326),
        'gantry',
        ((e.along + CASE WHEN sin(radians(road.ahead + 180 - e.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
-       osm_metres(g.tags->>'height'), NULL, e.width::real
+       osm_metres(g.tags->>'height'), NULL, e.width::real, NULL
 FROM geo_places g
 CROSS JOIN LATERAL (
   SELECT p.a, p.b, degrees(ST_Azimuth(p.a, p.b)) as along, ST_Distance(p.a, p.b) * cos(radians(ST_Y(g.centroid))) as width
@@ -1476,7 +1480,40 @@ CROSS JOIN LATERAL (
 ) road
 WHERE g.geom_type = 'line' AND GeometryType(g.geom) = 'LINESTRING' AND g.tags->>'man_made' = 'gantry'
   AND COALESCE(g.tags->>'layer', '0') !~ '^-' AND COALESCE(g.tags->>'indoor', 'no') = 'no'
-  AND e.width BETWEEN 4 AND 70;
+  AND e.width BETWEEN 4 AND 70
+UNION ALL
+SELECT (b.osm_id * 4 + CASE b.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), b.id, ST_Transform(ST_Centroid(s.box), 4326),
+       'bleachers',
+       ((s.along + CASE WHEN sin(radians(pitch.bearing - s.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
+       osm_metres(b.tags->>'height'), NULL, s.width::real, s.depth::real
+FROM geo_places b
+CROSS JOIN LATERAL (
+  SELECT o.box, greatest(o.a, o.b) * o.k as width, least(o.a, o.b) * o.k as depth,
+         CASE WHEN o.a >= o.b THEN degrees(ST_Azimuth(o.p1, o.p2)) ELSE degrees(ST_Azimuth(o.p2, o.p3)) END as along
+  FROM (
+    SELECT e.box, cos(radians(ST_Y(b.centroid))) as k, c.p1, c.p2, c.p3,
+           ST_Distance(c.p1, c.p2) as a, ST_Distance(c.p2, c.p3) as b
+    FROM (SELECT ST_OrientedEnvelope(ST_Transform(b.geom, 3857)) as box) e
+    CROSS JOIN LATERAL (
+      SELECT ST_PointN(ST_ExteriorRing(e.box), 1) as p1, ST_PointN(ST_ExteriorRing(e.box), 2) as p2,
+             ST_PointN(ST_ExteriorRing(e.box), 3) as p3
+      WHERE GeometryType(e.box) = 'POLYGON'
+    ) c
+  ) o
+) s
+CROSS JOIN LATERAL (
+  SELECT degrees(ST_Azimuth(ST_Centroid(s.box), ST_ClosestPoint(ST_Transform(p.geom, 3857), ST_Centroid(s.box)))) as bearing
+  FROM geo_places p
+  WHERE p.geom_type = 'area' AND p.tags->>'leisure' IN ('pitch', 'track')
+    AND ST_DWithin(p.geom, b.geom, 30 / 111320.0 / cos(radians(ST_Y(b.centroid))))
+    AND NOT ST_Contains(p.geom, b.centroid)
+  ORDER BY ST_Distance(p.geom, b.centroid), p.osm_id
+  LIMIT 1
+) pitch
+WHERE b.geom_type = 'area' AND b.tags->>'leisure' = 'bleachers'
+  AND COALESCE(b.tags->>'building', 'no') = 'no' AND COALESCE(b.tags->>'indoor', 'no') = 'no'
+  AND s.width BETWEEN 1.5 AND 120 AND s.depth BETWEEN 1 AND 25
+  AND ST_Area(ST_Transform(b.geom, 3857)) > 0.8 * ST_Area(s.box);
 SELECT ensure_stored_layer('street_objects', 'v2');
 
 -- What rises above its surroundings without being mapped as a building, which
