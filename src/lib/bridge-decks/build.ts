@@ -7,7 +7,7 @@
  * and can be repeated whenever the map changes. Where OSM gives a deck's
  * height outright, on its nodes' `ele`, the deck is pinned to it.
  */
-import { APPROACH_REACH, approachHeights, betweenDecks, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
+import { APPROACH_REACH, approachHeights, betweenDecks, carriedOn, followed, ONWARD_COS, walkedDown, type Approach } from './approaches'
 import {
   absorbPaths,
   absorbTracks,
@@ -99,8 +99,8 @@ const GROUND_BATCH = 16
 
 export type Ground = { load(points: Point[]): Promise<void>; at(p: Point): number }
 
-/** `covered`: under a roof, as a road under a lid is, which the terrain reads as the ground. */
-export type Crossed = { id?: number; kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean }
+/** `covered`: under a roof, as a road under a lid is, which the terrain reads as the ground. `steps`: a flight of them. */
+export type Crossed = { id?: number; kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean; steps?: boolean }
 
 export type DeckInput = {
   ways: Way[]
@@ -2060,6 +2060,40 @@ async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground):
   return out
 }
 
+/**
+ * The slope a path comes down on from each end of its deck that stands over
+ * the ground: along the way that carries it on, not past a road or another
+ * deck. A sidewalk is part of its road's deck and comes down with that.
+ */
+async function pathSlopes(solved: Solved[], input: DeckInput, ground: Ground): Promise<Array<{ k: number; end: 0 | 1; points: Point[]; heights: number[]; under: number[] }>> {
+  // A flight of steps is down long before a slope would be.
+  const walks = input.crossed.filter(c => c.kind === 'path' && !c.steps)
+  const roads = input.crossed.filter(c => c.kind === 'road')
+  const near = (points: Point[], p: Point, by: number) => covers(grow(box(points), by), p) && beside(points, p).distance < by
+  const found = solved.flatMap((s, k) => (s.chain.kind !== 'path' ? [] : ([0, 1] as const).flatMap(end => {
+    if (!input.onGround.has(key(s.ends[end]))) return []
+    const run = followed(s.chain.points, end, walks)
+    return run ? [{ s, k, end, points: run.points }] : []
+  })))
+  const out: Awaited<ReturnType<typeof pathSlopes>> = []
+  for (let i = 0; i < found.length; i += GROUND_BATCH) {
+    const batch = found.slice(i, i + GROUND_BATCH)
+    await ground.load(batch.flatMap(f => f.points))
+    for (const { s, k, end, points } of batch) {
+      const under = filled(points.map(p => ground.at(p)))
+      if (!under) continue
+      const d = along(points)
+      const met = points.findIndex((p, i) => i > 0 && (roads.some(r => near(r.points, p, JUNCTION_NEAR + (r.half ?? 0))) || solved.some(o => o !== s && near(o.chain.points, p, JUNCTION_NEAR))))
+      const heights = walkedDown(s.z[end ? s.z.length - 1 : 0], under, d, met < 0 ? Infinity : d[met])
+      if (heights) out.push({ k, end, points: points.slice(0, heights.length), heights, under: under.slice(0, heights.length) })
+    }
+  }
+  return out
+}
+
+/** Every STEP metres of a line read every few, and its last point. */
+const stepped = (d: number[]) => d.flatMap((s, i) => (i === d.length - 1 || (Math.abs(s / STEP - Math.round(s / STEP)) < 1e-6 && d[d.length - 1] - s > STEP / 4) ? [i] : []))
+
 export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck[]> {
   const input = await settlePiers(asked, ground)
   const solved = await settled(input, ground)
@@ -2086,7 +2120,8 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
     return { midpoint, heading, place: `${placeKey(midpoint, heading, 4)}/${s.chain.layer}` }
   })
   const ids = numbered(placed.map(p => p.place), placed.map(p => p.midpoint), solved.map(s => s.chain.ways))
-  return solved.map((s, k) => {
+  const slopes = await pathSlopes(solved, input, ground)
+  const decks = solved.map((s, k): Deck => {
     const { midpoint, heading } = placed[k]
     const round = (v: number) => Math.round(v * 100) / 100
     return {
@@ -2107,4 +2142,16 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
       ...(approaches[k].length ? { approaches: approaches[k].map(a => ({ ...a, heights: a.heights.map(round) })) } : {}),
     }
   })
+  // Decks of their own, for no height of the bridge to move; of no way, as the one below is a path on the ground from there on.
+  // Each keeps the midpoint of its bridge, by which rows belong to an area: the two are always written together.
+  return [...decks, ...slopes.map(({ k, end, points, heights, under }): Deck => {
+    const [deck, d] = [decks[k], along(points)]
+    const at = stepped(d)
+    const round = (v: number) => Math.round(v * 100) / 100
+    return {
+      ...deck, id: `${deck.id}/slope${end}`, ways: [], sides: null, caps: null, piers: [], approaches: undefined,
+      grounded: [false, true], length: round(d[d.length - 1]), points: at.map(i => points[i]),
+      heights: at.map(i => round(heights[i])), ground: at.map(i => round(under[i])),
+    }
+  })]
 }

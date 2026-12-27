@@ -119,6 +119,24 @@ export function betweenDecks(top: number, meets: number, ground: number[], d: nu
   return [top, ...(over(line) && over(straight) ? straight : line).slice(1, -1), meets]
 }
 
+/** Steepest a path comes down from a deck's end: 1 in 12, as a ramp for wheelchairs. */
+const WALKED = 1 / 12
+
+/**
+ * Heights of the path from a deck's end at `top` down to `ground`, read `d`
+ * metres from that end, as far as where it is on it. Null where the deck ends
+ * on the ground, where the path does not come down within `room` metres, and
+ * where the ground comes back up to the deck past that: then it is the bank
+ * that the terrain has lost, and the path does not go down to the water.
+ */
+export function walkedDown(top: number, ground: number[], d: number[], room = Infinity): number[] | null {
+  const g = steady(ground, d)
+  if (top - g[0] <= OVER) return null
+  const at = d.findIndex((s, i) => i > 0 && top - WALKED * s <= g[i])
+  if (at < 0 || d[at] > room || g.slice(at).some(z => z > top - OVER)) return null
+  return d.slice(0, at + 1).map(s => top + ((g[at] - top) * s) / d[at])
+}
+
 /** What is known of a road coming down from a deck: where it lands, and the metres to the next junction. */
 export type From = { land?: Pick<Landing, 'height' | 'run'> | null; room?: number }
 
