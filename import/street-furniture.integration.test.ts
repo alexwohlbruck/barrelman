@@ -163,6 +163,13 @@ run('street_furniture benches', () => {
       .toEqual({ kind: 'hydrant', colour: '#f2c500', cap: '#2255cc' })
   })
 
+  test('fountains keep their own tags as mapped, and gain a colour', async () => {
+    const tags = { amenity: 'fountain', material: 'Carrara marble', height: '12 ft', lit: 'yes', colour: 'White' }
+    expect(await fields(tags)).toEqual({ kind: 'fountain', material: 'Carrara marble', height: expect.closeTo(3.66), lit: 'yes', colour: '#ffffff' })
+    const [row] = await (async () => { await directions(box(0, 0, 8, 8, tags)); await sql`UPDATE geo_places SET area_m2 = 64`; return sql`SELECT * FROM street_furniture_live` })()
+    expect([row.kind, row.material, row.colour, row.form]).toEqual(['fountain_basin', 'Carrara marble', '#ffffff', null])
+  })
+
   test('nothing but benches turns its back on what is behind it', async () => {
     await directions(bench(), path, box(-5, 1, 10, 3, { natural: 'water' }))
     await sql`UPDATE geo_places SET tags = '{"amenity": "bicycle_parking"}' WHERE tags->>'amenity' = 'bench'`

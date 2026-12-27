@@ -95,6 +95,7 @@ run('buildings_3d part overlaps', () => {
       CREATE TABLE geo_places (id text, osm_type char(1), osm_id bigint, tags jsonb,
         geom geometry(Geometry, 4326), geom_type text);
       ${section('Stored layers')}
+      ${section('Tag values')}
       -- A table from before the roof columns, as an updated database has.
       CREATE TABLE buildings_3d (fid bigint, id text, geom geometry(MultiPolygon, 4326), render_height real,
         render_min_height real, colour text, roof_colour text, hide_3d boolean, group_id bigint, kind text);
