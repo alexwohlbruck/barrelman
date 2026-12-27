@@ -727,6 +727,28 @@ describe('Dem', () => {
       expect(deck.grounded).toEqual([false, false])
     })
 
+    describe('that falls 5% to an end whose bank the terrain has lost', () => {
+      // Surveyed at 205.6 to 215 between 12 and 200 m, so 205 at its end; the street is under that slope from 40 m on, at 203.
+      const falling = (kind: Way['kind'] = 'road'): Way => {
+        const w = surveyed(1, 0, 200, 0, [12, 200])
+        const at = w.points.map(p => ((p[0] - east(0)[0]) / (east(1)[0] - east(0)[0])))
+        return { ...w, kind, pins: w.pins!.map(p => ({ ...p, height: 205 + at[p.vertex] * 0.05 })) }
+      }
+      const beyond = (street: number, kind?: Way['kind']) => buildDecks(input({ ways: [falling(kind)], onGround: new Set([key(east(0))]) }),
+        { async load() {}, at: ([x]: Point) => (x < east(-39)[0] ? street : 200) }).then(d => of(d, 1))
+
+      it('is as surveyed to its very end, where the survey carried on comes down to the street', async () => {
+        const deck = await beyond(203)
+        expect(deck.heights[0]).toBeCloseTo(205, 0)
+        expect(deck.heights[3]).toBeCloseTo(205 + 3 * STEP * 0.05, 0)
+        expect(deck.grounded[0]).toBe(false)
+      })
+      it('comes down by itself where it does not, and where it is a path', async () => {
+        expect((await beyond(200)).heights[0]).toBeLessThan(202)
+        expect((await beyond(203, 'path')).heights[0]).toBeLessThan(204)
+      })
+    })
+
     it('a deck whose survey comes down to the ground still lands on it', async () => {
       const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 600, 201, [12, 588])], onGround: new Set([key(east(0)), key(east(600))]) }), ground(200)), 1)
       expect(deck.grounded).toEqual([true, true])

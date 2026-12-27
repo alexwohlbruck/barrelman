@@ -1414,6 +1414,25 @@ const BANK = 3
 /** How far past a deck's end the road on the ground may take to be at its height, in metres. */
 const BEYOND = 60
 
+/** Metres of a survey its slope at an end is read over, and the farthest from the end it may begin and still say where that stands. */
+const SLOPE = { least: 4, over: 30, from: 35 }
+/** How near the terrain a survey carried on past its end must come to have come down to it, in metres. */
+const DOWN_TO = 0.5
+
+/**
+ * Height a survey gives the end of a road's deck, carried on at its own slope from the last places surveyed,
+ * and that slope, falling away from the deck; null where it says nothing of the end.
+ */
+function surveyedEnd(s: Solved, end: number): { height: number; falls: number } | null {
+  const total = s.d[s.d.length - 1]
+  const own = s.pins.filter(p => p.surveyed).map(p => ({ off: end ? total - p.at : p.at, height: p.height })).sort((a, b) => a.off - b.off)
+  if (s.chain.kind !== 'road' || !own.length || own[0].off <= END_PIN || own[0].off > SLOPE.from) return null
+  const last = own.filter(p => p.off - own[0].off <= SLOPE.over).pop()!
+  if (last.off - own[0].off < SLOPE.least) return null
+  const falls = (last.height - own[0].height) / (last.off - own[0].off)
+  return Math.abs(falls) > RUN_OUT ? null : { height: own[0].height - falls * own[0].off, falls }
+}
+
 /** Places where a road going straight on from a deck's end would run, up to BEYOND past it. */
 function goingOn(s: Solved, end: number): Point[] {
   const points = s.chain.points
@@ -1678,6 +1697,23 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const k = end ? s.z.length - 1 : 0
     return Math.max(s.g[k], s.lands[end]?.height ?? -Infinity, without.get(same(s))?.[k] ?? -Infinity)
   }
+  // Nothing is surveyed right at an end on the ground, which is to meet the terrain. Where the terrain has lost the
+  // bank there, the survey carried on past the end still comes down to it a little farther on: it holds at the end too.
+  const roads = input.crossed.filter(c => c.kind === 'road')
+  const banks = solved.flatMap(s => ([0, 1] as const).flatMap(end => {
+    const top = s.grounded[end] || input.onGround.has(key(s.ends[end])) ? surveyedEnd(s, end) : null
+    if (!top || top.height - foot(s, end) <= AIR) return []
+    const road = followed(s.chain.points, end, roads, BEYOND)?.points
+    return [{ s, end, top, on: road && road.length > 1 ? road : goingOn(s, end) }]
+  }))
+  await ground.load(banks.flatMap(b => b.on))
+  for (const { s, end, top, on } of banks) {
+    const p = s.ends[end]
+    const run = along([p, ...on]).slice(1)
+    if (!on.some((q, i) => run[i] <= BEYOND && ground.at(q) >= top.height - top.falls * run[i] - DOWN_TO)) continue
+    s.pins = [...s.pins, { at: end ? s.d[s.d.length - 1] : 0, height: top.height, surveyed: true }].sort((a, b) => a.at - b.at)
+    repinned(s)
+  }
   // Where a survey ends high over a road mapped on the ground, a bridge is missing from the map or a bank from the
   // terrain. The deck comes down to that road by itself, or the road would hang there with nothing under it. Not so a
   // track, which climbs far too little for that: its bridge would leave its model all along.
@@ -1687,6 +1723,8 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const at = key(s.ends[end])
     if (!pin || !(s.grounded[end] || input.onGround.has(at))) return []
     const total = s.d[s.d.length - 1]
+    // The bank the terrain has lost carries this one.
+    if (banks.some(b => b.s === s && b.end === end) && (end ? total - pin.at : pin.at) <= END_PIN) return []
     const off = (p: Pin) => (end ? total - p.at : p.at) * climbs(s)
     const most = foot(s, end) + (input.raised?.has(at) ? BANK : AIR)
     // Up to the steepest it may fall: a survey that itself comes down to the road stays whole.

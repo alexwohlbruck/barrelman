@@ -1266,7 +1266,7 @@ const SPLIT_ALIKE = 0.82
 /** Nearest a held ramp may come to an end it lands on, in metres: the hold gives way rather than meet the ground too steeply. */
 const HOLD_CLEAR = 30
 
-type GoreDeck = { chain: Chain & { outline?: string | null }; z: number[]; on?: Array<{ deck: unknown; at: Point }>; grounded?: [boolean, boolean]; needs?: Need[]; g?: number[] }
+type GoreDeck = { chain: Chain & { outline?: string | null }; z: number[]; on?: Array<{ deck: unknown; at: Point }>; grounded?: [boolean, boolean]; needs?: Need[]; g?: number[]; pins?: Pin[] }
 
 /**
  * Pairs of road decks that split apart within one bridge: a ramp and the deck
@@ -1352,6 +1352,9 @@ export function holdGores(decks: GoreDeck[]) {
   }
 }
 
+/** Farthest a ramp is held off its survey, in metres. */
+const OFF_SURVEY = 0.3
+
 /** The heights a ramp would be held at against the deck it leaves, or null where the hold is not made. */
 function holdOf(decks: GoreDeck[], A: GoreDeck, B: GoreDeck, order: number[]): number[] | null {
   const d = along(A.chain.points)
@@ -1376,6 +1379,8 @@ function holdOf(decks: GoreDeck[], A: GoreDeck, B: GoreDeck, order: number[]): n
   }
   const moved = z.flatMap((v, i) => (Math.abs(v - A.z[i]) > 0.01 ? [d[i]] : []))
   if (!rejoined || !moved.length) return null
+  // A survey says where the ramp runs, level with the other or not.
+  if (A.pins?.some(pin => pin.surveyed && Math.abs(heightAt(d, z, pin.at) - pin.height) > OFF_SURVEY)) return null
   const [from, to] = [Math.min(...moved) - HOLD_CLEAR, Math.max(...moved) + HOLD_CLEAR]
   const farEnd = d[order[order.length - 1]]
   const short = A.needs?.some(need => heightAt(d, z, need.at) < Math.min(need.height, heightAt(d, A.z, need.at)) - 0.05)
