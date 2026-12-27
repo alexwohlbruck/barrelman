@@ -404,24 +404,35 @@ const SAME_LINE = 0.05
  * The stored rows marked `kept` that a rebuild of `boxes` leaves alone: those
  * it builds again under the same id, of the same ways and layer, along the
  * same line, in either direction. One given a height in OSM since, on its ways
- * or their nodes, or whose ways changed at all, is replaced as any other.
+ * or their nodes, or whose ways changed at all, is replaced as any other:
+ * `replaced` says which and why, for the log.
  */
-async function keptIds(sql: Sql, boxes: UnitBox[], built: Deck[], ways: Way[]): Promise<Set<string>> {
-  const rows: Array<{ id: string; ways: string[]; layer: number; coords: Array<[number, number]> }> = (await Promise.all(boxes.map(box => sql`
-    SELECT id, ways::text[] AS ways, layer, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords FROM bridge_decks
-    WHERE kept AND format = ${FORMAT} AND anchor && ${envelope(sql, box)}
+async function keptIds(sql: Sql, boxes: UnitBox[], built: Deck[], ways: Way[]): Promise<{ kept: Set<string>; replaced: string[] }> {
+  const rows: Array<{ id: string; ways: string[]; layer: number; format: number; coords: Array<[number, number]> }> = (await Promise.all(boxes.map(box => sql`
+    SELECT id, ways::text[] AS ways, layer, format, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords FROM bridge_decks
+    WHERE kept AND anchor && ${envelope(sql, box)}
       AND anchor_x >= ${box[0]} AND anchor_x < ${box[2]} AND anchor_y >= ${box[1]} AND anchor_y < ${box[3]}`))).flat() as any
-  if (!rows.length) return new Set()
+  const [kept, replaced]: [Set<string>, string[]] = [new Set(), []]
   const byId = new Map(built.map(d => [d.id, d]))
   const given = new Set(ways.filter(w => w.ele !== undefined || w.pins?.length).map(w => w.id))
   const sorted = (ids: Array<string | number>) => ids.map(String).sort().join()
-  return new Set(rows.filter(r => {
+  const changed = (r: (typeof rows)[number]): string | null => {
     const d = byId.get(r.id)
-    if (!d || d.layer !== r.layer || d.points.length !== r.coords.length || sorted(d.ways) !== sorted(r.ways) || d.ways.some(w => given.has(w))) return false
+    if (r.format !== FORMAT) return `stored in format ${r.format}, now ${FORMAT}`
+    if (!d) return 'no longer built'
+    if (sorted(d.ways) !== sorted(r.ways)) return 'other ways'
+    if (d.layer !== r.layer) return 'another layer'
+    if (d.ways.some(w => given.has(w))) return 'given a height'
     const line = r.coords.map(([lng, lat]) => mercator(lng, lat))
-    const near = (a: Point[]) => a.every((p, i) => Math.hypot(p[0] - d.points[i][0], p[1] - d.points[i][1]) * metresPerUnit(p[1]) < SAME_LINE)
-    return near(line) || near(line.reverse())
-  }).map(r => r.id))
+    const near = (a: Point[]) => a.length === d.points.length && a.every((p, i) => Math.hypot(p[0] - d.points[i][0], p[1] - d.points[i][1]) * metresPerUnit(p[1]) < SAME_LINE)
+    return near(line) || near(line.reverse()) ? null : 'another line'
+  }
+  for (const r of rows) {
+    const why = changed(r)
+    if (why) replaced.push(`${r.id} (${why})`)
+    else kept.add(r.id)
+  }
+  return { kept, replaced }
 }
 
 /**
@@ -447,7 +458,7 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
     return { d, at: [toUnits(lng), toUnits(lat)] as UnitPoint, lngLats, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as Bbox }
   })
   const own = placed.filter(p => boxes.some(b => contains(b, p.at)))
-  const kept = await keptIds(sql, boxes, own.map(p => p.d), input?.ways ?? [])
+  const { kept, replaced } = await keptIds(sql, boxes, own.map(p => p.d), input?.ways ?? [])
   const mine = own.filter(p => !kept.has(p.d.id))
   const meshes = await bakeDeckFiles(sql, dem, mine.map(p => p.d), decks)
   const deleted = new Set<string>()
@@ -498,6 +509,7 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
                 ST_MakeEnvelope(${toDegrees(w)}, ${toDegrees(s)}, ${toDegrees(e)}, ${toDegrees(n)}, 4326))
         ON CONFLICT (cell) DO NOTHING`
   })
+  if (replaced.length) console.log(`  marked as kept, but replaced: ${replaced.join(', ')}`)
   const written = new Set(mine.map(p => p.d.id))
   return {
     stored: mine.length,
