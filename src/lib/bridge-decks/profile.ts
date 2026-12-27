@@ -781,8 +781,8 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
  * and falls once, and once more for every `per` metres, as decks do in lidar:
  * a change of `swell` metres or more counts. One with more than the share `wet`
  * of it over open water runs straight between its needs, for the ground under it
- * is the river's bed or its surface; but from `trestle` metres on it comes down
- * past its high span and goes on low over the water.
+ * is the river's bed or its surface; but a road from `trestle` metres on comes down
+ * past its high span and goes on low over the water. A railway climbs to one too gently for that.
  * Only where the straight line would stand over `much` metres too high: nearer
  * than that, either may be right.
  */
@@ -1034,7 +1034,7 @@ export function solve(
   if (!inner.length) {
     // A recorded height already says how the deck runs, and over open water there is no ground to follow; a long viaduct that crosses a canal on its way still has its ground.
     const wet = new Set(needs.filter(n => n.span).map(n => n.at)).size / n
-    const drape = needs.some(n => n.exact) || (wet > DRAPE.wet && total < DRAPE.trestle) ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
+    const drape = needs.some(n => n.exact) || (wet > DRAPE.wet && (total < DRAPE.trestle || chain.kind === 'rail')) ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
     return align(d, lower, heldEnds, chain.el, drape)
   }
   const base = pinned(d, inner, heldEnds)

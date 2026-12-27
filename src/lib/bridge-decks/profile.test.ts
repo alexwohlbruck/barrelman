@@ -400,6 +400,8 @@ describe('an elevated line', () => {
     const z = solve({ ...line, el: false }, ground, wet, [101, null])
     expect(z[Math.round((200 + 400 * 6) / 6)]).toBeGreaterThan(124)
     for (const at of [1200, 4200]) expect(z[Math.round(at / 6)]).toBeLessThan(112)
+    // A railway climbs to it all the way.
+    expect(solve({ ...line, el: false, kind: 'rail' }, ground, wet, [101, null])[Math.round(1200 / 6)]).toBeGreaterThan(108)
   })
 
   it('does not lie on the ground where it crosses nothing', () => {
