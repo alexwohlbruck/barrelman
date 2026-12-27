@@ -1022,7 +1022,9 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
       lost[k] = far.map((r, end) => {
         const at = g[end ? g.length - 1 : 0]
         const land = shaped[k].kind === 'path' || at - least > LOST.low ? null : lostEnd(r, at, lands[k][end]?.height)
-        return land && !overruled(shaped[k], end, land.height, marks) ? land : null
+        // A road already found as high is measured closer: this one is carried back down the street's own slope.
+        if (!land || (lands[k][end]?.height ?? -Infinity) >= land.height) return null
+        return overruled(shaped[k], end, land.height, marks) ? null : land
       }) as [Landing | null, Landing | null]
       const stood = lands[k].map(l => l?.height)
       if (grounded[k][0] && grounded[k][1] && tooSteep(shaped[k], g, stood) && tooSteep(shaped[k], g, stood.map((h, end) => lost[k][end]?.height ?? h)))

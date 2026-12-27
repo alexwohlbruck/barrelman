@@ -273,6 +273,10 @@ describe('buildDecks', () => {
       expect(low.heights.at(-1)!).toBeLessThan(202)
       expect(ramp.heights.at(-1)!).toBeLessThan(202)
     })
+    it('stays on the street found right past its end where that climbs on', async () => {
+      const climbing = (s: number) => (s < 6 ? 200 + s * 1.1 : 206.6 + (s - 6) * 0.04)
+      expect((await heights(climbing)).at(-1)!).toBeGreaterThan(206.5)
+    })
     it('is not held down by a short bridge joining it whose own ground the terrain has lost', async () => {
       const ground = over(slanted), up = (p: Point) => (p[1] - east(0)[1]) / (east(0, 1)[1] - east(0)[1])
       const link = (far: (past: number) => number) => buildDecks(input({ ways: [way(1, 0, 60), { ...way(2, 0, 60), points: [east(57, 0), east(57, 23)] }], onGround: new Set([key(east(0)), key(east(60)), key(east(57, 23))]) }),
