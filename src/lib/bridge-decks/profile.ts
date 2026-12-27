@@ -782,7 +782,7 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
  * Only where the straight line would stand over `much` metres too high: nearer
  * than that, either may be right.
  */
-export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.05 }
+export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.02 }
 
 /** How often a line turns from climbing to falling or back, by at least `least` metres. */
 export function turns(z: number[], least: number): number {
