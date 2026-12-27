@@ -99,8 +99,8 @@ const GROUND_BATCH = 16
 
 export type Ground = { load(points: Point[]): Promise<void>; at(p: Point): number }
 
-/** `covered`: under a roof, as a road under a lid is, which the terrain reads as the ground. */
-export type Crossed = { id?: number; kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean }
+/** `covered`: under a roof, as a road under a lid is, which the terrain reads as the ground. `steps`: a flight of them. */
+export type Crossed = { id?: number; kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean; steps?: boolean }
 
 export type DeckInput = {
   ways: Way[]
@@ -2066,7 +2066,8 @@ async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground):
  * deck. A sidewalk is part of its road's deck and comes down with that.
  */
 async function pathSlopes(solved: Solved[], input: DeckInput, ground: Ground): Promise<Array<{ k: number; end: 0 | 1; points: Point[]; heights: number[]; under: number[] }>> {
-  const walks = input.crossed.filter(c => c.kind === 'path')
+  // A flight of steps is down long before a slope would be.
+  const walks = input.crossed.filter(c => c.kind === 'path' && !c.steps)
   const roads = input.crossed.filter(c => c.kind === 'road')
   const near = (points: Point[], p: Point, by: number) => covers(grow(box(points), by), p) && beside(points, p).distance < by
   const found = solved.flatMap((s, k) => (s.chain.kind !== 'path' ? [] : ([0, 1] as const).flatMap(end => {
@@ -2142,6 +2143,7 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
     }
   })
   // Decks of their own, for no height of the bridge to move; of no way, as the one below is a path on the ground from there on.
+  // Each keeps the midpoint of its bridge, by which rows belong to an area: the two are always written together.
   return [...decks, ...slopes.map(({ k, end, points, heights, under }): Deck => {
     const [deck, d] = [decks[k], along(points)]
     const at = stepped(d)
@@ -2149,7 +2151,7 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
     return {
       ...deck, id: `${deck.id}/slope${end}`, ways: [], sides: null, caps: null, piers: [], approaches: undefined,
       grounded: [false, true], length: round(d[d.length - 1]), points: at.map(i => points[i]),
-      heights: at.map(i => round(heights[i])), ground: at.map(i => round(under[i])), midpoint: points[points.length >> 1],
+      heights: at.map(i => round(heights[i])), ground: at.map(i => round(under[i])),
     }
   })]
 }

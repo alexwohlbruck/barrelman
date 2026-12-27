@@ -328,6 +328,14 @@ describe('buildDecks', () => {
       expect((await build({ crossed: [] })).slope).toBeUndefined()
       expect((await build({ ways: [{ ...way(1, 0, 40, 'path'), width: 3, pins: [{ vertex: 0, height: 203 }, { vertex: 1, height: 203 }] } as Way, { ...way(2, 0, 0, 'path'), points: [east(58, -30), east(58, 30)], layer: 2 }] })).slope).toBeUndefined()
     })
+    it('has none down a flight of steps, which is at its foot long before', async () => {
+      expect((await build({ crossed: [{ kind: 'path', steps: true, points: [east(40), east(46)] }, { kind: 'path', points: [east(46), east(140)] }] })).slope).toBeUndefined()
+      expect((await build({ crossed: [{ kind: 'path', points: [east(40), east(50)] }, { kind: 'path', steps: true, points: [east(50), east(56)] }, { kind: 'path', points: [east(56), east(140)] }] })).slope).toBeUndefined()
+    })
+    it('belongs to the area of its bridge, so that both are written together', async () => {
+      const { bridge, slope } = await build({})
+      expect(slope!.midpoint).toEqual(bridge.midpoint)
+    })
     it('does not go down to the water where the terrain has lost the bank', async () => {
       expect((await build({}, s => (s < 50 ? 200 : 204))).slope).toBeUndefined()
     })
