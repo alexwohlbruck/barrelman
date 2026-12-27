@@ -24,6 +24,18 @@ const AREA_KEYS = [
   'building', 'building:part', 'indoor', 'landuse', 'leisure', 'amenity', 'natural', 'man_made', 'tourism', 'shop',
 ]
 
+/**
+ * The ways osmium takes from an extract before `roadReach` looks at them, for
+ * `osmium tags-filter`. Whatever `roadReach` wants has to be in here too, or a
+ * road file never holds it.
+ */
+export const ROAD_FILTERS = [
+  `w/highway=${[...MOTOR, ...PATHWAYS].join(',')}`, 'w/footway=sidewalk,crossing,traffic_island',
+  `w/railway=${RAILWAYS.join(',')}`, 'w/public_transport=platform', 'w/man_made=pier', 'w/barrier=kerb', 'w/aeroway=runway',
+  'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking,parking_space',
+  'w/road_marking=restriction', 'w/traffic_calming=painted_island',
+]
+
 /** `fast` roads reach further into neighbouring tiles than the rest. */
 export type RoadReach = 'near' | 'fast'
 

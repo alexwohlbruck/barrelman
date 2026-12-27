@@ -19,6 +19,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* **Road files hold painted areas, and several extracts keep all their positions.** `build-osm-roads.ts` left the hatched areas out before it looked at them. With `--index sparse_file_array,<path>` and several `--pbf`, it now clears the store between extracts; what the one before left in it lost positions.
 * **Benches turn their back to what is behind them.** `street_furniture` turned every bench without a mapped `direction` to its nearest path. One right in front of a building, wall, fence, lawn or garden now faces away from that, and one beside water or a playground faces it. Benches standing on the same path face the same side of it. Of 1,544 benches with a mapped direction in New York, Charlotte and San Francisco, with that direction hidden, 74% come out within 30 degrees of it (66% before). A mapped `direction` still wins.
 * Benches mapped as lines or areas are in `street_furniture`, at their middle and facing across their length.
 * `street_furniture` is a stored layer: a changed definition serves the old rows until the new ones are built, where before the layer went empty. The API does not replace an existing materialized view by itself; run `scripts/refresh-view.sh street_furniture` once, or let the next OSM Update do it.

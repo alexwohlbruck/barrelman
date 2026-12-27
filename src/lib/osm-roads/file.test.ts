@@ -9,7 +9,7 @@ import {
 import { decodeRoadTile } from './decode'
 import { cellAt, cellKey, RoadFile, RoadFileWriter } from './file'
 import { encodeRoadTile } from './format'
-import { isArea, roadReach, touches } from './select'
+import { isArea, MOTOR, PATHWAYS, RAILWAYS, ROAD_FILTERS, roadReach, touches } from './select'
 
 const INFO = { zoom: 13, osmDate: '2026-12-21T21:21:00Z', builtAt: '2026-12-22T00:00:00Z', ways: 3, attribution: '', licence: '' }
 const TILE = [15, 9649, 12315] as const
@@ -152,6 +152,25 @@ describe('readEither', () => {
 })
 
 describe('which ways are roads', () => {
+  test('osmium leaves in the extract all that counts as a road', () => {
+    const passes = (tags: Record<string, string>) => ROAD_FILTERS.some((filter) => {
+      const [key, values] = filter.slice(2).split('=')
+      return key in tags && (!values || values.split(',').includes(tags[key]))
+    })
+    const wanted: Record<string, string>[] = [
+      ...[...MOTOR, ...PATHWAYS].map((highway) => ({ highway })), ...RAILWAYS.map((railway) => ({ railway })),
+      { highway: 'construction', footway: 'sidewalk' }, { highway: 'construction', path: 'crossing' }, { highway: 'construction', cycleway: 'crossing' },
+      { public_transport: 'platform' }, { man_made: 'pier' }, { barrier: 'kerb' }, { aeroway: 'runway' },
+      { 'area:highway': 'prohibited' }, { amenity: 'parking' }, { amenity: 'parking_space' },
+      { road_marking: 'restriction' }, { traffic_calming: 'painted_island' },
+    ]
+    for (const tags of wanted) {
+      expect([tags, roadReach(tags, true) ?? roadReach(tags, false)]).not.toEqual([tags, null])
+      expect([tags, passes(tags)]).toEqual([tags, true])
+    }
+    expect(passes({ road_marking: 'text' })).toBe(false)
+  })
+
   test('roads, paths and parking', () => {
     expect(roadReach({ highway: 'motorway_link' }, false)).toBe('fast')
     expect(roadReach({ highway: 'service' }, false)).toBe('near')
