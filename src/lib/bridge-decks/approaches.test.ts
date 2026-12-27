@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { approachHeights, followed } from './approaches'
+import { approachHeights, betweenDecks, followed } from './approaches'
 import { along, mercator, type Point } from './profile'
 
 /** A road running east from (0, 40), as metres along it. */
@@ -15,6 +15,11 @@ describe('the road on from a deck', () => {
     const z = approachHeights(10, ground, d, { land: { height: 10, run: 45 } })!
     for (const v of z) expect(v).toBeCloseTo(10, 1)
     expect(z.length * 3).toBeLessThan(75)
+  })
+
+  it('stays on the ground past where it lands, though that was found a little under it', () => {
+    const z = approachHeights(12, d.map(s => (s < 20 ? 4 : 10)), d, { land: { height: 9.5, run: 30 } })!
+    for (const v of z.slice(20)) expect(v).toBeCloseTo(10, 1)
   })
 
   it('comes down evenly where it is not known to land, never under the ground', () => {
@@ -39,6 +44,23 @@ describe('the road on from a deck', () => {
     expect(z[10]).toBeCloseTo(9)
     expect(z[20]).toBe(10)
     expect(approachHeights(8, short.map((_, i) => (i === 10 ? 3 : i > 7 && i < 13 ? 14 : 8)), short, { meets: 8 })).toBeNull()
+  })
+
+  it('comes up to a deck far on over the bank lost there as it came down from the last', () => {
+    // 120 m on a bank at 26 between decks at 26.5, the last 9 m of it lost at either end.
+    const long = d.slice(0, 41)
+    const bank = long.map(s => (s < 9 || s > 111 ? 20 : 26))
+    const z = betweenDecks(26.5, 26.5, bank, long)!
+    expect(z).toHaveLength(41)
+    for (const v of z) expect(Math.abs(v - 26.2)).toBeLessThan(0.45)
+    expect(z[40]).toBe(26.5)
+  })
+
+  it('runs straight between decks far apart where it would stand over the ground all along', () => {
+    const long = d.slice(0, 41)
+    expect(betweenDecks(27, 25, long.map(() => 20), long)![20]).toBeCloseTo(26, 1)
+    // Low decks have the ground between them.
+    expect(betweenDecks(22, 22, long.map(() => 20), long)![20]).toBeCloseTo(20, 0)
   })
 
   it('has no heights of its own where the deck ends on the ground', () => {
