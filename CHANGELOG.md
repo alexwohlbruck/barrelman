@@ -12,11 +12,19 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* Raw road tiles (`osm_roads`) carry the hatched areas painted on roads: `road_marking=restriction` and `traffic_calming=painted_island`, with their `pattern`, `colour` and `stroke`.
+* **Airfields.** A new `airfields` detail source, in the `detail` bundle: runways, taxiways, aprons and helipads with their surface and width, whole runways with both thresholds and the numbers painted there, which others cross it and which of them gives way, displaced thresholds, blast pads, stands, and holding positions turned across their taxiway. The basemap has only a class and a ref for these
+* **Runways in raw road tiles.** `osm_roads` also carries `aeroway=runway` ways near a tile, with their surface and width, so a renderer can leave a runway free of the service roads that cross it. The format is unchanged. An instance that serves these tiles from a file has them after the file is built again.
 * **Landmarks that go below the ground.** Landmark tiles carry `opening`, the outline of the ground a client may leave out, and `below`, the model to draw while it does. Only landmarks whose dataset gives them have either, and a client that keeps its ground closed can ignore both.
 
 ### Fixed
 
 * **Bridges no longer end on the water where the terrain has lost their abutments.** Bare-earth terrain can lose the ground at a bridge's end with the bridge, down to the river or a shelf of its bank, and the deck came down to that, metres under the street and under the bridge beside it. The end now lands on the street past the bank, where the deck's other end or a deck beside it stands at about that height. The change reaches existing decks as they are rebuilt.
+* **Road files hold painted areas, and several extracts keep all their positions.** `build-osm-roads.ts` left the hatched areas out before it looked at them. With `--index sparse_file_array,<path>` and several `--pbf`, it now clears the store between extracts; what the one before left in it lost positions.
+* **Benches turn their back to what is behind them.** `street_furniture` turned every bench without a mapped `direction` to its nearest path. One right in front of a building, wall, fence, lawn or garden now faces away from that, and one beside water or a playground faces it. Benches standing on the same path face the same side of it. Of 1,544 benches with a mapped direction in New York, Charlotte and San Francisco, with that direction hidden, 74% come out within 30 degrees of it (66% before). A mapped `direction` still wins.
+* Benches mapped as lines or areas are in `street_furniture`, at their middle and facing across their length.
+* `street_furniture` is a stored layer: a changed definition serves the old rows until the new ones are built, where before the layer went empty. The API does not replace an existing materialized view by itself; run `scripts/refresh-view.sh street_furniture` once, or let the next OSM Update do it.
+* Closed `highway` ways that are a square (`place`), a station platform, an `area:highway` or an `aeroway` stay areas in the import and in "Backfill Highway Loops", without needing `area=yes`.
 * **One failed download no longer ends a landmark import.** A single HTTP 503 from the host among thousands of files stopped the import and left the old release in place. Each file is now tried up to 6 times with growing pauses, or after the wait the server asks for in `Retry-After`, up to two minutes. Dropped connections and timeouts are tried again as well; a refusal such as a 404 is not.
 
 ## [0.10.98] - 2026-12-26

@@ -358,34 +358,31 @@ SELECT ensure_stored_layer('woods', 'v2');
 -- with a front is otherwise turned to face its nearest way: benches, tables,
 -- racks and fountains face a road or path within 14 m; lamps and billboards
 -- face a carriageway (25 m and 60 m), lamps falling back to a path. An object
--- standing on its way turns side-on to it. Bins and bollards have no front and
--- no bearing.
+-- standing on its way turns side-on to it, those on one way all to the same
+-- side. Bins and bollards have no front and no bearing.
 --
--- MATERIALIZED for the same reason as buildings_3d below: the nearest-way
--- lookup is a join, which Martin cannot push its tile envelope into. Created
--- empty, filled by scripts/refresh-view.sh after an import or update and by the
--- API on startup if still empty. The view carries a version in its comment;
--- bump it with any change to the SELECT and startup rebuilds it empty, to be
--- filled again in the background.
+-- What is right beside a bench says more than its path does. It has its back to
+-- a building, wall, fence or lawn directly behind it, and looks at water or a
+-- playground directly in front. `beside` below lists these with the distance up
+-- to which they agree with benches that have a mapped direction.
+--
+-- A bench mapped as a line or an area stands at its middle and faces across its
+-- length, to the side the rules above say.
+--
+-- Stored for the same reason as buildings_3d below: these lookups are joins,
+-- which Martin cannot push its tile envelope into.
 --
 -- A fountain standing in any body of water, or tagged fountain=nozzle, is a
 -- `fountain_jet`, a plume rather than a basin; few carry the tag. A fountain's
 -- own basin mapped as an area doesn't count. A drinking fountain mapped as
 -- amenity=fountain is `drinking_water`.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'v') THEN
-    DROP VIEW street_furniture;
-  ELSIF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'street_furniture' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('street_furniture'), 'pg_class'), '') <> 'v4' THEN
-    DROP MATERIALIZED VIEW street_furniture;
-  END IF;
-END $$;
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS street_furniture AS
+DROP VIEW IF EXISTS street_furniture_live;
+CREATE VIEW street_furniture_live AS
 WITH furniture AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
-         osm_id, id, centroid,
+         osm_id, id,
+         CASE WHEN geom_type = 'line' THEN ST_LineInterpolatePoint(geom, 0.5) ELSE centroid END as centroid,
+         CASE WHEN geom_type <> 'point' THEN geom END as shape,
          CASE
            WHEN tags->>'leisure' = 'picnic_table' THEN 'picnic_table'
            WHEN tags->>'highway' = 'street_lamp' THEN 'street_lamp'
@@ -397,7 +394,8 @@ WITH furniture AS MATERIALIZED (
          NULLIF(tags->>'direction', '') as direction,
          COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle
   FROM geo_places
-  WHERE geom_type = 'point'
+  WHERE (geom_type = 'point' OR (tags->>'amenity' = 'bench'
+           AND (geom_type = 'area' OR GeometryType(geom) = 'LINESTRING')))
     AND (tags->>'amenity' IN ('bench', 'waste_basket', 'recycling', 'waste_disposal',
                               'drinking_water', 'bicycle_parking', 'fountain')
          OR tags->>'leisure' = 'picnic_table'
@@ -419,6 +417,22 @@ facing AS (
            WHEN f.kind IN ('bench', 'picnic_table', 'bicycle_parking', 'drinking_water') THEN 'path'
            WHEN f.kind IN ('street_lamp', 'billboard') THEN 'road'
          END as faces,
+         -- The bearing a bench's length runs in, where it is longer than wide.
+         CASE WHEN f.direction IS NULL AND f.shape IS NOT NULL THEN (
+           SELECT CASE WHEN ST_GeometryType(b.box) = 'ST_LineString'
+                         THEN degrees(ST_Azimuth(ST_StartPoint(b.box), ST_EndPoint(b.box)))
+                       WHEN ST_GeometryType(b.box) <> 'ST_Polygon' THEN NULL
+                       WHEN s.a > 1.5 * s.b THEN degrees(ST_Azimuth(s.p1, s.p2))
+                       WHEN s.b > 1.5 * s.a THEN degrees(ST_Azimuth(s.p2, s.p3)) END
+           FROM (SELECT ST_OrientedEnvelope(ST_Transform(f.shape, 3857)) as box) b
+           LEFT JOIN LATERAL (
+             SELECT p1, p2, p3, ST_Distance(p1, p2) as a, ST_Distance(p2, p3) as b
+             FROM (SELECT ST_PointN(ST_ExteriorRing(b.box), 1) as p1,
+                          ST_PointN(ST_ExteriorRing(b.box), 2) as p2,
+                          ST_PointN(ST_ExteriorRing(b.box), 3) as p3
+                   WHERE ST_GeometryType(b.box) = 'ST_Polygon') p
+           ) s ON true
+         ) END as along,
          CASE f.kind WHEN 'billboard' THEN 60 WHEN 'street_lamp' THEN 25 ELSE 14 END as reach
   FROM furniture f
 )
@@ -433,16 +447,49 @@ SELECT f.fid, f.id, f.centroid,
                 AND w.tags->>'water' IS DISTINCT FROM 'fountain'
                 AND ST_Contains(w.geom, f.centroid)))
             THEN 'fountain_jet' ELSE f.kind END as kind,
-       COALESCE(f.direction, nearest.bearing::text, '') as direction
+       COALESCE(f.direction, ((round(CASE
+         WHEN f.along IS NULL THEN COALESCE(beside.bearing, nearest.bearing)
+         WHEN cos(radians(COALESCE(beside.bearing, nearest.bearing, 0) - f.along - 90)) >= 0 THEN f.along + 90
+         ELSE f.along + 270
+       END)::int + 360) % 360)::text, '') as direction
 FROM facing f
+LEFT JOIN LATERAL (
+  SELECT degrees(ST_Azimuth(m.p, m.closest)) + CASE WHEN c.front THEN 0 ELSE 180 END as bearing
+  FROM geo_places s
+  CROSS JOIN LATERAL (
+    SELECT CASE
+             WHEN COALESCE(s.tags->>'building', 'no') NOT IN ('no', 'roof') THEN 1
+             WHEN s.tags->>'barrier' IN ('wall', 'retaining_wall', 'city_wall') THEN 2
+             WHEN s.tags->>'barrier' = 'fence' THEN 3
+             WHEN s.tags->>'natural' IN ('water', 'coastline') OR s.tags->>'waterway' = 'riverbank' THEN 4
+             WHEN s.tags->>'landuse' IN ('grass', 'flowerbed') OR s.tags->>'leisure' = 'garden'
+               OR s.tags->>'natural' IN ('shrubbery', 'scrub') THEN 5
+             WHEN s.tags->>'leisure' = 'playground' THEN 6
+           END as rank
+  ) k
+  CROSS JOIN LATERAL (
+    SELECT k.rank IN (4, 6) as front, (ARRAY[3, 2, 2, 5, 1.5, 3])[k.rank] as reach
+  ) c
+  CROSS JOIN LATERAL (
+    SELECT p, ST_ClosestPoint(ST_Transform(s.geom, 3857), p) as closest
+    FROM (SELECT ST_Transform(f.centroid, 3857) as p) q
+  ) m
+  WHERE f.kind = 'bench' AND f.direction IS NULL
+    AND s.geom_type IN ('line', 'area') AND k.rank IS NOT NULL
+    AND ST_DWithin(s.geom, f.centroid, 5 / 111320.0 / cos(radians(ST_Y(f.centroid))))
+    -- Touching or around the bench it says nothing about a side.
+    AND ST_Distance(m.p, m.closest) * cos(radians(ST_Y(f.centroid))) BETWEEN 0.1 AND c.reach
+  ORDER BY k.rank, ST_Distance(m.p, m.closest), s.osm_id
+  LIMIT 1
+) beside ON true
 LEFT JOIN LATERAL (
   SELECT (round(CASE
             WHEN m.dist < 0.5
-              THEN degrees(ST_Azimuth(m.behind, m.ahead)) + CASE WHEN f.osm_id % 2 = 0 THEN 90 ELSE 270 END
+              THEN degrees(ST_Azimuth(m.behind, m.ahead)) + CASE WHEN r.osm_id % 2 = 0 THEN 90 ELSE 270 END
             ELSE degrees(ST_Azimuth(g.p, m.closest))
           END)::int + 360) % 360 as bearing
   FROM (
-    SELECT r.geom,
+    SELECT r.geom, r.osm_id,
            r.tags->>'highway' IN ('motorway', 'motorway_link', 'trunk', 'trunk_link',
              'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary',
              'tertiary_link', 'unclassified', 'residential', 'living_street', 'service',
@@ -469,12 +516,8 @@ LEFT JOIN LATERAL (
   WHERE m.dist <= CASE WHEN f.faces = 'road' AND r.carriageway THEN f.reach ELSE 14 END
   ORDER BY (f.faces = 'road' AND NOT r.carriageway), m.dist
   LIMIT 1
-) nearest ON true
-WITH NO DATA;
-
-COMMENT ON MATERIALIZED VIEW street_furniture IS 'v4';
-CREATE UNIQUE INDEX IF NOT EXISTS street_furniture_fid_idx ON street_furniture (fid);
-CREATE INDEX IF NOT EXISTS street_furniture_centroid_idx ON street_furniture USING GIST (centroid);
+) nearest ON true;
+SELECT ensure_stored_layer('street_furniture', 'v5');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
@@ -910,6 +953,211 @@ CREATE OR REPLACE FUNCTION osm_word(value text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT NULLIF(regexp_replace(lower(trim(split_part(value, ';', 1))), '[ _-]+', '_', 'g'), '')
 $$;
+
+-- Airfields: what the ground of an airport is paved and painted with. The
+-- basemap's `aeroway` layer has only a class and a ref, so a client can neither
+-- size a strip nor tell asphalt from grass. `kind` says how to draw a feature:
+--
+--  - areas: `runway`, `taxiway`, `apron`, `helipad` and `stopway` (blast pads
+--    and overruns too), the true shape where it is mapped;
+--  - lines: `runway`, `taxiway`, `taxilane`, `stopway`, `displaced` (the part of
+--    a runway before its displaced threshold, running toward it), `stand` (the
+--    lead-in line of a parking position) and `hold`.
+--
+-- `surface` is the tag, `width` metres. A `runway` line is the whole strip
+-- between its thresholds, joined where it is mapped in pieces, and
+-- `a_lon`/`a_lat`/`b_lon`/`b_lat` are its two ends: markings are laid out from
+-- the threshold, which is in another tile for most of them. `a_ref` and `b_ref`
+-- are the numbers painted there and `length` its metres. All of these are left
+-- out for a strip that is not straight, and the numbers where the ref names no
+-- two directions.
+--
+-- `crossings` lists the paved runways that cross or touch a runway, as numbers
+-- apart by spaces and runways apart by `;`: both ends of the middle line of the
+-- other, each as metres from `a` toward `b` and metres to the right of that
+-- way, then its width, and 1 where this runway gives way. Where two cross, the
+-- marks of one run through and those of the other are interrupted. The order is
+-- that of the approaches, which OSM does not tell: the longer one goes through,
+-- then the wider.
+--
+-- A `hold` is the line painted across a taxiway, with the runway on its left:
+-- the way as mapped, or for a node a line as wide as its taxiway. `hold` says
+-- which: `runway`, `ils` or `intermediate`.
+
+-- Widths are tagged in metres, but imports left feet without a unit: no runway
+-- is over 65 m wide except by that mistake.
+CREATE OR REPLACE FUNCTION airfield_width(value text) RETURNS real
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE WHEN w BETWEEN 3 AND 65 THEN w WHEN w > 65 AND w <= 330 THEN round((w * 0.3048)::numeric, 1) END::real
+  FROM (SELECT osm_metres(value) AS w) v
+$$;
+
+-- One of a runway's two names, as it is painted: American runways drop the zero
+-- of `04L`, which their tags often keep. The box leaves out all of Canada, which
+-- does not, and with it the northern edge of the United States.
+CREATE OR REPLACE FUNCTION airfield_number(value text, at geometry) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN n !~ '^(0?[1-9]|[12][0-9]|3[0-6])[LCRWGSTU]?$' THEN NULL
+    WHEN at && ST_MakeEnvelope(-125, 24.5, -66.9, 41.6, 4326) OR at && ST_MakeEnvelope(-124.8, 41.6, -95.2, 48.9, 4326)
+      THEN ltrim(n, '0')
+    ELSE n END
+  FROM (SELECT upper(trim(value)) AS n) v
+$$;
+
+DROP VIEW IF EXISTS airfields_live;
+CREATE VIEW airfields_live AS
+WITH strips AS MATERIALIZED (
+  SELECT osm_id, geom, NULLIF(trim(tags->>'ref'), '') AS ref,
+         osm_word(tags->>'surface') AS surface, airfield_width(tags->>'width') AS width,
+         CASE WHEN tags->>'aeroway' = 'stopway' OR tags->>'runway' IN ('stopway', 'blast_pad', 'overrun') THEN 'stopway'
+              -- The tag is also put on whole runways that have such a threshold.
+              WHEN tags->>'runway' = 'displaced_threshold' AND ST_Length(geom::geography) < 1000 THEN 'displaced'
+              ELSE 'runway' END AS kind
+  FROM geo_places
+  WHERE geom_type = 'line' AND tags->>'aeroway' IN ('runway', 'stopway')
+),
+joined AS (
+  SELECT min(osm_id) AS osm_id, ref, mode() WITHIN GROUP (ORDER BY surface) AS surface, max(width) AS width,
+         (ST_Dump(ST_LineMerge(ST_Collect(geom)))).geom AS geom
+  FROM (SELECT *, CASE WHEN ref IS NULL THEN osm_id
+                       ELSE -ST_ClusterDBSCAN(geom, 0, 1) OVER (PARTITION BY ref) END AS part
+        FROM strips WHERE kind = 'runway') s
+  GROUP BY ref, part
+),
+runways AS MATERIALIZED (
+  SELECT j.osm_id, j.ref, j.surface, j.geom, e.a, e.b, e.length,
+         -- A rectangle's width from its area and outline.
+         COALESCE(j.width, (
+           SELECT round(((o.half - sqrt(greatest(o.half * o.half - 4 * o.area, 0))) / 2)::numeric, 1)::real
+           FROM (SELECT p.area_m2 AS area, ST_Perimeter(p.geom::geography) / 2 AS half
+                 FROM geo_places p
+                 WHERE p.geom_type = 'area' AND p.tags->>'aeroway' = 'runway'
+                   AND ST_Contains(p.geom, ST_LineInterpolatePoint(j.geom, 0.5))
+                 ORDER BY p.area_m2 LIMIT 1) o
+           WHERE o.half * o.half > 8 * o.area)) AS width,
+         ST_DistanceSphere(e.a, e.b) > 0.995 * e.length AS straight
+  FROM joined j,
+       LATERAL (SELECT ST_StartPoint(j.geom) AS a, ST_EndPoint(j.geom) AS b,
+                       ST_LengthSpheroid(j.geom, 'SPHEROID["WGS 84",6378137,298.257223563]') AS length) e
+),
+named AS (
+  SELECT r.*, airfield_number(split_part(ref, '/', 1), a) AS one, airfield_number(split_part(ref, '/', 2), a) AS two,
+         -- Whether the first number is the one read on the way from a to b.
+         cos(radians(NULLIF(substring(ref from '^\s*([0-9]{1,2})'), '')::int * 10) - ST_Azimuth(a::geography, b::geography)) > 0 AS onward
+  FROM runways r
+),
+-- Paved ones, in metres of the map: it keeps angles, so what is measured along a
+-- runway is a share of its length. What does not say is paved if it is one of a
+-- pair.
+paved AS MATERIALIZED (
+  SELECT osm_id, ST_Transform(a, 3857) AS a, ST_Transform(b, 3857) AS b, round(length::numeric, 1) AS length,
+         COALESCE(width, CASE WHEN ref ~ '[LRC]$' THEN 45 ELSE 30 END) AS width, ST_Envelope(geom) AS box
+  FROM runways
+  WHERE straight AND length BETWEEN 100 AND 10000
+    AND CASE WHEN surface IN ('asphalt', 'concrete', 'paved', 'concrete:plates', 'bitumen', 'tarmac', 'metal') THEN true
+             WHEN surface IN ('grass', 'turf', 'grass_paver', 'gravel', 'fine_gravel', 'dirt', 'earth', 'ground', 'sand',
+                              'unpaved', 'compacted', 'clay', 'mud', 'pebblestone', 'rock', 'snow', 'ice', 'water') THEN false
+             ELSE COALESCE(ref ~ '[LRC]$', false) END
+),
+-- Candidates share a cell of a tenth of a degree, so that no runway is held
+-- against every other in the world.
+cells AS (
+  SELECT osm_id, x, y
+  FROM paved, generate_series(floor(ST_XMin(box) * 10 - 0.01)::int, floor(ST_XMax(box) * 10 + 0.01)::int) x,
+       generate_series(floor(ST_YMin(box) * 10 - 0.01)::int, floor(ST_YMax(box) * 10 + 0.01)::int) y
+),
+crossed AS (
+  SELECT m.osm_id, string_agg(concat_ws(' ', round(f.s1::numeric, 1), round(f.t1::numeric, 1), round(f.s2::numeric, 1),
+                                        round(f.t2::numeric, 1), round(o.width::numeric, 1),
+                                        CASE WHEN (o.length, o.width, o.osm_id) > (m.length, m.width, m.osm_id) THEN 1 ELSE 0 END),
+                              ';' ORDER BY o.osm_id) AS crossings
+  FROM (SELECT DISTINCT c.osm_id AS one, d.osm_id AS other FROM cells c JOIN cells d USING (x, y) WHERE c.osm_id <> d.osm_id) p
+  JOIN paved m ON m.osm_id = p.one
+  JOIN paved o ON o.osm_id = p.other,
+  LATERAL (SELECT (ST_X(m.b) - ST_X(m.a)) / m.length::float8 AS ux, (ST_Y(m.b) - ST_Y(m.a)) / m.length::float8 AS uy) u,
+  LATERAL (SELECT u.ux * u.ux + u.uy * u.uy AS size, ST_X(o.a) - ST_X(m.a) AS x1, ST_Y(o.a) - ST_Y(m.a) AS y1,
+                  ST_X(o.b) - ST_X(m.a) AS x2, ST_Y(o.b) - ST_Y(m.a) AS y2) d,
+  LATERAL (SELECT (d.x1 * u.ux + d.y1 * u.uy) / d.size AS s1, (d.x1 * u.uy - d.y1 * u.ux) / d.size AS t1,
+                  (d.x2 * u.ux + d.y2 * u.uy) / d.size AS s2, (d.x2 * u.uy - d.y2 * u.ux) / d.size AS t2) f
+  WHERE ST_DWithin(ST_MakeLine(m.a, m.b), ST_MakeLine(o.a, o.b), (m.width + o.width) / 2 * sqrt(d.size))
+  GROUP BY m.osm_id
+),
+-- What a mark or a pad lies next to is looked up in geo_places, by its index.
+marks AS MATERIALIZED (
+  SELECT osm_type, osm_id, geom, COALESCE(lower(tags->>'holding_position:type'), 'runway') AS hold
+  FROM geo_places
+  WHERE tags->>'aeroway' = 'holding_position' AND geom_type IN ('line', 'point')
+),
+holds AS (
+  SELECT osm_type, osm_id, hold, geom FROM marks WHERE GeometryType(geom) = 'LINESTRING'
+  UNION ALL
+  SELECT m.osm_type, m.osm_id, m.hold,
+         ST_MakeLine(ST_Project(m.geom::geography, t.half, t.along + pi() / 2)::geometry,
+                     ST_Project(m.geom::geography, t.half, t.along - pi() / 2)::geometry)
+  FROM marks m, LATERAL (
+    SELECT COALESCE(airfield_width(n.tags->>'width'), CASE n.tags->>'aeroway' WHEN 'taxiway' THEN 18 ELSE 15 END) / 2.0 AS half,
+           ST_Azimuth(ST_LineInterpolatePoint(n.geom, greatest(n.at - n.step, 0))::geography,
+                      ST_LineInterpolatePoint(n.geom, least(n.at + n.step, 1))::geography) AS along
+    FROM (SELECT w.tags, w.geom, ST_LineLocatePoint(w.geom, m.geom) AS at,
+                 least(2 / greatest(ST_Length(w.geom::geography), 1), 1) AS step
+          FROM geo_places w
+          WHERE w.geom_type = 'line' AND w.tags->>'aeroway' IN ('taxiway', 'taxilane') AND ST_DWithin(w.geom, m.geom, 0.00001)
+          ORDER BY w.geom <-> m.geom, w.osm_id LIMIT 1) n) t
+  WHERE GeometryType(m.geom) = 'POINT' AND t.along IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM geo_places l
+                    WHERE l.geom_type = 'line' AND l.tags->>'aeroway' = 'holding_position'
+                      AND ST_DWithin(l.geom, m.geom, 0.00005))
+)
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS fid, geom,
+       CASE WHEN tags->>'runway' IN ('stopway', 'blast_pad', 'overrun') THEN 'stopway'
+            WHEN tags->>'aeroway' = 'taxilane' THEN 'taxiway' ELSE tags->>'aeroway' END AS kind,
+       NULLIF(trim(tags->>'ref'), '') AS ref, osm_word(tags->>'surface') AS surface, NULL::real AS width,
+       NULL::text AS hold, NULL::real AS length, NULL::text AS a_ref, NULL::text AS b_ref,
+       NULL::float8 AS a_lon, NULL::float8 AS a_lat, NULL::float8 AS b_lon, NULL::float8 AS b_lat, NULL::text AS crossings
+FROM geo_places
+WHERE geom_type = 'area' AND tags->>'aeroway' IN ('runway', 'taxiway', 'taxilane', 'apron', 'helipad', 'stopway')
+UNION ALL
+SELECT osm_id * 4 + 1, geom, 'runway', ref, surface, width, NULL,
+       CASE WHEN straight THEN round(length::numeric, 1) END::real,
+       CASE WHEN straight AND one IS NOT NULL AND two IS NOT NULL THEN CASE WHEN onward THEN one ELSE two END END,
+       CASE WHEN straight AND one IS NOT NULL AND two IS NOT NULL THEN CASE WHEN onward THEN two ELSE one END END,
+       CASE WHEN straight THEN ST_X(a) END, CASE WHEN straight THEN ST_Y(a) END,
+       CASE WHEN straight THEN ST_X(b) END, CASE WHEN straight THEN ST_Y(b) END, c.crossings
+FROM named LEFT JOIN crossed c USING (osm_id)
+UNION ALL
+-- Before a displaced threshold and past the end: as wide as the runway there,
+-- and running toward it.
+SELECT s.osm_id * 4 + 1, CASE WHEN ST_DWithin(ST_StartPoint(s.geom), r.geom, 0.000001) THEN ST_Reverse(s.geom) ELSE s.geom END,
+       s.kind, s.ref, COALESCE(s.surface, r.surface), COALESCE(s.width, r.width),
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM strips s LEFT JOIN LATERAL (
+  SELECT n.geom, osm_word(n.tags->>'surface') AS surface, airfield_width(n.tags->>'width') AS width
+  FROM geo_places n
+  WHERE n.geom_type = 'line' AND n.tags->>'aeroway' = 'runway' AND n.osm_id <> s.osm_id
+    AND ST_DWithin(n.geom, s.geom, 0.000001)
+  -- A pad past a displaced threshold touches both; the runway is the longer.
+  ORDER BY ST_Length(n.geom) DESC, n.osm_id LIMIT 1) r ON true
+WHERE s.kind <> 'runway'
+UNION ALL
+SELECT osm_id * 4 + 1, geom, tags->>'aeroway', NULLIF(trim(tags->>'ref'), ''), osm_word(tags->>'surface'),
+       airfield_width(tags->>'width'), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM geo_places WHERE geom_type = 'line' AND tags->>'aeroway' IN ('taxiway', 'taxilane')
+UNION ALL
+SELECT osm_id * 4 + 1, geom, 'stand', NULLIF(trim(tags->>'ref'), ''), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM geo_places WHERE geom_type = 'line' AND tags->>'aeroway' = 'parking_position'
+UNION ALL
+SELECT h.osm_id * 4 + CASE h.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END,
+       CASE WHEN r.left_of THEN h.geom ELSE ST_Reverse(h.geom) END,
+       'hold', NULL, NULL, NULL, h.hold, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM holds h, LATERAL (
+  SELECT (ST_X(e) - ST_X(s)) * (ST_Y(p) - ST_Y(s)) - (ST_Y(e) - ST_Y(s)) * (ST_X(p) - ST_X(s)) > 0 AS left_of
+  FROM (SELECT ST_StartPoint(h.geom) AS s, ST_EndPoint(h.geom) AS e, ST_ClosestPoint(n.geom, h.geom) AS p
+        FROM geo_places n
+        WHERE n.geom_type = 'line' AND n.tags->>'aeroway' = 'runway' AND ST_DWithin(n.geom, h.geom, 0.03)
+        ORDER BY n.geom <-> h.geom, n.osm_id LIMIT 1) c) r
+WHERE h.hold IN ('runway', 'ils', 'intermediate');
+SELECT ensure_stored_layer('airfields', 'v1');
 
 -- `roof:shape` as one of the values the Simple 3D Buildings scheme documents,
 -- misspellings and other names in use included. NULL for flat roofs and for
