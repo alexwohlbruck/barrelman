@@ -349,6 +349,18 @@ WHERE geom_type = 'area'
   AND tags ?| array['leaf_type', 'wood', 'genus', 'species', 'taxon'];
 SELECT ensure_stored_layer('woods', 'v2');
 
+-- Metres from a tag: `30'` is feet, and `3,5` has a decimal comma.
+CREATE OR REPLACE FUNCTION osm_metres(value text) RETURNS real
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN value IS NULL THEN NULL
+    WHEN value ~ '^\s*~?\s*[0-9]{1,5}([.,][0-9]{1,6})?\s*(''|′|’|ft|feet|foot)' THEN
+      0.3048 * (replace(substring(value from '([0-9]+(?:[.,][0-9]+)?)'), ',', '.')::numeric
+        + COALESCE(substring(value from '(?:''|′|’)\s*([0-9]{1,2}(?:\.[0-9]{1,4})?)')::numeric, 0) / 12)
+    ELSE replace(substring(value from '^\s*~?\s*([0-9]{1,5}(?:[.,][0-9]{1,6})?)'), ',', '.')::numeric
+  END::real
+$$;
+
 -- ─── Street furniture ────────────────────────────────────────────────────────
 --
 -- One point per object, with the model to draw (`kind`) and the compass bearing
@@ -558,7 +570,7 @@ WHERE a.geom_type = 'area' AND a.tags->>'amenity' = 'fountain'
   AND COALESCE(a.tags->>'building', 'no') = 'no'
   AND COALESCE(a.tags->>'indoor', 'no') = 'no'
   AND COALESCE(a.tags->>'location', '') NOT IN ('indoor', 'underground')
-  AND a.area_m2 BETWEEN 1 AND 10000;
+  AND ST_Area(a.geom::geography) BETWEEN 1 AND 10000;
 SELECT ensure_stored_layer('street_furniture', 'v6');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
@@ -1064,20 +1076,10 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
 $$;
 
 -- What the two functions above cannot say without moving buildings under the
--- clients that already read them: `30'` is feet and `3,5` has a decimal comma.
+-- clients that already read them, `osm_metres` (defined further up) can.
 -- `top_height` and `base_height` below carry the difference where there is one.
--- This and the functions after it are STRICT so a tag that is not there costs
+-- It and the functions below are STRICT so a tag that is not there costs
 -- nothing, as on most buildings: half the time they add to a rebuild.
-CREATE OR REPLACE FUNCTION osm_metres(value text) RETURNS real
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-  SELECT CASE
-    WHEN value IS NULL THEN NULL
-    WHEN value ~ '^\s*~?\s*[0-9]{1,5}([.,][0-9]{1,6})?\s*(''|′|’|ft|feet|foot)' THEN
-      0.3048 * (replace(substring(value from '([0-9]+(?:[.,][0-9]+)?)'), ',', '.')::numeric
-        + COALESCE(substring(value from '(?:''|′|’)\s*([0-9]{1,2}(?:\.[0-9]{1,4})?)')::numeric, 0) / 12)
-    ELSE replace(substring(value from '^\s*~?\s*([0-9]{1,5}(?:[.,][0-9]{1,6})?)'), ',', '.')::numeric
-  END::real
-$$;
 
 -- The first of `a;b`, in small letters with underscores.
 CREATE OR REPLACE FUNCTION osm_word(value text) RETURNS text
