@@ -292,6 +292,60 @@ describe('buildDecks', () => {
     })
   })
 
+  describe('the ends of a track', () => {
+    const track = (id: number, north = 0, over: Partial<Way> = {}): Way => ({ ...way(id, 0, 40), points: [east(0, north), east(40, north)], kind: 'rail', width: 5, road: 'light_rail/Blue', ...over })
+    const ends = (d: { heights: number[] }) => [d.heights[0], d.heights.at(-1)!]
+    const landed = (...norths: number[]) => new Set(norths.flatMap(n => [key(east(0, n)), key(east(40, n))]))
+
+    it('stand level where the ground at one is the street\'s, too low for a train to climb from', async () => {
+      const street = { async load() {}, at: ([x]: Point) => (x < east(38)[0] ? 219.8 : 225.5) }
+      const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), street)
+      for (const h of ends(deck)) expect(h).toBeCloseTo(225.5, 0)
+    })
+
+    it('are left alone where neither stands on its own terrain', async () => {
+      // Banks the terrain has lost at both ends, found farther on at 226 and at 221: 5 m apart over 40 m, and no telling which is the track's.
+      const lost = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 226 : x > east(49)[0] ? 221 : 217) }
+      const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), lost)
+      const known = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 226 : x > east(38)[0] ? 221 : 217) }
+      const [level] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), known)
+      expect(Math.abs(ends(deck)[0] - ends(deck)[1])).toBeGreaterThan(4)
+      expect(Math.abs(ends(level)[0] - ends(level)[1])).toBeLessThan(0.5)
+      expect(ends(level)[0]).toBeCloseTo(221, 0)
+    })
+
+    it('stay where a train climbs between them', async () => {
+      const slope = { async load() {}, at: ([x]: Point) => (x < east(20)[0] ? 200 : 201.2) }
+      const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), slope)
+      expect(ends(deck)[0]).toBeCloseTo(200, 0)
+    })
+
+    it('stand as high as the next track\'s where they had to be corrected, and only then', async () => {
+      // The next track has its bank at 226; this one is steep from 217 to 221.
+      const bank = (low: number) => ({ async load() {}, at: ([x, y]: Point) => (y < east(0, 4)[1] ? 226 : x < east(20)[0] ? low : 221) })
+      const both = (low: number) => buildDecks(input({ ways: [track(1), track(2, 7)], onGround: landed(0, 7) }), bank(low)).then(d => d.find(x => x.ways.includes(1))!)
+      for (const h of ends(await both(217))) expect(h).toBeCloseTo(226, 0)
+      for (const h of ends(await both(220.8))) expect(h).toBeLessThan(222)
+    })
+
+    // Three lines that only rest on each other, as at the corner of an elevated loop: none has an end on the ground.
+    const corner = (more: Way[] = [], level = 180) => {
+      const at: Point[] = [east(0), east(80), east(40, 70)]
+      const lines = [0, 1, 2].map(i => ({ ...track(10 + i, 0, { layer: 2 }), points: [at[i], at[(i + 1) % 3]], road: `subway/${'ABC'[i]}` }))
+      return buildDecks(input({ ways: [...lines, ...more] }), ground(level)).then(d => Math.max(...d.flatMap(x => (x.ways.some(w => w >= 10) ? x.heights : []))) - level)
+    }
+
+    it('stand one level up on a layer that means nothing, two where a track a layer below meets them', async () => {
+      expect(await corner()).toBeLessThan(8)
+      const below = [[east(40, -60), east(40, 30)], [east(90, 60), east(30, 20)], [east(-10, 60), east(50, 20)]].map((points, i): Way => ({ ...track(5 + i), points, layer: 1, road: `subway/${'DEF'[i]}` }))
+      expect(await corner(below)).toBeGreaterThan(10)
+    })
+
+    it('keep their layer over water, whose piers stand as high as the approaches', async () => {
+      expect(await corner([], -1.3)).toBeGreaterThan(10)
+    })
+  })
+
   describe('room for ships', () => {
     // A tidal river 300 m wide, mapped by its coast alone.
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
