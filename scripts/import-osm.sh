@@ -193,7 +193,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "SET client_min_messages = warning
 echo "[$(date '+%H:%M:%S')] Building the 3D buildings layer (spatial join, this takes a while)..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('buildings_3d');"
 echo "[$(date '+%H:%M:%S')] Turning street furniture to face its nearest way..."
-psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW street_furniture;"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('street_furniture');"
 echo "[$(date '+%H:%M:%S')] Laying out sport pitches..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW sport_pitches;"
 echo "[$(date '+%H:%M:%S')] Drawing indoor floor plans..."
@@ -206,7 +206,7 @@ echo "[$(date '+%H:%M:%S')] Splitting Indigenous lands into parcels..."
 psql "$DATABASE_URL" -c "REFRESH MATERIALIZED VIEW aboriginal_lands;"
 echo "[$(date '+%H:%M:%S')] Storing the detail layers..."
 for layer in street_trees parking_areas object_lines stairs object_areas tree_rows woods \
-             golf_features ski_features sport_tracks coaster_tracks play_seating wind_turbines street_objects tall_structures substations; do
+             golf_features ski_features sport_tracks coaster_tracks play_seating wind_turbines street_objects tall_structures substations airfields; do
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "SELECT refresh_stored_layer('$layer');"
 done
 
