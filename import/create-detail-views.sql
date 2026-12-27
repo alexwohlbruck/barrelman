@@ -873,11 +873,11 @@ WITH course AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, id,
          g.geom, ST_Transform(g.geom, 3857) as merc, cos(radians(ST_Y(centroid))) as k,
          CASE WHEN g.surface THEN 'area' ELSE 'line' END as kind,
-         CASE WHEN lower(tags->>'sport') ~ '(^|;)\s*karting\s*(;|$)' AND name ~* 'kart' THEN 'karting'
+         CASE WHEN lower(tags->>'sport') ~ '(^|;)\s*karting\s*(;|$)' AND tags->>'name' ~* 'kart' THEN 'karting'
               ELSE NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') END as sport,
          NULLIF(tags->>'surface', '') as surface,
          COALESCE(tags->>'raceway' IN ('pitlane', 'pit_lane', 'pit') OR tags->>'service' IN ('pitlane', 'pit_lane')
-                  OR name ~* '^pit ?(lane|road)$', false) as pit,
+                  OR tags->>'name' ~* '^pit ?(lane|road)$', false) as pit,
          substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::float8 as tagged,
          COALESCE(tags->>'bridge', 'no') <> 'no' as bridge,
          COALESCE(substring(tags->>'layer' from '^\s*([+-]?[0-9]{1,2})\s*$')::smallint,
