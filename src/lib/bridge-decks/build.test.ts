@@ -742,6 +742,8 @@ describe('Dem', () => {
         expect(deck.heights[0]).toBeCloseTo(205, 0)
         expect(deck.heights[3]).toBeCloseTo(205 + 3 * STEP * 0.05, 0)
         expect(deck.grounded[0]).toBe(false)
+        // Along the survey all the way, with nothing left of the climb from the lost bank.
+        for (let i = 0; i * STEP < 60; i++) expect(Math.abs(deck.heights[i] - 205 - i * STEP * 0.05)).toBeLessThan(0.3)
       })
       it('comes down by itself where it does not, and where it is a path', async () => {
         expect((await beyond(200)).heights[0]).toBeLessThan(202)

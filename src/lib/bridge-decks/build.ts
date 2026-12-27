@@ -1421,16 +1421,16 @@ const DOWN_TO = 0.5
 
 /**
  * Height a survey gives the end of a road's deck, carried on at its own slope from the last places surveyed,
- * and that slope, falling away from the deck; null where it says nothing of the end.
+ * and that slope, falling away from the deck, read over so many metres; null where it says nothing of the end.
  */
-function surveyedEnd(s: Solved, end: number): { height: number; falls: number } | null {
+function surveyedEnd(s: Solved, end: number): { height: number; falls: number; over: number } | null {
   const total = s.d[s.d.length - 1]
   const own = s.pins.filter(p => p.surveyed).map(p => ({ off: end ? total - p.at : p.at, height: p.height })).sort((a, b) => a.off - b.off)
   if (s.chain.kind !== 'road' || !own.length || own[0].off <= END_PIN || own[0].off > SLOPE.from) return null
   const last = own.filter(p => p.off - own[0].off <= SLOPE.over).pop()!
   if (last.off - own[0].off < SLOPE.least) return null
   const falls = (last.height - own[0].height) / (last.off - own[0].off)
-  return Math.abs(falls) > RUN_OUT ? null : { height: own[0].height - falls * own[0].off, falls }
+  return Math.abs(falls) > RUN_OUT ? null : { height: own[0].height - falls * own[0].off, falls, over: last.off }
 }
 
 /** Places where a road going straight on from a deck's end would run, up to BEYOND past it. */
@@ -1711,8 +1711,11 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const p = s.ends[end]
     const run = along([p, ...on]).slice(1)
     if (!on.some((q, i) => run[i] <= BEYOND && ground.at(q) >= top.height - top.falls * run[i] - DOWN_TO)) continue
-    s.pins = [...s.pins, { at: end ? s.d[s.d.length - 1] : 0, height: top.height, surveyed: true }].sort((a, b) => a.at - b.at)
-    repinned(s)
+    const total = s.d[s.d.length - 1]
+    s.pins = [...s.pins, { at: end ? total : 0, height: top.height, surveyed: true }].sort((a, b) => a.at - b.at)
+    // The deck climbed here from the terrain, between the places surveyed too: it runs straight from one to the next.
+    const own = s.pins.filter(q => q.surveyed)
+    s.z = s.z.map((v, i) => ((end ? total - s.d[i] : s.d[i]) <= top.over ? heightAt(own.map(q => q.at), own.map(q => q.height), s.d[i]) : v))
   }
   // Where a survey ends high over a road mapped on the ground, a bridge is missing from the map or a bank from the
   // terrain. The deck comes down to that road by itself, or the road would hang there with nothing under it. Not so a
