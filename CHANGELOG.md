@@ -14,6 +14,52 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Racing circuits.** A new `raceways` detail source, in the `detail` bundle: `highway=raceway` from kart tracks to speedways, with sport, surface, bridge, layer and a width in metres, from the tag or from what is usual for the sport and fits between the bends. Built like the other stored layers, on the first refresh after the upgrade.
 
+## [0.10.99] - 2026-12-26
+
+### Added
+
+* **Bridge heights from the National Bridge Inventory.** Where OSM has no height for a US road bridge over navigable water, its deck now stands at the clearance the federal inventory records for it (3,850 bridges, in `config/bridge-clearances/`), rather than at a guess by the width of the water. Heights in OSM and surveyed heights still come first. The change reaches existing decks as they are rebuilt.
+* Raw road tiles (`osm_roads`) carry the hatched areas painted on roads: `road_marking=restriction` and `traffic_calming=painted_island`, with their `pattern`, `colour` and `stroke`.
+* **Airfields.** A new `airfields` detail source, in the `detail` bundle: runways, taxiways, aprons and helipads with their surface and width, whole runways with both thresholds and the numbers painted there, which others cross it and which of them gives way, displaced thresholds, blast pads, stands, and holding positions turned across their taxiway. The basemap has only a class and a ref for these
+* **Runways in raw road tiles.** `osm_roads` also carries `aeroway=runway` ways near a tile, with their surface and width, so a renderer can leave a runway free of the service roads that cross it. The format is unchanged. An instance that serves these tiles from a file has them after the file is built again.
+* **Landmarks that go below the ground.** Landmark tiles carry `opening`, the outline of the ground a client may leave out, and `below`, the model to draw while it does. Only landmarks whose dataset gives them have either, and a client that keeps its ground closed can ignore both.
+
+### Fixed
+
+* **Road files hold painted areas, and several extracts keep all their positions.** `build-osm-roads.ts` left the hatched areas out before it looked at them. With `--index sparse_file_array,<path>` and several `--pbf`, it now clears the store between extracts; what the one before left in it lost positions.
+* **Benches turn their back to what is behind them.** `street_furniture` turned every bench without a mapped `direction` to its nearest path. One right in front of a building, wall, fence, lawn or garden now faces away from that, and one beside water or a playground faces it. Benches standing on the same path face the same side of it. Of 1,544 benches with a mapped direction in New York, Charlotte and San Francisco, with that direction hidden, 74% come out within 30 degrees of it (66% before). A mapped `direction` still wins.
+* Benches mapped as lines or areas are in `street_furniture`, at their middle and facing across their length.
+* `street_furniture` is a stored layer: a changed definition serves the old rows until the new ones are built, where before the layer went empty. The API does not replace an existing materialized view by itself; run `scripts/refresh-view.sh street_furniture` once, or let the next OSM Update do it.
+* Closed `highway` ways that are a square (`place`), a station platform, an `area:highway` or an `aeroway` stay areas in the import and in "Backfill Highway Loops", without needing `area=yes`.
+* **One failed download no longer ends a landmark import.** A single HTTP 503 from the host among thousands of files stopped the import and left the old release in place. Each file is now tried up to 6 times with growing pauses, or after the wait the server asks for in `Retry-After`, up to two minutes. Dropped connections and timeouts are tried again as well; a refusal such as a 404 is not.
+
+## [0.10.98] - 2026-12-26
+
+### Added
+
+* **Wind turbines.** A new tile source `wind_turbines` (zooms 10 to 14) carries wind turbines, windmills and wind pumps as points, with their height, hub height, rotor diameter and output where those are mapped. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
+* **Masts, chimneys and water towers.** A new tile source `tall_structures` (zooms 10 to 14) carries those that are not mapped as buildings as points, with height, width and construction where they are mapped.
+* **Electrical substations.** A new tile source `substations` (zooms 13 to 15) carries substations in the open as whole outlines with their type, voltage and barrier, the transformers, portals and switches mapped inside them, and the point where a service road reaches the outline. No existing layer changes. Run **Map Detail Indexes** once after updating.
+* **Hydrants, post boxes, flagpoles and bike docks.** A new tile source `street_objects` (zooms 15 and 16) carries them as points, post boxes and docks turned to the road.
+* **Playgrounds and outdoor seating.** A new tile source `play_seating` (zooms 14 to 16) carries playground and seating outlines, each mapped piece of play equipment, and the cafés and restaurants that say they have outdoor seating. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
+
+### Fixed
+
+* **Bridges over lakes and quiet rivers stand low again.** Release 0.10.97 left room for ships beneath any road bridge over water wider than 100 m whose height nothing records. That put the Harvard Bridge in Boston 20 m over the Charles, where it stands about 6 m. The room is now left only where OpenStreetMap says ships pass beneath: a waterway tagged `ship=yes` or `designated`, a `waterway=fairway`, or a channel or route among its seamarks. A `maxheight` on a bridge's outline rules it out. Recorded clearances and `ele` on a bridge's nodes set the height as before. Decks already built keep their height until they are built again.
+* **A ramp no longer starts high in the air beside a hill.** A deck may start from an embankment the terrain has lost, now of at most 12 m. A road that crosses a hill in OpenStreetMap, because the cut for it is still to be dug, had lifted a ramp's end in Asheville 20 m off the ground.
+
+## [0.10.97] - 2026-12-26
+
+### Fixed
+
+* **Bridges nobody has surveyed stand nearer their real height.** The rules, checked against lidar:
+  * Where the terrain has lost the walled fill of an approach together with its bridge, the deck starts from that fill: at the road's level past the step in the ground, or as high as it must to clear the road or track it crosses, unless the bank still stands over one close by. It no longer climbs from the bottom of the hole.
+  * A survey close to a deck's end counts for more than what the terrain has beyond it. A short link that lies on a raised deck rises with it, and a deck is not raised where a short road bridge joins it to low ground.
+  * A way mapped as a road's sidewalk ends level with that road's deck where the terrain at its own end lies over 2 m lower. It no longer comes down into the river its bridge crosses.
+  * A long viaduct that would stand more than 6 m too high on a straight line between its ends comes down over the ground it crosses, as real ones do, unless it is over open water. A bend is no sharper than a road's, and it does not rise and fall more often than decks of its length do.
+  * Over water wider than 100 m with no recorded height, a road stands higher, by up to 20 m, as ships need, unless one of its spans opens for them. Tidal rivers mapped only by their coast count as water.
+* **The road between a bridge and the ground runs evenly.** Where the terrain has lost the approach together with the bridge, the deck ended metres over a hole, and a map drew the road down into it and up again. The road on from such a deck now has heights of its own, for up to 150 m, to where the ground is the road's again. `/tiles/osm_roads` sends them as kind `3`, a road on the ground whose height is not the terrain's; readers pass over kinds they do not know. They appear once a bridge's deck is built again.
+
 ## [0.10.96] - 2026-12-26
 
 ### Added

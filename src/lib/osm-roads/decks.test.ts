@@ -28,6 +28,11 @@ describe('decks in a road tile', () => {
     expect(decodeDecks(Buffer.concat([other, encodeDecks([RAIL]), other]))).toEqual([RAIL])
   })
 
+  test('carry a road on the ground as one, which is no deck', () => {
+    const road = { ...ROAD, onGround: true }
+    expect(decodeDecks(encodeDecks([road, RAIL]))).toEqual([road, RAIL])
+  })
+
   test('take about five bytes a height', () => {
     const points = line(300)
     const long = { ...ROAD, points, heights: points.map((_, i) => 40 - ((i - 150) / 25) ** 2) }
