@@ -1143,11 +1143,15 @@ function railEnds(shaped: Chain[], racks: Set<number>, ground: Array<number[] | 
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
     if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
-    // The low end's ground is the street's. So it is where the high one was only found on a bank farther on: lidar has such bridges level with that bank.
+    // A high end on its own terrain or bank is known, and the low one's ground is not the track's. One put on a bank found farther on gives way:
+    // lidar mostly has the bridge level with that bank, but the track beyond is drawn on the terrain, which has lost it, and would lie metres under the deck.
     const low = a < b ? 0 : 1
-    // Two banks found farther on say nothing of each other.
-    if ((lands[k][1 - low]?.run ?? 0) > TRACK.near && lands[k][low]) return false
-    put(k, low, Math.max(a, b))
+    const high = (1 - low) as 0 | 1
+    const far = (lands[k][high]?.run ?? 0) > TRACK.near
+    // Two guesses say nothing of each other.
+    if (far && lands[k][low]) return false
+    if (far) put(k, high, Math.min(a, b))
+    else put(k, low, Math.max(a, b))
     return true
   })
   const heading = (c: Chain) => {

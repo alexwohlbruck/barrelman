@@ -763,7 +763,8 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
   const n = lower.length
   const total = d[n - 1] || 1
   const steep = Math.abs(lower[n - 1] - lower[0]) > MAX_GRADE * total
-  if (el && over) lower = lower.map((v, i) => Math.max(v, Math.min(over.ground[i] + EL_RISE, lower[0] + DRAPE.climb * d[i], lower[n - 1] + DRAPE.climb * (total - d[i]))))
+  const low = over ? [lower[0] - over.ground[0], lower[n - 1] - over.ground[n - 1]].every(v => v < 1) : false
+  if (el && over && !(low && total < EL_LEAST)) lower = lower.map((v, i) => Math.max(v, Math.min(over.ground[i] + EL_RISE, lower[0] + DRAPE.climb * d[i], lower[n - 1] + DRAPE.climb * (total - d[i]))))
   const taut = arch(d, lower)
   return (el ? sagged(d, lower, taut) : over ? draped(d, lower, taut, over) : taut).map((z, i) => {
     if (anchors[0] !== null) z = Math.min(z, anchors[0] + MAX_GRADE * d[i])
@@ -826,8 +827,9 @@ function draped(d: number[], lower: number[], taut: number[], { ground, rail, la
 /** Metres an elevated line's grade line is drawn taut across: a few blocks, so it runs level from street to street and comes down between. */
 const EL_REACH = 300
 
-/** Least metres an elevated line stands over the ground away from its ends, which it reaches at DRAPE.climb. */
+/** Least metres an elevated line stands over the ground away from its ends, which it reaches at DRAPE.climb; from how many metres of length on where it starts and ends on the ground: a shorter one is a bridge over a path or a dip, not an elevated line. */
 const EL_RISE = 6
+const EL_LEAST = 250
 
 /** Rapid transit carried over the streets, by its `road`, whose grade line follows them rather than running taut between its ends. */
 export const EL = /^(subway|light_rail)\//

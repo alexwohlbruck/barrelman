@@ -319,7 +319,7 @@ describe('buildDecks', () => {
       const [level] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), known)
       expect(Math.abs(ends(deck)[0] - ends(deck)[1])).toBeGreaterThan(4)
       expect(Math.abs(ends(level)[0] - ends(level)[1])).toBeLessThan(0.5)
-      expect(ends(level)[0]).toBeCloseTo(226, 0)
+      expect(ends(level)[0]).toBeCloseTo(221, 0)
     })
 
     it('keep a funicular on its hill, and a street with a former railway in it', async () => {

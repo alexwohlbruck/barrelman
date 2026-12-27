@@ -408,6 +408,9 @@ describe('an elevated line', () => {
     const z = solve(line, ground, [], [130, null])
     for (const v of middle(z)) expect(v).toBeGreaterThan(105.5)
     expect(z[z.length - 1]).toBeCloseTo(100, 1)
+    // A short bridge of it over a dip, from the ground to the ground, gets no hump.
+    const short = { ...line, points: resample([east(0), east(160)], 6), grounded: [true, true] as [boolean, boolean] }
+    for (const v of solve(short, ground.slice(0, short.points.length), [])) expect(v).toBeLessThan(100.5)
   })
 
   it('brings a long viaduct down to the ground again past the high span over a canal', () => {
