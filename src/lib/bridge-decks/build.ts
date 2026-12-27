@@ -370,12 +370,13 @@ function wetStretches(needs: Need[]): Need[][] {
   return out
 }
 
-const chartedOn = new WeakMap<DeckInput, Map<number, Charted[]>>()
+const chartedOn = new WeakMap<DeckInput, ReturnType<typeof chartedWays>>()
 
 /**
  * The clearance recorded under a deck's bridge, over the middle of the water
- * nearest the record's point: under several records of one stretch, the lowest,
- * as they may be of the bridge's upper and lower decks. Left out where the
+ * nearest the record's point. Of several there, the highest of its own, as a
+ * ramp beside it has a lower one; with none of its own, the lowest, as it may be
+ * the lower deck of the bridge they are of. Left out where the
  * deck could not climb so high from the ground it ends on, which is a mistake
  * in the record.
  */
@@ -383,13 +384,15 @@ function recordedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g'>, input: DeckInput, n
   if (!input.charted?.length) return []
   let on = chartedOn.get(input)
   if (!on) chartedOn.set(input, (on = chartedWays(input.ways, input.charted)))
-  const records = new Set(s.chain.ways.flatMap(id => on.get(id) ?? []))
-  if (!records.size) return []
+  const found = s.chain.ways.flatMap(id => on.get(id) ?? [])
+  if (!found.length) return []
+  const own = found.some(f => f.own)
+  const records = new Set(found.filter(f => f.own === own).map(f => f.record))
   const { points } = s.chain
   // A river mapped by its line alone is a stretch of no length.
   const waters = [...wetStretches(needs).map(w => [w[0].at, w[w.length - 1].at]), ...(crossedBy.get(s.chain) ?? []).filter(c => c.kind === 'water').map(c => [c.at, c.at])]
   const total = s.d[s.d.length - 1]
-  const lowest = new Map<number, Need>()
+  const out = new Map<number, Need>()
   for (const { point, clearance, length } of records) {
     const { segment, t } = beside(points, point)
     const from = s.d[segment - 1] + (s.d[segment] - s.d[segment - 1]) * t
@@ -399,9 +402,10 @@ function recordedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g'>, input: DeckInput, n
     const at = (water[0] + water[1]) / 2
     const height = surface(heightAt(s.d, s.g, at)) + clearance + DECK_DEPTH
     const reached = ([[0, 0], [points.length - 1, total]] as const).every(([i, end]) => !input.onGround.has(key(points[i])) || height - s.g[i] <= BELIEVED_GRADE * Math.abs(at - end))
-    if (reached && height < (lowest.get(at)?.height ?? Infinity)) lowest.set(at, { at, height })
+    const other = out.get(at)?.height
+    if (reached && (other === undefined || (own ? height > other : height < other))) out.set(at, { at, height })
   }
-  return [...lowest.values()]
+  return [...out.values()]
 }
 
 /** Raises the needs over each stretch of water ships pass on, at `ships` along the deck, by how wide it is, less toward its banks; not where its clearance is `known`. */

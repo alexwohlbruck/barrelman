@@ -275,6 +275,8 @@ describe('buildDecks', () => {
       // Over the middle of the river; less than the room guessed at where ships pass, too.
       expect(Math.abs((await middle(-1, {}, charted(12))) - 14)).toBeLessThan(1.5)
       expect(await middle(-1, {}, { shipping: channel, ...charted(5) })).toBeLessThan(10)
+      // Of its own records the higher: the other is a ramp's.
+      expect(Math.abs((await middle(-1, {}, { charted: [...charted(12).charted, ...charted(6).charted] })) - 14)).toBeLessThan(1.5)
       // A bridge that opens has its clearance closed.
       expect(Math.abs((await middle(-1, { movable: true }, charted(12))) - 14)).toBeLessThan(1.5)
       // Another bridge's, one it could not climb to, and water farther off than the bridge is long.

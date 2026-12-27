@@ -43,9 +43,9 @@ export function chartedIn([w, s, e, n]: [number, number, number, number]): Chart
   return all.filter(r => r.lng >= w && r.lng <= e && r.lat >= s && r.lat <= n).map(({ point, clearance, length }) => ({ point, clearance, length }))
 }
 
-/** Which records are of the bridge each way is on: the way nearest the point, and those running along it on the same bridge. */
-export function chartedWays(ways: Way[], charted: Charted[]): Map<number, Charted[]> {
-  const out = new Map<number, Charted[]>()
+/** Which records are of the bridge each way is on: its `own`, where it is the way nearest the point, or that of a way it runs along on the same bridge. */
+export function chartedWays(ways: Way[], charted: Charted[]): Map<number, Array<{ record: Charted; own: boolean }>> {
+  const out = new Map<number, Array<{ record: Charted; own: boolean }>>()
   for (const record of charted) {
     const reach = REACH / metresPerUnit(record.point[1])
     const near = ways.flatMap(way => {
@@ -62,7 +62,7 @@ export function chartedWays(ways: Way[], charted: Charted[]): Map<number, Charte
       const along = Math.abs(n.heading[0] * own.heading[0] + n.heading[1] * own.heading[1]) >= ALONG
       const twin = n.way.kind === 'road' && named(n.way) && n.way.road === own.way.road
       if (n !== own && !(along && (twin || n.distance <= SAME_DECK))) continue
-      out.set(n.way.id, [...(out.get(n.way.id) ?? []), record])
+      out.set(n.way.id, [...(out.get(n.way.id) ?? []), { record, own: n === own }])
     }
   }
   return out
