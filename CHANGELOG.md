@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.100] - 2026-12-27
+
 ### Added
 
 * **Racing circuits.** A new `raceways` detail source, in the `detail` bundle: `highway=raceway` from kart tracks to speedways, with sport, surface, bridge, layer and a width in metres, from the tag or from what is usual for the sport and fits between the bends. Built like the other stored layers, on the first refresh after the upgrade.
