@@ -319,7 +319,7 @@ describe('buildDecks', () => {
       const [level] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), known)
       expect(Math.abs(ends(deck)[0] - ends(deck)[1])).toBeGreaterThan(4)
       expect(Math.abs(ends(level)[0] - ends(level)[1])).toBeLessThan(0.5)
-      expect(ends(level)[0]).toBeCloseTo(221, 0)
+      expect(ends(level)[0]).toBeCloseTo(226, 0)
     })
 
     it('keep a funicular on its hill, and a street with a former railway in it', async () => {
@@ -497,6 +497,19 @@ describe('buildDecks', () => {
       expect(await crest('betsy-ross-bridge', 30071247)).toBeGreaterThan(18)
       expect(await crest('betsy-ross-bridge', 11595934)).toBeGreaterThan(18)
     })
+  })
+
+  it('lifts an end on an embankment only where the terrain has no embankment', async () => {
+    // A track over a street, its ends on fill by the map.
+    const rail: Way = { ...way(1, 0, 60, 'rail'), width: 5, road: 'rail/Main' }
+    const north = (p: Point) => Math.abs(p[1] - east(0)[1]) / Math.abs(east(0, 1)[1] - east(0)[1])
+    const at = (fill: boolean) => ({ async load() {}, at: (p: Point) => (fill && north(p) > 12 ? 195 : 200) })
+    const end = async (fill: boolean) => (await buildDecks(input({
+      ways: [rail], onGround: new Set([key(east(0)), key(east(60))]), raised: new Set([key(east(0)), key(east(60))]),
+      crossed: [{ kind: 'road', points: [east(30, -40), east(30, 40)] }],
+    }), at(fill)))[0].heights[0]
+    expect(await end(false)).toBeGreaterThan(204)
+    expect(await end(true)).toBeLessThan(201)
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {

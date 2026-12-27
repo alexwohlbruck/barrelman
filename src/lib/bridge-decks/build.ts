@@ -1143,14 +1143,11 @@ function railEnds(shaped: Chain[], racks: Set<number>, ground: Array<number[] | 
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
     if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
-    // A high end on its own terrain or bank is known, and the low one's ground is not the track's; one put on a bank found farther on is a guess, and gives way.
+    // The low end's ground is the street's. So it is where the high one was only found on a bank farther on: lidar has such bridges level with that bank.
     const low = a < b ? 0 : 1
-    const high = (1 - low) as 0 | 1
-    const far = (lands[k][high]?.run ?? 0) > TRACK.near
-    // Two guesses say nothing of each other.
-    if (far && lands[k][low]) return false
-    if (far) put(k, high, Math.min(a, b))
-    else put(k, low, Math.max(a, b))
+    // Two banks found farther on say nothing of each other.
+    if ((lands[k][1 - low]?.run ?? 0) > TRACK.near && lands[k][low]) return false
+    put(k, low, Math.max(a, b))
     return true
   })
   const heading = (c: Chain) => {
@@ -1605,6 +1602,24 @@ function onRaised(s: Solved, end: 0 | 1, solved: Solved[]): number | null {
   return height - own > FILL.rise ? height : null
 }
 
+/** Where the ground beside a road past its bridge is read, in metres out from the end and to each side, and how far it falls there from fill the terrain has. */
+const BESIDE = { out: 15, to: [15, 22, 30, 40], falls: 3 }
+
+/** The ends on an embankment that the terrain has: the ground falls away from it to both sides. The bridge starts on it, and need not be lifted onto fill that is missing. */
+async function onOwnFill(solved: Solved[], input: DeckInput, ground: Ground): Promise<Set<string>> {
+  const ends = solved.flatMap(s => ([0, 1] as const).flatMap(i => {
+    if (!s.grounded[i] || !input.raised?.has(key(s.ends[i]))) return []
+    const last = s.chain.points.length - 1
+    const [p, q] = [s.chain.points[i ? last : 0], s.chain.points[i ? Math.max(0, last - 3) : Math.min(last, 3)]]
+    const long = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1
+    const [x, y] = [(p[0] - q[0]) / long / metresPerUnit(p[1]), (p[1] - q[1]) / long / metresPerUnit(p[1])]
+    const sides = [1, -1].map(side => BESIDE.to.map((m): Point => [p[0] + x * BESIDE.out - y * m * side, p[1] + y * BESIDE.out + x * m * side]))
+    return [{ at: key(s.ends[i]), z: s.g[i ? s.g.length - 1 : 0], sides }]
+  }))
+  if (ends.length) await ground.load(ends.flatMap(e => e.sides.flat()))
+  return new Set(ends.filter(e => e.sides.every(side => side.some(p => e.z - ground.at(p) >= BESIDE.falls))).map(e => e.at))
+}
+
 /** The least height an end must start from to reach every need along its deck within MAX_GRADE. */
 function reaching(s: Solved, end: 0 | 1): number {
   const total = s.d[s.d.length - 1]
@@ -1855,11 +1870,12 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
     s.held = ([0, 1] as const).map(i => held[i] ?? s.held?.[i] ?? null) as [number | null, number | null]
     s.grounded = s.grounded.map((g, i) => g && held[i] === null) as [boolean, boolean]
   }
+  const ownFill = await onOwnFill(solved, input, ground)
   for (const [k, s] of solved.entries())
     hold(s, ([0, 1] as const).map(i => {
       if (!s.grounded[i]) return null
       const landed = s.lands[i]?.height ?? -Infinity
-      if (input.raised?.has(key(s.ends[i]))) return Math.max(s.g[i ? s.g.length - 1 : 0], reaching(s, i), landed)
+      if (input.raised?.has(key(s.ends[i])) && !ownFill.has(key(s.ends[i]))) return Math.max(s.g[i ? s.g.length - 1 : 0], reaching(s, i), landed)
       const fill = fills[k][i]
       return fill === null ? null : Math.max(fill, landed)
     }) as [number | null, number | null])
