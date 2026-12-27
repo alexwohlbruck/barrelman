@@ -456,14 +456,19 @@ describe('buildDecks on a lid over a sunken road', () => {
   const [band, lidEdge] = [east(160)[0] - east(150)[0], Math.abs(east(0, 60)[1] - east(0)[1])]
   const trench = { async load() {}, at: ([x, y]: Point) => (Math.abs(x - east(150)[0]) < band && Math.abs(y - east(0)[1]) > lidEdge ? 192 : 200) }
   const motorway = (covered?: boolean) => ({ kind: 'road' as const, points: [east(150, -200), east(150, 200)], ...(covered ? { covered } : {}) })
-  const street = (crossed: DeckInput['crossed'], terrain = trench) => buildDecks(input({
+  const street = (crossed: DeckInput['crossed'], terrain: { load(): Promise<void>; at: (p: Point) => number } = trench) => buildDecks(input({
     ways: [way(1, 0, 300)], outlines: [lid], onGround: new Set([key(east(0)), key(east(300))]), crossed,
   }), terrain).then(([deck]) => Math.max(...deck.heights))
 
   it('stays on the lid over a covered road under it, cleared from the road\'s own level beyond it', async () => {
     expect(await street([motorway(true)])).toBeLessThan(200.5)
-    // A road not mapped as covered is cleared from the terrain under the deck, as an elevated line's streets are.
-    expect(await street([motorway()])).toBeGreaterThan(200 + CLEARANCE.road - 0.5)
+    // So it does over one not mapped as covered, where the terrain shows no cutting under it: that is the lid.
+    expect(await street([motorway()])).toBeLessThan(200.5)
+    // Where the terrain has the road under the deck, in its cutting or on the level, the deck clears it.
+    const wide = east(170)[0] - east(150)[0]
+    const cut = { async load() {}, at: ([x]: Point) => (Math.abs(x - east(150)[0]) < wide ? 197 : 200) }
+    expect(await street([motorway()], cut)).toBeGreaterThan(197 + CLEARANCE.road - 0.5)
+    expect(await street([motorway()], ground(200))).toBeGreaterThan(200 + CLEARANCE.road - 0.5)
   })
 
   it('reads the road through the ways it is split into under the lid', async () => {
