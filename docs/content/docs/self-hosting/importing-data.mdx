@@ -955,6 +955,11 @@ crest (an `ele` mapped as the ground's changes little). Towers and anchorages ma
 them, cambered 1 % of the span down to each tower, on no piers. `layer` is not
 a height. Where OSM has none of this, `config/bridge-elevations.json` may give
 a deck height by the bridge's Wikidata item; adding the tag to OSM is better.
+Heights measured on single nodes from public lidar are in
+`config/bridge-node-heights/`: "Load Bridge Node Heights" puts them in
+`bridge_node_heights`, and the next build of an area pins its decks to them as to
+`ele`. An `ele` on the node in OSM comes first, and a node moved in OSM loses its
+height.
 In the US, a bridge over navigable water that OSM gives no height takes the
 clearance the National Bridge Inventory records for it, over the water nearest
 the record's point (`config/bridge-clearances/`; see its README).

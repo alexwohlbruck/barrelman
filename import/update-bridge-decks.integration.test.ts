@@ -19,7 +19,8 @@ import { join } from 'path'
 import { terrainHeight } from '../src/lib/bridge-decks/datum'
 import { Dem } from '../src/lib/bridge-decks/dem'
 import { grid, toUnits, type UnitPoint } from '../src/lib/bridge-decks/grid'
-import { DeckConflict, inputFor, missingTables, rebuildBoxes, rebuildCells, waysAround } from './bridge-deck-cells'
+import { loadNodeHeights } from './load-bridge-node-heights'
+import { DeckConflict, inputFor, missingTables, nodeHeights, rebuildBoxes, rebuildCells, waysAround } from './bridge-deck-cells'
 import { chains } from '../src/lib/bridge-decks/profile'
 import { buildArea } from './generate-bridge-decks'
 import { updateDecks } from './update-bridge-decks'
@@ -177,6 +178,44 @@ run('incremental bridge decks', () => {
       expect(await updateDecks(sql, flat(), 100)).toBe(0)
       expect(await top()).toBeLessThan(206)
     }, 60_000)
+  })
+
+  describe('a height measured on a node of a bridge', () => {
+    const at = async () => [...await nodeHeights(sql, ['2', '3'])]
+    const load = (lng: number, lat = Y) => loadNodeHeights(sql, [{ node: '900', lng, lat, ele: 212, source: 'survey' }])
+    const place = `-80.8315,${Y}`
+    afterAll(() => loadNodeHeights(sql, []))
+
+    test('sets the deck as an ele there does', async () => {
+      await load(-80.8315)
+      expect(await at()).toEqual([[place, terrainHeight(212, -80.8315, Y)]])
+      await buildArea(sql, flat(), [CELL], 0.02)
+      const [{ heights }] = await sql<{ heights: number[] }[]>`SELECT heights FROM bridge_decks WHERE '3' = ANY(ways::text[])`
+      expect(Math.abs(Math.max(...heights) - terrainHeight(212, -80.8315, Y))).toBeLessThan(0.05)
+    }, 60_000)
+
+    test('gives way to an ele in OSM', async () => {
+      await sql.unsafe(`INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type)
+        VALUES ('node/900', 'N', 900, '{}', '{"ele": "209"}', ST_SetSRID(ST_MakePoint(-80.8315, ${Y}), 4326), 'point')`)
+      expect(await at()).toEqual([[place, terrainHeight(209, -80.8315, Y)]])
+      await sql`DELETE FROM geo_places WHERE id = 'node/900'`
+    })
+
+    test('counts no more once the node has moved, along the bridge or off it', async () => {
+      for (const [lng, lat] of [[-80.8314, Y], [-80.8315, Y + 0.00001]]) {
+        await load(lng, lat)
+        const { ways } = await inputFor(sql, await waysAround(sql, [-80.84, 35.22, -80.82, 35.24]))
+        expect(ways.flatMap(w => w.pins ?? [])).toEqual([])
+      }
+      await loadNodeHeights(sql, [])
+      await buildArea(sql, flat(), [CELL], 0.02)
+    }, 60_000)
+
+    test('is not asked for where the table was never made', async () => {
+      await sql`ALTER TABLE bridge_node_heights RENAME TO away`
+      expect(await at()).toEqual([])
+      await sql`ALTER TABLE away RENAME TO bridge_node_heights`
+    })
   })
 
   describe('a deck marked as kept', () => {

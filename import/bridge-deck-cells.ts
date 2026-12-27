@@ -109,14 +109,25 @@ function toWay(r: Row, pins: Map<string, number>): Way {
  * them, is a point row of its own in geo_places, at exactly its way's vertex:
  * so nodes are found without osm2pgsql's middle tables, which a flat-nodes
  * import or replicate-extract.sh does without.
+ *
+ * A node without one takes its height from bridge_node_heights, by position
+ * too, as an untagged node has no row: once it is moved in OSM, no vertex lies
+ * there and the height drops out.
  */
 export async function nodeHeights(sql: Sql, ids: string[]): Promise<Map<string, number>> {
+  const [{ measured }] = await sql`SELECT to_regclass('bridge_node_heights') IS NOT NULL AS measured`
+  // OSM's come last, so they replace a measured one at the same place.
   const rows: Array<{ ele: string; coords: number[] }> = await sql`
     WITH pieces AS MATERIALIZED (
-      SELECT ST_Subdivide(geom, 8) AS piece FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${ids}::bigint[]) AND geom_type = 'line')
-    SELECT DISTINCT ON (g.osm_id) g.tags->>'ele' AS ele, ST_AsGeoJSON(g.geom)::json->'coordinates' AS coords
-    FROM pieces JOIN geo_places g ON g.geom && piece AND ST_DWithin(g.geom, piece, 1e-7)
-    WHERE g.osm_type = 'N' AND g.geom_type = 'point' AND g.tags ? 'ele'`
+      SELECT ST_Subdivide(geom, 8) AS piece FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${ids}::bigint[]) AND geom_type = 'line'),
+    heights AS (
+      SELECT DISTINCT ON (g.osm_id) 1 AS rank, g.tags->>'ele' AS ele, g.geom
+      FROM pieces JOIN geo_places g ON g.geom && piece AND ST_DWithin(g.geom, piece, 1e-7)
+      WHERE g.osm_type = 'N' AND g.geom_type = 'point' AND g.tags ? 'ele'
+      ${measured ? sql`UNION ALL
+      SELECT DISTINCT ON (m.node) 0, m.ele::text, m.geom
+      FROM pieces JOIN bridge_node_heights m ON m.geom && piece AND ST_DWithin(m.geom, piece, 1e-7)` : sql``})
+    SELECT ele, ST_AsGeoJSON(geom)::json->'coordinates' AS coords FROM heights ORDER BY rank`
   return new Map(rows.flatMap(r => {
     const height = metres(r.ele)
     return height === null ? [] : [[r.coords.join(','), terrainHeight(height, r.coords[0], r.coords[1])] as [string, number]]

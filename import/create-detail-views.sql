@@ -2421,6 +2421,16 @@ CREATE TABLE IF NOT EXISTS bridge_deck_cells (
 );
 CREATE INDEX IF NOT EXISTS bridge_deck_cells_box_idx ON bridge_deck_cells USING gist (box);
 
+-- Heights measured on bridges whose nodes have no `ele` in OSM, metres above
+-- EGM96 as `ele` is, with the survey each is from. "Load Bridge Node Heights"
+-- fills it from config/bridge-node-heights/; empty, it changes nothing.
+CREATE TABLE IF NOT EXISTS bridge_node_heights (
+  node bigint PRIMARY KEY,
+  ele double precision NOT NULL,
+  source text NOT NULL,
+  geom geometry(Point, 4326) NOT NULL
+);
+
 -- One-shot schema changes, by name, for what IF NOT EXISTS cannot express.
 CREATE TABLE IF NOT EXISTS schema_migrations (
   name text PRIMARY KEY,

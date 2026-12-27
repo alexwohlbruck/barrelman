@@ -1506,6 +1506,20 @@ export const SCRIPTS: ScriptDef[] = [
       'Replication only queues a deck when its OSM data changes, so a deck built before the upgrade keeps its old height, 0.1–1.2 m high, until queued here. Then run Update Bridge Decks, or let the next OSM Update work it off, BRIDGE_DECKS_MAX_CELLS cells a run. Idempotent: a box already waiting is not queued twice. Needs detail_dirty, which exists once Build Bridge Decks has recorded a cell.',
   },
   {
+    id: 'osm-bridge-node-heights',
+    name: 'Load Bridge Node Heights',
+    description:
+      'Fill bridge_node_heights with the deck heights in config/bridge-node-heights/, measured from public lidar on bridges that OSM gives no `ele`.',
+    category: 'osm',
+    danger: 'safe',
+    longRunning: false,
+    confirm: false,
+    exec: { kind: 'process', command: 'bun', args: ['run', 'import/load-bridge-node-heights.ts'] },
+    source: 'import/load-bridge-node-heights.ts',
+    notes:
+      'Optional: decks are built without it. Leaves the table with exactly the rows of the file. A deck takes the heights when its area is next built, so run Build Bridge Decks over those areas afterwards. An `ele` in OSM comes before them, and a node moved in OSM loses its height. The API creates the table when it starts.',
+  },
+  {
     id: 'osm-tunnel-cuts',
     name: 'Build Tunnel Cuts',
     description:
