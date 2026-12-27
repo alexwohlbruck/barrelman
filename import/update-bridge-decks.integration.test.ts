@@ -19,7 +19,8 @@ import { join } from 'path'
 import { terrainHeight } from '../src/lib/bridge-decks/datum'
 import { Dem } from '../src/lib/bridge-decks/dem'
 import { grid, toUnits, type UnitPoint } from '../src/lib/bridge-decks/grid'
-import { DeckConflict, missingTables, rebuildBoxes, rebuildCells } from './bridge-deck-cells'
+import { DeckConflict, inputFor, missingTables, rebuildBoxes, rebuildCells, waysAround } from './bridge-deck-cells'
+import { chains } from '../src/lib/bridge-decks/profile'
 import { buildArea } from './generate-bridge-decks'
 import { updateDecks } from './update-bridge-decks'
 
@@ -119,6 +120,26 @@ run('incremental bridge decks', () => {
     expect((await decks()).map(d => d.ways).sort()).toEqual([['2', '3'], ['5']])
     expect(await recorded()).toEqual([CELL.join(',')])
   })
+
+  test('makes one deck of a road from either side, though a ramp joins it just outside the area', async () => {
+    // 3 km of motorway in two ways; the ramp at their joint reaches the eastern area's margin, the western way does not.
+    const [road, y] = [{ highway: 'motorway', ref: 'I 1', ...bridge }, 35.6]
+    const far: [number, string, Record<string, string>][] = [
+      [31, line([-80.900, y], [-80.862, y]), road],
+      [32, line([-80.862, y], [-80.840, y]), road],
+      [33, line([-80.862, y], [-80.855, y + 0.002]), { highway: 'motorway_link', ...bridge }],
+    ]
+    for (const [id, geom, tags] of far)
+      await sql`INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type)
+        VALUES (${`way/${id}`}, 'W', ${id}, '{}', ${sql.json(tags)}, ST_GeomFromText(${geom}, 4326), 'line')`
+    try {
+      const from = async (w: number) => chains((await inputFor(sql, await waysAround(sql, [w, 35.59, w + 0.01, 35.61]))).ways).find(c => c.ways.includes(32))!.ways.sort()
+      expect(await from(-80.848)).toEqual([31, 32])
+      expect(await from(-80.895)).toEqual([31, 32])
+    } finally {
+      await sql`DELETE FROM geo_places WHERE osm_id IN (31, 32, 33)`
+    }
+  }, 60_000)
 
   describe('a cycle that only rewrites a road', () => {
     test('queues nothing when the road is as it was', async () => {
