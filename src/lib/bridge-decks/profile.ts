@@ -23,6 +23,8 @@ export type Point = [number, number]
 export type Kind = 'road' | 'rail' | 'path'
 
 export type Way = {
+  /** A few metres of road between two bridges, not tagged as one: whether it is the bridge's is asked of the terrain. */
+  pier?: boolean
   id: number
   points: Point[]
   kind: Kind

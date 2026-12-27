@@ -66,6 +66,7 @@ import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DEC
 import { climbs, pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
 import { BELIEVED_GRADE, chartedWays, type Charted } from './charted'
+import { settlePiers } from './piers'
 import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
 /** Metres between height samples. */
@@ -1884,7 +1885,8 @@ async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground):
   return out
 }
 
-export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
+export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck[]> {
+  const input = await settlePiers(asked, ground)
   const solved = await settled(input, ground)
   const moved = solved.some(s => s.pins.some(p => p.surveyed)) ? await ranOut(input, solved, ground) : null
   // A scrap of footbridge meeting nothing at either end would stand alone in mid air.
