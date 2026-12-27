@@ -1108,8 +1108,8 @@ function foundEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Ar
 /** How near a track's end lies to another track it meets, in metres. */
 const LEVELS = 3
 
-/** Steepest a railway climbs over a bridge, as a share, the metres its ends may differ by all the same, and how near and alike in direction the next track of one bridge runs. */
-const TRACK = { grade: 0.04, slack: 1, beside: 8, along: 0.98 }
+/** Steepest a railway climbs over a bridge, as a share, the metres its ends may differ by all the same, how near an end its own bank is found, and how near and alike in direction the next track of one bridge runs. */
+const TRACK = { grade: 0.04, slack: 1, near: 5, beside: 8, along: 0.98 }
 
 /**
  * Puts the ends of a track's bridge where a railway can run between them.
@@ -1126,10 +1126,13 @@ function railEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Arr
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
     if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
-    // A high end on its own terrain is known, and the low one's ground is not the track's; one put on a bank found farther on is a guess, and gives way.
+    // A high end on its own terrain or bank is known, and the low one's ground is not the track's; one put on a bank found farther on is a guess, and gives way.
     const low = a < b ? 0 : 1
     const high = (1 - low) as 0 | 1
-    if (lands[k][high]) put(k, high, Math.min(a, b))
+    const far = (lands[k][high]?.run ?? 0) > TRACK.near
+    // Two guesses say nothing of each other.
+    if (far && lands[k][low]) return false
+    if (far) put(k, high, Math.min(a, b))
     else put(k, low, Math.max(a, b))
     return true
   })
