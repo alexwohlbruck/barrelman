@@ -355,6 +355,12 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT NULLIF(regexp_replace(lower(trim(split_part(value, ';', 1))), '[ _-]+', '_', 'g'), '')
 $$;
 
+-- The first of several values, however they are parted: `a;b`, `a,b`, `a/b`, `a & b`.
+CREATE OR REPLACE FUNCTION osm_first(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT trim(split_part(translate(value, ',/&', ';;;'), ';', 1))
+$$;
+
 -- What street furniture is made of. A fixed list, so free text does not fill a
 -- tile's dictionary; the first of several counts.
 CREATE OR REPLACE FUNCTION furniture_material(value text) RETURNS text
@@ -368,7 +374,7 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
     WHEN m IN ('cement', 'reinforced_concrete') THEN 'concrete'
     WHEN m IN ('recycled_plastic', 'composite', 'wood_plastic', 'fibreglass', 'fiberglass', 'rubber') THEN 'plastic'
     WHEN m = 'bricks' THEN 'brick'
-  END FROM (SELECT osm_word(value) AS m) w
+  END FROM (SELECT osm_word(osm_first(value)) AS m) w
 $$;
 
 -- A mapped colour as #rrggbb: hex as it is, and the names people use. The first
@@ -387,9 +393,11 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
       ('blue', '2255cc'), ('darkblue', '1b2a6b'), ('navy', '1b2a6b'), ('lightblue', 'add8e6'), ('turquoise', '40c0b8'),
       ('teal', '008080'), ('yellow', 'f2c500'), ('gold', 'c9a227'), ('orange', 'ff8c00'), ('brown', '8b5a2b'),
       ('darkbrown', '5a3a1e'), ('lightbrown', 'b5835a'), ('beige', 'e8dcc0'), ('cream', 'f5efd5'), ('tan', 'd2b48c'),
-      ('purple', '7b3fa0'), ('violet', '7b3fa0'), ('pink', 'f08cb0'), ('bronze', '8c6a3f'), ('copper', 'b87333'))
+      ('purple', '7b3fa0'), ('violet', '7b3fa0'), ('pink', 'f08cb0'), ('bronze', '8c6a3f'), ('copper', 'b87333'),
+      ('saddlebrown', '8b4513'), ('sienna', 'a0522d'), ('salmon', 'fa8072'), ('cyan', '40c0b8'), ('skyblue', '87ceeb'),
+      ('steelblue', '4682b4'), ('navyblue', '1b2a6b'), ('olivegreen', '6b7a2f'))
       AS named(name, hex) WHERE name = replace(osm_word(c), '_', ''))
-  END FROM (SELECT lower(trim(split_part(value, ';', 1))) AS c) v
+  END FROM (SELECT lower(osm_first(value)) AS c) v
 $$;
 
 -- What a client needs to tell one bench, lamp or rack from the next. A field

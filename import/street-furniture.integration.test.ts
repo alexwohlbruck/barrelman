@@ -142,6 +142,7 @@ run('street_furniture benches', () => {
     expect(await of({ material: 'stainless steel', color: 'Dark Green' })).toEqual(['metal', '#0b5d1e'])
     expect(await of({ material: 'granite', colour: 'darkgreen;white' })).toEqual(['stone', '#0b5d1e'])
     expect(await of({ material: 'recycled_plastic', colour: '#AABBCC' })).toEqual(['plastic', '#aabbcc'])
+    expect(await of({ material: 'metal,wood', colour: 'saddlebrown/black' })).toEqual(['metal', '#8b4513'])
     // A bad British spelling leaves the American one.
     expect(await of({ colour: 'multi', color: 'brown' })).toEqual([undefined, '#8b5a2b'])
     expect(await of({ material: 'cheese', colour: '#12345' })).toEqual([undefined, undefined])
