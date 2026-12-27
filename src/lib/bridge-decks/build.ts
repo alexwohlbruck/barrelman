@@ -525,8 +525,11 @@ async function crossedLevels(shaped: Fitted[], nodes: Array<Set<string>>, input:
   }
 }
 
-/** A lid: how much lower the way it lies over must run beside it, and how level the terrain must lie along the deck this far to either side of that way, in metres. */
-const LID = { over: 2, reach: 20, level: 0.75 }
+/**
+ * A lid: how much lower the way it lies over must run beside it, how level the terrain must lie along the deck this far to
+ * either side of that way, and on the whole for `wide` metres, and how near the line between the deck's ends, in metres.
+ */
+const LID = { over: 2, reach: 20, level: 0.75, wide: 60, off: 1.5 }
 
 /**
  * Whether the terrain where a deck crosses a way is the deck itself, kept as
@@ -539,7 +542,12 @@ function isLid(s: Pick<Solved, 'chain' | 'd' | 'g'>, at: number, under: number, 
   // An elevated line's street lies under it however the streets beside run.
   if (s.chain.kind === 'rail' || under - level < LID.over || at < LID.reach || total - at < LID.reach) return false
   const beside = [-1, -0.5, 0.5, 1].map(k => heightAt(s.d, s.g, at + k * LID.reach))
-  return Math.abs((beside[0] + beside[3]) / 2 - under) <= LID.level && Math.abs((beside[1] + beside[2]) / 2 - under) <= LID.level
+  if (Math.abs((beside[0] + beside[3]) / 2 - under) > LID.level || Math.abs((beside[1] + beside[2]) / 2 - under) > LID.level) return false
+  // Under a viaduct the terrain lies well below its ends, and rises and falls as streets and yards do.
+  if (Math.abs(s.g[0] + ((s.g[s.g.length - 1] - s.g[0]) * at) / total - under) > LID.off) return false
+  const slope = (beside[3] - beside[0]) / (2 * LID.reach)
+  const near = s.d.flatMap((d, i) => (Math.abs(d - at) <= LID.wide ? [Math.abs(s.g[i] - under - slope * (d - at))] : []))
+  return near.reduce((sum, v) => sum + v, 0) / near.length <= LID.level
 }
 
 /**

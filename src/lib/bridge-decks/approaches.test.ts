@@ -17,6 +17,20 @@ describe('the road on from a deck', () => {
     expect(z.length * 3).toBeLessThan(75)
   })
 
+  it('carries the road over a hollow of a few metres at the deck\'s end, and over the end alone', () => {
+    for (const hole of [1, 4, 12]) {
+      const z = approachHeights(10, d.map(s => (s < hole ? 6 : 10)), d, { land: { height: 10, run: 15 } })!
+      for (const v of z) expect(v).toBeCloseTo(10, 1)
+      expect(z.length * 3).toBeGreaterThan(hole)
+      expect(z.length * 3).toBeLessThan(45)
+    }
+    // It ends just past the hollow, however uneven the ground is farther on.
+    const uneven = approachHeights(10, d.map((s, i) => (s < 4 ? 8 : 10 + (i % 4 < 2 ? 0.1 : -0.1))), d, { land: { height: 10, run: 15 } })!
+    expect(uneven.length * 3).toBeLessThan(30)
+    // One low sample farther on is a flaw of the terrain, not a hollow.
+    expect(approachHeights(10, d.map(s => (s === 30 ? 8 : 10)), d)).toBeNull()
+  })
+
   it('stays on the ground past where it lands, though that was found a little under it', () => {
     const z = approachHeights(12, d.map(s => (s < 20 ? 4 : 10)), d, { land: { height: 9.5, run: 30 } })!
     for (const v of z.slice(20)) expect(v).toBeCloseTo(10, 1)
@@ -50,10 +64,15 @@ describe('the road on from a deck', () => {
     // 120 m on a bank at 26 between decks at 26.5, the last 9 m of it lost at either end.
     const long = d.slice(0, 41)
     const bank = long.map(s => (s < 9 || s > 111 ? 20 : 26))
+    // Each deck's own row carries it over the hole there, onto the bank between them.
     const z = betweenDecks(26.5, 26.5, bank, long)!
-    expect(z).toHaveLength(41)
+    expect(z.length).toBeLessThan(15)
     for (const v of z) expect(Math.abs(v - 26.2)).toBeLessThan(0.45)
-    expect(z[40]).toBe(26.5)
+    // A deck higher over its bank has the road come down along it: one row then, from deck to deck.
+    const high = betweenDecks(28.5, 28.5, bank, long)!
+    expect(high).toHaveLength(41)
+    expect(high[20]).toBeLessThan(26.6)
+    expect(high[40]).toBe(28.5)
   })
 
   it('runs straight between decks far apart where it would stand over the ground all along', () => {
