@@ -1126,10 +1126,10 @@ function railEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Arr
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
     if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
-    // An end on its own terrain is known; one put on a road or bank found farther on is a guess, and gives way to it.
+    // A high end on its own terrain is known, and the low one's ground is not the track's; one put on a bank found farther on is a guess, and gives way.
     const low = a < b ? 0 : 1
     const high = (1 - low) as 0 | 1
-    if (lands[k][high] && !lands[k][low]) put(k, high, Math.min(a, b))
+    if (lands[k][high]) put(k, high, Math.min(a, b))
     else put(k, low, Math.max(a, b))
     return true
   })
@@ -1721,6 +1721,8 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks, input.mouths)
 
   for (const [k, lid] of lidEnds(shaped, under, input).entries()) if (lid.some(Boolean)) shaped[k].lid = lid
+  // Nor is it single where the terrain has the sea or a tidal river at an end, which are mapped by their coast alone.
+  for (const [k, g] of under.entries()) if (g && shaped[k].single && Math.min(g[0], g[g.length - 1]) <= STILL.sea) shaped[k].single = false
 
   // The lowest ground under each outline that records a deck height, which that height is measured from.
   // Its lowest layer is the deck that height is of; a deck over it is carried above.
