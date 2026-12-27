@@ -392,7 +392,9 @@ $$;
 -- A fountain mapped as an area is a `fountain_basin`, a point at its middle that
 -- carries its `outline`: corners as decimetres east and north of that point, as
 -- "x,y x,y ...", without the first one again. Tiles would cut the area itself.
--- A point within such an area has `part`, for a client that draws the area.
+-- A point within such an area has `part` = `yes`, for a client that draws the
+-- area. An area has `part` = `holds` if others lie in it, as the tiers and small
+-- basins of large fountains do: the jets are theirs.
 -- `fountain`, `lit`, `height` and `material` are its tags, for all fountains.
 DROP VIEW IF EXISTS street_furniture_live;
 CREATE VIEW street_furniture_live AS
@@ -548,7 +550,14 @@ LEFT JOIN LATERAL (
 ) nearest ON true
 UNION ALL
 SELECT (a.osm_id * 4 + CASE a.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), a.id, a.centroid,
-       'fountain_basin', '', o.outline, NULL,
+       'fountain_basin', '', o.outline,
+       CASE WHEN EXISTS (
+              SELECT 1 FROM geo_places i
+              WHERE i.geom_type = 'area' AND i.tags->>'amenity' = 'fountain'
+                AND (i.osm_type, i.osm_id) <> (a.osm_type, a.osm_id) AND i.geom && a.geom
+                AND i.area_m2 BETWEEN 1 AND 0.9 * a.area_m2
+                AND ST_Contains(a.geom, ST_PointOnSurface(i.geom)))
+            THEN 'holds' END,
        a.tags->>'fountain', a.tags->>'lit', osm_metres(a.tags->>'height'), a.tags->>'material'
 FROM geo_places a
 CROSS JOIN LATERAL (SELECT cos(radians(ST_Y(a.centroid))) as k, ST_Transform(a.centroid, 3857) as c) m
@@ -570,7 +579,7 @@ WHERE a.geom_type = 'area' AND a.tags->>'amenity' = 'fountain'
   AND COALESCE(a.tags->>'building', 'no') = 'no'
   AND COALESCE(a.tags->>'indoor', 'no') = 'no'
   AND COALESCE(a.tags->>'location', '') NOT IN ('indoor', 'underground')
-  AND ST_Area(a.geom::geography) BETWEEN 1 AND 10000;
+  AND a.area_m2 BETWEEN 1 AND 10000;
 SELECT ensure_stored_layer('street_furniture', 'v6');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small

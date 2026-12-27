@@ -204,6 +204,8 @@ const features: Feature[] = [
   area(-104.1, 32.4, 0.0001, { amenity: 'fountain', fountain: 'splash_pad', lit: 'yes', height: '2 m', material: 'granite' }),
   point(-104.09995, 32.40005, { amenity: 'fountain', fountain: 'nozzle' }),
   point(-104.2, 32.4, { amenity: 'fountain', lit: 'no' }),
+  area(-104.25, 32.4, 0.0003, { amenity: 'fountain' }),
+  area(-104.2499, 32.4001, 0.0001, { amenity: 'fountain' }),
   area(-104.3, 32.4, 0.0001, { amenity: 'fountain', fountain: 'drinking' }),
   area(-104.4, 32.4, 0.0001, { amenity: 'fountain', building: 'yes' }),
 
@@ -458,6 +460,8 @@ run('stored tile layers', () => {
       row('fountain_basin', { outline: 4, fountain: 'splash_pad', lit: 'yes', height: 2, material: 'granite' }),
       row('fountain_jet', { part: 'yes', fountain: 'nozzle' }),
       row('fountain', { lit: 'no' }),
+      row('fountain_basin', { outline: 4, part: 'holds' }),
+      row('fountain_basin', { outline: 4 }),
     ])
     // 0.0001 degrees are 9.4 m east and 11.1 m north there.
     const corners = rows[0].outline.split(' ').map((c: string) => c.split(',').map(Number))
