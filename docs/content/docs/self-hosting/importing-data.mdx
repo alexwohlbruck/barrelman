@@ -765,6 +765,7 @@ or zoom range for, so a client drawing them has nowhere else to get them:
 | `ski_features` | mixed | 13–16 | Ski areas: `landuse=winter_sports` outlines (`kind=ski_area`), lift pylons (`pylon`), and pistes: `piste` lines, `piste_area` polygons where the way says `area=yes` or is a multipolygon, `route` for a `route=piste` relation whose ways carry no piste tags (so it alone draws the trail) and `route_name` for one whose ways do (for its name). A closed piste way without `area=yes` comes as its polygon with `kind=piste`, for the client to stroke. Pistes carry `piste` (the first `piste:type`), `difficulty`, `grooming` (`classic+skating` where both), `name` (`piste:name`, else `name`) and `scheme`, the signage convention where the piste lies: `na` (North America, Oceania, China, Korea, Mongolia), `jp` or `eu` (everywhere else, South America included). The lifts themselves are the basemap's `class=aerialway` |
 | `sport_tracks` | mixed | 14–16 | Running tracks (`leisure=track` for running, athletics or no sport). `kind` is `oval` for a closed track mapped with its infield inside, served as its outline wound so that a positive line offset lies inside it; `surface` for a track polygon that is the track itself; and `line` for a lane, straight or runway. `lanes` is the tag where it is a plain count, and `scale` how many times longer a metre is on screen there than at 36°N |
 | `airfields` | mixed | 14–16 | The ground of airports. Areas: `runway`, `taxiway`, `apron`, `helipad` and `stopway`. Lines: `runway` (the whole strip between its thresholds, with both ends in `a_lon`/`a_lat`/`b_lon`/`b_lat`, the numbers painted there in `a_ref`/`b_ref`, and `length`), `taxiway`, `taxilane`, `stopway`, `displaced` (before a displaced threshold, running toward it), `stand`, and `hold`, a holding position painted across a taxiway with the runway on its left (`hold` is `runway`, `ils` or `intermediate`). `surface` is the tag and `width` metres, each only where known |
+| `raceways` | mixed | 14–16 | Racing circuits (`highway=raceway`, not in tunnels). `kind` is `line` for a course, along its middle and the way it is driven, a closed lap included, and `area` for tarmac mapped as a surface. `sport` is the first value of the tag, `surface` the tag. `width` in metres is the tag, else the usual one for the sport; a kart track is 5 to 8 m by its length, and narrower where stretches lie side by side. `bridge` and `layer` say which stretch passes over which. The basemap's `transportation` has the same lines as `class=raceway`, so draw one or the other |
 | `woods` | polygon | 14–16 | Woods and forests tagged with `leaf_type` (or the legacy `wood=*`) or a genus, carrying a normalised `leaf_type` and `genus`. Stored as each polygon's bounding envelope to keep tiles small; the feature id is the basemap landcover feature's own (OSM id × 10, plus 2 for a way and 3 for a relation), so a client looks up what a basemap wood holds by id |
 
 #### Asking for them as one tile
@@ -782,7 +783,7 @@ curl "https://api.barrelman.dev/tiles/buildings_3d,parking_areas/14/4825/6156" -
 ```
 
 `detail` is `buildings_3d`, `parking_areas`, `bicycle_ways`, `street_trees`,
-`tree_rows`, `coaster_tracks`, `sport_pitches`, `object_lines`, `object_areas`, `golf_features`, `ski_features`, `sport_tracks`, `airfields`, the three road layers, `bridge_decks` and `woods` — every overlay a client reads at z≤16. `tunnel_cuts` stays out: a few kilobytes for 2 km of street, it is asked for on its own at z14 and over-zoomed, so a view's cuts arrive well ahead of its detail tiles. The response is one tile
+`tree_rows`, `coaster_tracks`, `sport_pitches`, `object_lines`, `object_areas`, `golf_features`, `ski_features`, `sport_tracks`, `airfields`, `raceways`, the three road layers, `bridge_decks` and `woods` — every overlay a client reads at z≤16. `tunnel_cuts` stays out: a few kilobytes for 2 km of street, it is asked for on its own at z14 and over-zoomed, so a view's cuts arrive well ahead of its detail tiles. The response is one tile
 carrying each source as its own layer, named exactly as it is above, so a style
 that already draws them needs only its `source` changed.
 
@@ -923,7 +924,9 @@ stand every 30 m where a deck is 4 m up, in one row under twin carriageways.
 Where a road climbing from the ground cannot clear a lesser road it crosses
 within that grade, the lesser road dips under it. An end meeting only ways on
 an `embankment` starts as high as it must, since the bare-earth terrain leaves
-the fill out.
+the fill out. Where the terrain has lost the ground at an end with the bridge,
+down to the river or a shelf of its bank, the end lands on the street past the
+bank, if the deck's other end or a deck beside it stands about as high.
 
 A bridge's own height sets its deck where OSM records it. The most exact is
 `ele` on the nodes of the bridge's highway or railway ways: the roadway's
@@ -1153,7 +1156,7 @@ They are stored in one of two ways.
 `parking_areas`, `object_lines`, `stairs`, `object_areas`, `tree_rows`, `woods`,
 `golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks`,
 `play_seating`, `wind_turbines`, `street_objects`,
-`tall_structures`, `substations`, `airfields` and `street_furniture`. Each has a
+`tall_structures`, `substations`, `airfields`, `raceways` and `street_furniture`. Each has a
 `<layer>_live` view that defines its rows, which nothing reads per tile. A
 refresh builds a new table from that view with its rows in spatial order,
 indexes it, and renames it over the one being served, so the layer is readable

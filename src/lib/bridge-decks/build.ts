@@ -7,7 +7,7 @@
  * and can be repeated whenever the map changes. Where OSM gives a deck's
  * height outright, on its nodes' `ele`, the deck is pinned to it.
  */
-import { approachHeights, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
+import { APPROACH_REACH, approachHeights, betweenDecks, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
 import {
   absorbPaths,
   absorbTracks,
@@ -40,6 +40,7 @@ import {
   SIDEWALK_REACH,
   LANDING,
   type Landing,
+  LAYER_CLEARANCE,
   MAX_GRADE,
   MAX_REACH,
   TERRAIN_SLACK,
@@ -59,11 +60,14 @@ import {
   type Pin,
   type Point,
   type Way,
+  LOST,
+  lostEnd,
 } from './profile'
 import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
 import { climbs, pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
 import { BELIEVED_GRADE, chartedWays, type Charted } from './charted'
+import { settlePiers } from './piers'
 import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
 /** Metres between height samples. */
@@ -122,6 +126,8 @@ export type DeckInput = {
   charted?: Charted[]
   /** Where OSM has ships pass: lines they follow, and the waters laid out for them as closed rings. */
   shipping?: Point[][]
+  /** Where a street on the ground goes on under a lid or into a tunnel. */
+  mouths?: Set<string>
 }
 
 export type Deck = {
@@ -159,7 +165,7 @@ function filled(values: number[]): number[] | null {
   return values.map((v, i) => (Number.isNaN(v) ? values[known.reduce((b, k) => (Math.abs(k - i) < Math.abs(b - i) ? k : b))] : v))
 }
 
-type Fitted = Chain & { outline: string | null; caps?: [number, number, number, number]; lanes?: [number, number]; el?: boolean }
+type Fitted = Chain & { outline: string | null; caps?: [number, number, number, number]; lanes?: [number, number]; el?: boolean; lid?: [boolean, boolean]; single?: boolean }
 
 /**
  * Each road deck named for the bridge outline it lies in, which shapes it
@@ -260,12 +266,28 @@ type Solved = {
   pins: Pin[]
 }
 
+/** Farthest apart two surveyed places may lie for the deck to run straight between them, in metres: through an anchorage left out of the survey. */
+const SURVEY_GAP = 150
+
+/** What a deck must clear, but no higher between two surveyed places near each other than the line from one to the other: the survey knows better than the ground guessed under it. */
+function asSurveyed(needs: Need[], pins: Pin[]): Need[] {
+  const own = pins.filter(p => p.surveyed).sort((a, b) => a.at - b.at)
+  if (own.length < 2) return needs
+  return needs.map(n => {
+    const i = own.findIndex(p => p.at >= n.at)
+    if (i < 1 || own[i].at - own[i - 1].at > SURVEY_GAP) return n
+    return { ...n, height: Math.min(n.height, heightAt(own.map(p => p.at), own.map(p => p.height), n.at)) }
+  })
+}
+
 /** What a deck passes over, as heights its surface must reach. */
 function needs(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckInput, below: Solved[], bases: Map<string, Base>): Need[] {
   const own = box(s.chain.points)
   const out = [...fixedNeeds(s, input, bases)]
   for (const lower of below) {
     if (!meet(own, box(lower.chain.points))) continue
+    // No railway is bent over a passage carried by walkways alone, whose height is a guess: its line says more.
+    if (s.chain.kind === 'rail' && hanging(lower)) continue
     // A lower deck resting on this one forks off it at its own level: it is not cleared near where it rests.
     const total = lower.d[lower.d.length - 1]
     const rests = lower.on.filter(r => r.deck === s).map(r => (r.at === lower.chain.points[0] ? 0 : total))
@@ -276,7 +298,7 @@ function needs(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckInput, 
       out.push({ at, height: z + clear })
     }
   }
-  return out
+  return asSurveyed(out, s.pins)
 }
 
 /**
@@ -294,6 +316,7 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   const depth = s.chain.kind === 'rail' ? TRACK_DEPTH : 0
   for (const { kind, at, level, covered } of crossedBy.get(s.chain) ?? []) {
     const under = heightAt(s.d, s.g, at)
+    if (level !== null && isLid(s, at, under, level)) continue
     out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth })
   }
   const water = input.water.filter(ring => meet(own, box(ring)))
@@ -520,6 +543,67 @@ async function crossedLevels(shaped: Fitted[], nodes: Array<Set<string>>, input:
   }
 }
 
+/**
+ * A lid: how much lower the way it lies over must run beside it, how level the terrain must lie along the deck this far to
+ * either side of that way, and on the whole for `wide` metres, and how near the line between the deck's ends, in metres.
+ */
+const LID = { over: 2, reach: 20, level: 0.75, wide: 60, off: 1.5 }
+
+/**
+ * Whether the terrain where a deck crosses a way is the deck itself, kept as
+ * ground as a plaza or a street on a structure often is: it runs level along
+ * the deck across the way, which lies well under it on both its sides. A road
+ * or path in a cutting has its cutting in the terrain, and a deck over it a dip.
+ */
+function isLid(s: Pick<Solved, 'chain' | 'd' | 'g'>, at: number, under: number, level: number): boolean {
+  const total = s.d[s.d.length - 1]
+  // An elevated line's street lies under it however the streets beside run.
+  if (s.chain.kind === 'rail' || under - level < LID.over || at < LID.reach || total - at < LID.reach) return false
+  const beside = [-1, -0.5, 0.5, 1].map(k => heightAt(s.d, s.g, at + k * LID.reach))
+  if (Math.abs((beside[0] + beside[3]) / 2 - under) > LID.level || Math.abs((beside[1] + beside[2]) / 2 - under) > LID.level) return false
+  // Under a viaduct the terrain lies well below its ends, and rises and falls as streets and yards do.
+  if (Math.abs(s.g[0] + ((s.g[s.g.length - 1] - s.g[0]) * at) / total - under) > LID.off) return false
+  const slope = (beside[3] - beside[0]) / (2 * LID.reach)
+  const near = s.d.flatMap((d, i) => (Math.abs(d - at) <= LID.wide ? [Math.abs(s.g[i] - under - slope * (d - at))] : []))
+  return near.reduce((sum, v) => sum + v, 0) / near.length <= LID.level
+}
+
+/**
+ * Which ends of each deck stand on terrain that is the deck itself: decks of
+ * one mapped structure and layer stand on one lid, so a crossing that shows it
+ * at one of them does for the others where the terrain is about as high.
+ */
+function lidEnds(shaped: Fitted[], under: Array<number[] | null>, input: DeckInput): Array<[boolean, boolean]> {
+  const structure = (c: Fitted) => { const o = outlineOf(c, input.outlines); return o ? `${o.id}/${c.layer}` : null }
+  const levels = new Map<string | Fitted, number[]>()
+  shaped.forEach((chain, k) => {
+    const g = under[k]
+    if (!g) return
+    const s = { chain, d: along(chain.points), g }
+    const found = (crossedBy.get(chain) ?? []).flatMap(({ at, level }) => {
+      const z = heightAt(s.d, g, at)
+      return level !== null && isLid(s, at, z, level) ? [z] : []
+    })
+    if (found.length) for (const id of [chain, structure(chain) ?? chain]) levels.set(id, [...(levels.get(id) ?? []), ...found])
+  })
+  const out = shaped.map((chain, k) => {
+    const g = under[k]
+    const lids = g ? levels.get(structure(chain) ?? chain) ?? [] : []
+    return [0, 1].map(i => lids.some(z => Math.abs(z - g![i ? g!.length - 1 : 0]) <= LID.over)) as [boolean, boolean]
+  })
+  // A deck joining one there, as a ramp up to a plaza, meets it on the lid.
+  shaped.forEach((chain, k) => {
+    const g = under[k]
+    if (g) out[k] = ([0, 1] as const).map(i => {
+      if (out[k][i]) return true
+      const [p, z] = i ? [chain.points[chain.points.length - 1], g[g.length - 1]] : [chain.points[0], g[0]]
+      return shaped.some((o, j) => o !== chain && o.layer === chain.layer && out[j].every(Boolean) && covers(grow(box(o.points), MET + 1), p) && onDeck(o, p) &&
+        Math.abs(z - under[j]![beside(o.points, p).segment]) <= LID.over)
+    }) as [boolean, boolean]
+  })
+  return out
+}
+
 const waysById = new WeakMap<Way[], Map<number, Way>>()
 
 /** A bridge way's own `ele`, a least height for the deck at the way's middle, where it stands above the ground there and no higher than a deck does. */
@@ -708,14 +792,14 @@ export function junctionAhead(points: Point[], end: 0 | 1, roads: Point[][] = []
   return Infinity
 }
 
-export function beyond(points: Point[], end: 0 | 1, roads: Point[][] = [], road = true, reach: number = LANDING.reach): Point[] {
+export function beyond(points: Point[], end: 0 | 1, roads: Point[][] = [], road = true, reach: number = LANDING.reach, mouths?: Set<string>): Point[] {
   const run = carriedOn(points, end, roads, road)
   if (!run) return []
   const scale = metresPerUnit(run.path[0][1])
   let path = run.path
-  // A way that ends before the reach runs on straight.
   const [p, q] = [path[path.length - 2], path[path.length - 1]]
-  path = [...path, [q[0] + (q[0] - p[0]) * 1e3, q[1] + (q[1] - p[1]) * 1e3]]
+  // A way that ends before the reach runs on straight, but not where it goes on under a lid or into a tunnel: the terrain past that is another's.
+  if (!run.way || !mouths?.has(key(q))) path = [...path, [q[0] + (q[0] - p[0]) * 1e3, q[1] + (q[1] - p[1]) * 1e3]]
   const samples: Point[] = []
   let [k, travelled] = [1, 0]
   for (let s = LANDING.step; s <= reach; s += LANDING.step) {
@@ -959,15 +1043,15 @@ function overruled(chain: Chain, end: number, height: number, marks: Marks): boo
 /** Steepest a short road bridge is taken to be, joining a deck to the ground. */
 const LINK = 0.15
 
-/** Whether another road bridge joins this deck to ground too near and too low for this end to stand at `height`. */
-function linkedDown(chain: Chain, end: number, height: number, links: Array<{ chain: Chain; ground: number[]; grounded: [boolean, boolean]; lands: [Landing | null, Landing | null] }>): boolean {
+/** Whether another road bridge joins this deck to ground too near and too low for this end to stand at `height`. Ground the terrain has `lost` there tells nothing of it. */
+function linkedDown(chain: Chain, end: number, height: number, links: Array<{ chain: Chain; ground: number[]; grounded: [boolean, boolean]; lands: [Landing | null, Landing | null]; lost?: [Landing | null, Landing | null] }>): boolean {
   if (chain.kind !== 'road') return false
   const at = chain.points[end ? chain.points.length - 1 : 0]
   const scale = metresPerUnit(at[1])
   return links.some(l => l.chain !== chain && l.chain.kind === 'road' && ([0, 1] as const).some(i => {
     const [here, there] = i ? [l.chain.points[l.chain.points.length - 1], l.chain.points[0]] : [l.chain.points[0], l.chain.points[l.chain.points.length - 1]]
     if (!l.grounded[1 - i] || !onDeck(chain, here) || onDeck(chain, there)) return false
-    const low = Math.max(l.ground[i ? 0 : l.ground.length - 1], l.lands[1 - i]?.height ?? -Infinity)
+    const low = Math.max(l.ground[i ? 0 : l.ground.length - 1], l.lands[1 - i]?.height ?? -Infinity, l.lost?.[1 - i]?.height ?? -Infinity)
     const d = along(l.chain.points)
     const off = Math.hypot(here[0] - at[0], here[1] - at[1]) * scale
     return height - MAX_GRADE * off - low > LINK * d[d.length - 1]
@@ -983,8 +1067,127 @@ function onDeck(chain: Chain, p: Point): boolean {
 /** Metres over which an eased end is brought back onto the road it lands on. */
 const SETTLE_RUN = 30
 
+/** Least climb between a road deck's two ends that is a hill, in metres, the steepest a street climbs one, and how far the ground under it may lie from an even slope, on average, as a share of the climb. */
+const HILL = { climb: 3, grade: 0.15, off: 0.2 }
+
+/** Whether the ground climbs with a road's deck from one end to the other as a street up a hill does: its ends stand where the terrain has them. Ground lost at one end lies flat, or steps up to the other steeper than a street. */
+function onHill(chain: Chain, ground: number[]): boolean {
+  const d = along(chain.points)
+  const [last, total] = [ground.length - 1, d[d.length - 1]]
+  const climb = ground[last] - ground[0]
+  return Math.abs(climb) > HILL.climb && Math.abs(climb) <= HILL.grade * total && ground.reduce((sum, g, i) => sum + Math.abs(g - ground[0] - (climb * d[i]) / total), 0) / ground.length < HILL.off * Math.abs(climb)
+}
+
+/** How far from an end's road the deck's other end, or that of a deck beside it, may stand and still bear it out, and at most, in metres. */
+const BORNE = { by: 1, most: 3 }
+
+/**
+ * Lands the ends whose ground the terrain has `lost` on the road beyond them,
+ * where the deck's other end or the end of a deck beside it stands about as
+ * high, and no other deck lands beside it lower: a street may lie under a bank
+ * or a wall and be meant to. Gives the decks it moved an end of.
+ */
+function foundEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, lands: Array<[Landing | null, Landing | null]>, lost: Array<[Landing | null, Landing | null]>) {
+  const ends = shaped.flatMap((chain, k) => {
+    const g = ground[k]
+    const length = along(chain.points)[chain.points.length - 1]
+    return g ? ([0, 1] as const).filter(end => grounded[k][end]).map(end => {
+      const i = end ? g.length - 1 : 0
+      const stood = lands[k][end]?.height ?? g[i]
+      return { k, end, kind: chain.kind, length, at: chain.points[end ? chain.points.length - 1 : 0], stood, height: lost[k][end]?.height ?? stood }
+    }) : []
+  })
+  const found = ends.filter(e => {
+    if (!lost[e.k][e.end] || (grounded[e.k][0] && grounded[e.k][1] && onHill(shaped[e.k], ground[e.k]!))) return false
+    const near = FILL.twin / metresPerUnit(e.at[1])
+    // A deck that lands here on ground the terrain has shows where the ground is.
+    if (ends.some(o => o.k !== e.k && o.kind === e.kind && !lost[o.k][o.end] && e.height - o.height > BORNE.by * 1.5 && Math.hypot(o.at[0] - e.at[0], o.at[1] - e.at[1]) < near)) return false
+    return ends.some(o => o !== e && (o.k === e.k
+      ? Math.abs(o.height - e.height) <= Math.min(BORNE.most, BORNE.by + (MAX_GRADE / 2) * e.length)
+      : o.kind === e.kind && Math.hypot(o.at[0] - e.at[0], o.at[1] - e.at[1]) < near && Math.abs(o.height - e.height) <= BORNE.by * 1.5))
+  })
+  const moved = new Set<number>()
+  for (const e of found) {
+    // No deck climbs so to its other end: the street beyond is another road's.
+    const other = ends.find(o => o.k === e.k && o !== e)
+    const to = other && (found.includes(other) ? other.height : other.stood)
+    if (to === undefined || Math.abs(e.height - to) <= BORNE.by + MAX_GRADE * e.length) {
+      lands[e.k][e.end] = lost[e.k][e.end]
+      moved.add(e.k)
+    }
+  }
+  return moved
+}
+
+/** Railways that climb no steeper than TRACK.grade, by a deck's `road`: not a tram, a funicular, a rack or cable railway or a people mover, nor a street with a former railway in it. */
+const TRAIN = /^(rail|subway|light_rail)\//
+
+/** How near a track's end lies to another track it meets, in metres. */
+const LEVELS = 3
+
+/** Steepest a railway climbs over a bridge, as a share, the metres its ends may differ by all the same, how near an end its own bank is found, and how near and alike in direction the next track of one bridge runs. */
+const TRACK = { grade: 0.04, slack: 1, near: 5, beside: 8, along: 0.98 }
+
+/**
+ * Puts the ends of a track's bridge where a railway can run between them.
+ * Where one stands so much lower than the other that no train would climb it,
+ * the ground there is the street's, or lost under a building the track goes
+ * into, and says nothing of the track: that end stands level with the other.
+ * So corrected, a track still lower than the next one of its bridge is raised to it.
+ */
+function railEnds(shaped: Chain[], racks: Set<number>, ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, lands: Array<[Landing | null, Landing | null]>, held: (k: number) => boolean) {
+  const stood = (k: number) => ([0, 1] as const).map(i => lands[k][i]?.height ?? ground[k]![i ? ground[k]!.length - 1 : 0])
+  const put = (k: number, end: 0 | 1, height: number) => (lands[k][end] = { height, run: 0, bank: false })
+  const tracks = shaped.flatMap((c, k) => (TRAIN.test(c.road ?? '') && c.kind === 'rail' && ground[k] && grounded[k][0] && grounded[k][1] && !held(k) && !c.ways.some(w => racks.has(w)) ? [k] : []))
+  const steep = tracks.filter(k => {
+    const [a, b] = stood(k)
+    const total = along(shaped[k].points)[shaped[k].points.length - 1]
+    if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
+    // A high end on its own terrain or bank is known, and the low one's ground is not the track's; one put on a bank found farther on is a guess, and gives way.
+    const low = a < b ? 0 : 1
+    const high = (1 - low) as 0 | 1
+    const far = (lands[k][high]?.run ?? 0) > TRACK.near
+    // Two guesses say nothing of each other.
+    if (far && lands[k][low]) return false
+    if (far) put(k, high, Math.min(a, b))
+    else put(k, low, Math.max(a, b))
+    return true
+  })
+  const heading = (c: Chain) => {
+    const [p, q] = [c.points[0], c.points[c.points.length - 1]]
+    const long = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1
+    return [(q[0] - p[0]) / long, (q[1] - p[1]) / long]
+  }
+  const raised = steep.flatMap(k => {
+    const [c, [x, y]] = [shaped[k], heading(shaped[k])]
+    return ([0, 1] as const).flatMap(end => {
+      const p = c.points[end ? c.points.length - 1 : 0]
+      const near = TRACK.beside / metresPerUnit(p[1])
+      const next = tracks.flatMap(j => {
+        const [o, [u, v]] = [shaped[j], heading(shaped[j])]
+        if (j === k || o.layer !== c.layer || Math.abs(x * u + y * v) < TRACK.along) return []
+        return ([0, 1] as const).flatMap(i => {
+          const q = o.points[i ? o.points.length - 1 : 0]
+          // Beside it, with its end no more than a few steps on.
+          return Math.hypot(q[0] - p[0], q[1] - p[1]) < 2 * near && beside(o.points, p).distance < TRACK.beside ? [stood(j)[i]] : []
+        })
+      })
+      const height = Math.max(...next)
+      return height > stood(k)[end] ? [{ k, end, height }] : []
+    })
+  })
+  for (const { k, end, height } of raised) put(k, end, height)
+}
+
+/** Whether a deck between two grounded ends would climb as no deck does, landing at these heights: the far edge found is another road's. */
+function tooSteep(chain: Chain, ground: number[], heights: Array<number | undefined>): boolean {
+  const level = [ground[0], ground[ground.length - 1]]
+  const [a, b] = heights.map((h, end) => h ?? level[end])
+  return Math.abs(a - b) > Math.max(MAX_GRADE * along(chain.points)[chain.points.length - 1], Math.abs(level[0] - level[1]))
+}
+
 /** Ground under each deck, and the road each grounded end lands on, loaded a few decks at a time and nearby decks together. */
-async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks) {
+async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks, racks: Set<number>, mouths?: Set<string>) {
   const out: Array<number[] | null> = shaped.map(() => null)
   const lands: Array<[Landing | null, Landing | null]> = shaped.map(() => [null, null])
   const roads: Array<[number[], number[]]> = shaped.map(() => [[], []])
@@ -995,12 +1198,13 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
     for (let b = 14; b >= 0; b--) m = m * 4 + ((yi >> b) & 1) * 2 + ((xi >> b) & 1)
     return m
   }
+  const lost: Array<[Landing | null, Landing | null]> = shaped.map(() => [null, null])
   const place = shaped.map(c => morton(c.points[Math.floor(c.points.length / 2)]))
   const order = shaped.map((_, k) => k).sort((a, b) => place[a] - place[b])
   const read = (points: Point[]) => points.map(p => ground.at(p))
   for (let i = 0; i < order.length; i += GROUND_BATCH) {
     const batch = order.slice(i, i + GROUND_BATCH)
-    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road', WALL.far) : []))
+    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road', WALL.far, mouths) : []))
     await ground.load(batch.flatMap(k => [...shaped[k].points, ...edges[k][0], ...edges[k][1], ...out_(k).flat()]))
     for (const k of batch) {
       const g = filled(besideGround(read(shaped[k].points), read(edges[k][0]), read(edges[k][1]), along(shaped[k].points)))
@@ -1019,16 +1223,26 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
         const junction = junctionAhead(shaped[k].points, end as 0 | 1, onward, road, road ? roadsOnly : onward) - JUNCTION_ROOM
         return land.bank || land.run <= junction ? land : null
       }) as [Landing | null, Landing | null]
-      // No deck climbs so between its ends: the far edge found is another road's.
-      const level = [g[0], g[g.length - 1]]
-      const [a, b] = lands[k].map((l, end) => l?.height ?? level[end])
-      const length = along(shaped[k].points)[g.length - 1]
-      if (grounded[k][0] && grounded[k][1] && Math.abs(a - b) > Math.max(MAX_GRADE * length, Math.abs(level[0] - level[1])))
+      const least = Math.min(...g)
+      lost[k] = far.map((r, end) => {
+        const at = g[end ? g.length - 1 : 0]
+        const land = shaped[k].kind === 'path' || at - least > LOST.low ? null : lostEnd(r, at, lands[k][end]?.height)
+        // A road already found as high is measured closer: this one is carried back down the street's own slope.
+        if (!land || (lands[k][end]?.height ?? -Infinity) >= land.height) return null
+        return overruled(shaped[k], end, land.height, marks) ? null : land
+      }) as [Landing | null, Landing | null]
+      const stood = lands[k].map(l => l?.height)
+      if (grounded[k][0] && grounded[k][1] && tooSteep(shaped[k], g, stood) && tooSteep(shaped[k], g, stood.map((h, end) => lost[k][end]?.height ?? h)))
         lands[k] = lands[k].map(l => (l?.far ? null : l)) as [Landing | null, Landing | null]
       lands[k] = lands[k].map((l, end) => (l?.far && overruled(shaped[k], end, l.height, marks) ? null : l)) as [Landing | null, Landing | null]
     }
   }
-  const links = shaped.flatMap((chain, k) => (out[k] ? [{ chain, ground: out[k], grounded: grounded[k], lands: lands[k] }] : []))
+  const moved = foundEnds(shaped, out, grounded, lands, lost)
+  for (const [k, g] of out.entries())
+    if (g && !moved.has(k) && grounded[k][0] && grounded[k][1] && tooSteep(shaped[k], g, lands[k].map(l => l?.height)))
+      lands[k] = lands[k].map(l => (l?.far ? null : l)) as [Landing | null, Landing | null]
+  railEnds(shaped, racks, out, grounded, lands, k => !!shaped[k].pins?.length || shaped[k].ways.some(w => marks.has(w)))
+  const links = shaped.flatMap((chain, k) => (out[k] ? [{ chain, ground: out[k], grounded: grounded[k], lands: lands[k], lost: lost[k] }] : []))
   for (const k of shaped.keys())
     lands[k] = lands[k].map((l, end) => (l?.far && linkedDown(shaped[k], end, l.height, links) ? null : l)) as [Landing | null, Landing | null]
   return { under: out, lands, roads }
@@ -1065,6 +1279,21 @@ function restingOn(s: Solved, end: 0 | 1, solved: Solved[]): { height: number; o
 }
 
 /**
+ * A walkway that goes on at both ends over the layer of a deck it crosses runs
+ * over that deck, whatever its own `layer` says: a passage over a station's
+ * tracks between two flights of steps tagged above them.
+ */
+function liftPassages(shaped: Fitted[], ends: string[][]) {
+  for (const [k, c] of shaped.entries()) {
+    if (c.kind !== 'path') continue
+    const on = ends[k].map(e => Math.min(...shaped.flatMap((o, j) => (j !== k && o.kind === 'path' && ends[j].includes(e) ? [o.layer] : []))))
+    const layer = Math.min(...on)
+    if (!Number.isFinite(Math.max(...on)) || layer <= c.layer) continue
+    if (shaped.some(o => o.kind !== 'path' && o.layer > c.layer && o.layer < layer && meet(box(c.points), box(o.points)) && crossings(c.points, o.points).length > 0)) c.layer = layer
+  }
+}
+
+/**
  * Where a ramp changes `layer` partway, its two decks meet end to end with
  * neither end held, and each would rest on the other's guess forever: a
  * guess of LAYER_CLEARANCE per layer stood ramps 10 m too high. The joint
@@ -1081,12 +1310,65 @@ function joint(s: Solved, end: 0 | 1, on: Solved): number | null {
   return zs + ((zOn - zs) * ds) / (ds + dOn)
 }
 
+/** Whether a deck's height is told by more than its layers and the walkways it meets. A roadway's sidewalk stands as high as the roadway. */
+const known = (s: Solved) => s.chain.kind !== 'path' || s.pins.length > 0 || !!sidewalks.get(s.chain)?.some(Boolean)
+const free = (s: Solved, end: number) => !s.grounded[end] && s.held?.[end] == null && !s.chain.lid?.[end]
+const restAt = (s: Solved, end: number) => s.on.find(r => r.at === s.chain.points[end ? s.chain.points.length - 1 : 0])?.deck
+
+/** A walkway carried by other walkways alone, as a station's passages between its flights of steps are: neither end lands, is held or meets a roadway's deck. */
+function hanging(s: Solved): boolean {
+  if (known(s) || s.hung || s.needs.some(n => n.exact)) return false
+  return [0, 1].every(end => {
+    const on = restAt(s, end)
+    return free(s, end) && (!on || !known(on))
+  })
+}
+
+/**
+ * One whose height nothing tells: each end meets nothing, or only the free end
+ * of the next, as a passage between two flights of steps does. Each then rests
+ * on the other's guess, a LAYER_CLEARANCE per layer of the steps.
+ */
+function floating(s: Solved): boolean {
+  return hanging(s) && [0, 1].every(end => {
+    const on = restAt(s, end)
+    const other = on ? on.ends.findIndex(p => key(p) === key(s.ends[end])) : -1
+    return !on || (other >= 0 && free(on, other))
+  })
+}
+
+/** How high the far end of a walkway stands that is met at `p`, where that is known: on the ground, held, or on a road or railway's deck. */
+function leadsTo(s: Solved, p: Point): number {
+  const last = s.chain.points.length - 1
+  const far = beside(s.chain.points, p).segment > last / 2 ? 0 : 1
+  const at = far ? last : 0
+  const on = s.on.find(r => r.at === s.chain.points[at])?.deck
+  return s.grounded[far] || s.held?.[far] != null || (on && on.chain.kind !== 'path') ? s.z[at] : -Infinity
+}
+
+/** Steepest a way up to a walkway climbs, as a share: a ramp, and a flight of steps. */
+const WALK = { ramp: 0.12, steps: 0.7 }
+
+/** Whether the layers of a walkway and of what leads up to it put it higher than that can climb to from where it starts. */
+function outOfReach(s: Solved): boolean {
+  const guess = Math.min(s.g[0], s.g[s.g.length - 1]) + LAYER_CLEARANCE * Math.max(1, s.chain.layer, ...s.on.map(r => r.deck.chain.layer))
+  return s.on.some(({ deck, at }) => {
+    const from = leadsTo(deck, at)
+    return Number.isFinite(from) && guess - from > (deck.chain.road?.startsWith('steps') ? WALK.steps : WALK.ramp) * deck.d[deck.d.length - 1] + 1
+  })
+}
+
 /** A deck solved again against its needs and what its ends rest on now. */
 function resolve(s: Solved, solved: Solved[]) {
   // An end held on an embankment meets the road on it, not a deck that happens to lie alongside.
   const rests = ([0, 1] as const).map(i => (s.grounded[i] || s.held?.[i] != null ? null : restingOn(s, i, solved)))
   s.on = rests.flatMap((r, i) => (r ? [{ deck: r.on, at: s.chain.points[i ? s.chain.points.length - 1 : 0] }] : []))
   const resting = rests.map((r, i) => (r ? Math.max(joint(s, i as 0 | 1, r.on) ?? r.height, continued(s, i as 0 | 1, r.on)) : s.held?.[i] ?? s.lands[i]?.height ?? null)) as [number | null, number | null]
+  // Where nobody could walk up to where its layers put it, a passage stands as high as what it crosses asks.
+  if (s.needs.length && floating(s) && outOfReach(s)) {
+    const top = Math.max(...s.needs.map(n => n.height), ...s.on.map(r => leadsTo(r.deck, r.at)))
+    for (const i of [0, 1] as const) resting[i] = Math.min(resting[i] ?? Infinity, top)
+  }
   s.z = solve({ ...s.chain, grounded: s.grounded }, s.g, s.needs, resting, s.pins)
   dipped(s)
 }
@@ -1354,6 +1636,25 @@ const BANK = 3
 /** How far past a deck's end the road on the ground may take to be at its height, in metres. */
 const BEYOND = 60
 
+/** Metres of a survey its slope at an end is read over, and the farthest from the end it may begin and still say where that stands. */
+const SLOPE = { least: 4, over: 30, from: 35 }
+/** How near the terrain a survey carried on past its end must come to have come down to it, in metres. */
+const DOWN_TO = 0.5
+
+/**
+ * Height a survey gives the end of a road's deck, carried on at its own slope from the last places surveyed,
+ * and that slope, falling away from the deck, read over so many metres; null where it says nothing of the end.
+ */
+function surveyedEnd(s: Solved, end: number): { height: number; falls: number; over: number } | null {
+  const total = s.d[s.d.length - 1]
+  const own = s.pins.filter(p => p.surveyed).map(p => ({ off: end ? total - p.at : p.at, height: p.height })).sort((a, b) => a.off - b.off)
+  if (s.chain.kind !== 'road' || !own.length || own[0].off <= END_PIN || own[0].off > SLOPE.from) return null
+  const last = own.filter(p => p.off - own[0].off <= SLOPE.over).pop()!
+  if (last.off - own[0].off < SLOPE.least) return null
+  const falls = (last.height - own[0].height) / (last.off - own[0].off)
+  return Math.abs(falls) > RUN_OUT ? null : { height: own[0].height - falls * own[0].off, falls, over: last.off }
+}
+
 /** Places where a road going straight on from a deck's end would run, up to BEYOND past it. */
 function goingOn(s: Solved, end: number): Point[] {
   const points = s.chain.points
@@ -1471,8 +1772,11 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   // another deck, and lands at a dead end. A deck in an outline reaches as far
   // as the outline fitted it, not just its carriageway: shaping comes later
   // and needs to know which ends land.
+  // Nor is an end a dead one on a walkway since taken into the roadway beside it.
+  const taken = decks.flatMap(o => ways.filter(w => w.kind === 'path' && o.kind === 'road' && o.ways.includes(w.id)).map(w => ({ o, w, reach: Math.max(1, w.width / 2) })))
   const grounded = decks.map((c, k) => [c.points[0], c.points[c.points.length - 1]].map(p => {
     if (input.onGround.has(key(p))) return true
+    if (taken.some(({ o, w, reach }) => o !== c && covers(grow(box(w.points), reach), p) && beside(w.points, p).distance < reach)) return false
     return !decks.some((o, j) => {
       const reach = Math.max(1, ...(o.fit ?? o.edges))
       return j !== k && covers(grow(box(o.points), reach), p) && beside(o.points, p).distance < reach
@@ -1487,15 +1791,27 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
     if (!shape) return widen(fit ? { ...c, edges: fit } : c, STEP)
     return widen({ ...c, sides: shape.sides, caps: shape.caps, edges: [Math.max(...shape.sides[0]), Math.max(...shape.sides[1])] }, STEP)
   }))
+  liftPassages(shaped, decks.map(c => [c.points[0], c.points[c.points.length - 1]].map(key)))
   markSidewalks(shaped)
   // An elevated line follows its streets; on a bridge whose height is known it keeps the bridge's grade.
   const levelled = (o?: Outline) => o?.deck !== undefined || o?.top !== undefined
   for (const c of shaped) c.el = c.kind === 'rail' && EL.test(c.road ?? '') && !levelled(outlineOf(c, input.outlines))
+  // Not a bridge with an end over water, which stands on piers there as high as its approaches.
+  const overWater = (c: Fitted) => [c.points[0], c.points[c.points.length - 1]].some(p => input.water.some(ring => covers(box(ring), p) && inside(p, ring)))
+  // A track's layer counts levels only where it meets or crosses one of a lower layer; else it is over a street's bridge farther on.
+  const tracks = shaped.filter(c => c.kind === 'rail')
+  const meets = (a: Fitted, b: Fitted) => [a.points[0], a.points[a.points.length - 1]].some(p => covers(grow(box(b.points), LEVELS), p) && beside(b.points, p).distance < LEVELS)
+  for (const c of tracks)
+    if (c.layer > 1 && !overWater(c)) c.single = !tracks.some(o => o.layer < c.layer && meet(grow(box(o.points), LEVELS), box(c.points)) && (meets(c, o) || meets(o, c) || crossings(c.points, o.points).length > 0))
   const edges = shaped.map(edgePoints)
   const onward = input.crossed.filter(c => c.kind === 'road' || c.kind === 'path').map(c => c.points)
   await crossedLevels(shaped, decks.map(c => new Set(c.points.map(key))), input, ground)
   const marks = marksOf(surveyedWays)
-  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks)
+  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks, new Set(input.ways.filter(w => w.rack).map(w => w.id)), input.mouths)
+
+  for (const [k, lid] of lidEnds(shaped, under, input).entries()) if (lid.some(Boolean)) shaped[k].lid = lid
+  // Nor is it single where the terrain has the sea or a tidal river at an end, which are mapped by their coast alone.
+  for (const [k, g] of under.entries()) if (g && shaped[k].single && Math.min(g[0], g[g.length - 1]) <= STILL.sea) shaped[k].single = false
 
   // The lowest ground under each outline that records a deck height, which that height is measured from.
   // Its lowest layer is the deck that height is of; a deck over it is carried above.
@@ -1618,6 +1934,26 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const k = end ? s.z.length - 1 : 0
     return Math.max(s.g[k], s.lands[end]?.height ?? -Infinity, without.get(same(s))?.[k] ?? -Infinity)
   }
+  // Nothing is surveyed right at an end on the ground, which is to meet the terrain. Where the terrain has lost the
+  // bank there, the survey carried on past the end still comes down to it a little farther on: it holds at the end too.
+  const roads = input.crossed.filter(c => c.kind === 'road')
+  const banks = solved.flatMap(s => ([0, 1] as const).flatMap(end => {
+    const top = s.grounded[end] || input.onGround.has(key(s.ends[end])) ? surveyedEnd(s, end) : null
+    if (!top || top.height - foot(s, end) <= AIR) return []
+    const road = followed(s.chain.points, end, roads, BEYOND)?.points
+    return [{ s, end, top, on: road && road.length > 1 ? road : goingOn(s, end) }]
+  }))
+  await ground.load(banks.flatMap(b => b.on))
+  for (const { s, end, top, on } of banks) {
+    const p = s.ends[end]
+    const run = along([p, ...on]).slice(1)
+    if (!on.some((q, i) => run[i] <= BEYOND && ground.at(q) >= top.height - top.falls * run[i] - DOWN_TO)) continue
+    const total = s.d[s.d.length - 1]
+    s.pins = [...s.pins, { at: end ? total : 0, height: top.height, surveyed: true }].sort((a, b) => a.at - b.at)
+    // The deck climbed here from the terrain, between the places surveyed too: it runs straight from one to the next.
+    const own = s.pins.filter(q => q.surveyed)
+    s.z = s.z.map((v, i) => ((end ? total - s.d[i] : s.d[i]) <= top.over ? heightAt(own.map(q => q.at), own.map(q => q.height), s.d[i]) : v))
+  }
   // Where a survey ends high over a road mapped on the ground, a bridge is missing from the map or a bank from the
   // terrain. The deck comes down to that road by itself, or the road would hang there with nothing under it. Not so a
   // track, which climbs far too little for that: its bridge would leave its model all along.
@@ -1627,6 +1963,8 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
     const at = key(s.ends[end])
     if (!pin || !(s.grounded[end] || input.onGround.has(at))) return []
     const total = s.d[s.d.length - 1]
+    // The bank the terrain has lost carries this one.
+    if (banks.some(b => b.s === s && b.end === end) && (end ? total - pin.at : pin.at) <= END_PIN) return []
     const off = (p: Pin) => (end ? total - p.at : p.at) * climbs(s)
     const most = foot(s, end) + (input.raised?.has(at) ? BANK : AIR)
     // Up to the steepest it may fall: a survey that itself comes down to the road stays whole.
@@ -1676,15 +2014,24 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
   return new Map(solved.map(s => [s, without.get(same(s)) ?? null] as const).filter(([s, before]) => !before || s.z.some((v, i) => Math.abs(v - before[i]) > 0.05)))
 }
 
+/** Metres past APPROACH_REACH within which a road is still seen to end at another deck. */
+const MEETS_ON = 30
+
 /** The road on from each deck's ends that stand over the terrain; a road between two decks once, with the first. */
 async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground): Promise<Approach[][]> {
   const roads = input.crossed.filter(c => c.kind === 'road')
   const lines = roads.map(r => r.points)
   const tops = new Map<string, number>()
-  for (const s of solved) if (s.chain.kind === 'road') for (const end of [0, 1] as const) tops.set(key(s.ends[end]), s.z[end ? s.z.length - 1 : 0])
+  const landing = new Map<string, { s: Solved; end: 0 | 1 }>()
+  for (const s of solved) if (s.chain.kind === 'road') for (const end of [0, 1] as const) {
+    tops.set(key(s.ends[end]), s.z[end ? s.z.length - 1 : 0])
+    landing.set(key(s.ends[end]), { s, end })
+  }
   const found = solved.flatMap((s, k) => (s.chain.kind !== 'road' ? [] : ([0, 1] as const).flatMap(end => {
     if (!input.onGround.has(key(s.ends[end]))) return []
-    const road = followed(s.chain.points, end, roads)
+    // A little past where a road's heights end, it may still end at a deck.
+    const far = followed(s.chain.points, end, roads, APPROACH_REACH + MEETS_ON)
+    const road = far?.whole && tops.has(key(far.points[far.points.length - 1])) ? far : followed(s.chain.points, end, roads)
     return road ? [{ s, k, end, road }] : []
   })))
   const out: Approach[][] = solved.map(() => [])
@@ -1696,8 +2043,10 @@ async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground):
       const under = filled(road.points.map(p => ground.at(p)))
       if (!under) continue
       const meets = road.whole ? tops.get(key(road.points[road.points.length - 1])) ?? null : null
-      const room = junctionAhead(s.chain.points, end, lines) - JUNCTION_ROOM
-      const heights = approachHeights(s.z[end ? s.z.length - 1 : 0], under, along(road.points), { land: s.lands[end], meets, room: Math.max(0, room) || Infinity })
+      const known = (o: Solved, e: 0 | 1) => ({ land: o.lands[e], room: Math.max(0, junctionAhead(o.chain.points, e, lines) - JUNCTION_ROOM) || Infinity })
+      const next = meets === null ? undefined : landing.get(key(road.points[road.points.length - 1]))
+      const top = s.z[end ? s.z.length - 1 : 0]
+      const heights = next ? betweenDecks(top, meets!, under, along(road.points), known(s, end), known(next.s, next.end)) : approachHeights(top, under, along(road.points), known(s, end))
       if (!heights) continue
       const ways = road.ways.flatMap(w => (w.id === undefined ? [] : [w.id]))
       const same = [...ways].sort((a, b) => a - b).join()
@@ -1711,7 +2060,8 @@ async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground):
   return out
 }
 
-export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
+export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck[]> {
+  const input = await settlePiers(asked, ground)
   const solved = await settled(input, ground)
   const moved = solved.some(s => s.pins.some(p => p.surveyed)) ? await ranOut(input, solved, ground) : null
   // A scrap of footbridge meeting nothing at either end would stand alone in mid air.

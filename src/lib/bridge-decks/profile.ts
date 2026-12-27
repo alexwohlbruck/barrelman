@@ -23,6 +23,8 @@ export type Point = [number, number]
 export type Kind = 'road' | 'rail' | 'path'
 
 export type Way = {
+  /** A few metres of road between two bridges, not tagged as one: whether it is the bridge's is asked of the terrain. */
+  pier?: boolean
   id: number
   points: Point[]
   kind: Kind
@@ -31,6 +33,8 @@ export type Way = {
   untagged?: boolean
   /** Whether it is a span that opens for ships. */
   movable?: boolean
+  /** Whether it is a rack railway, which climbs steeper than a train. */
+  rack?: boolean
   /** Carriageway width in metres. */
   width: number
   /** The road it carries, by class and ref or name, so a junction carries the road on rather than a ramp that happens to run straighter. */
@@ -632,6 +636,38 @@ function walled(beyond: number[], end: number): Landing | null {
   return null
 }
 
+/**
+ * Terrain that loses a bridge can lose the ground at its end too, down to the
+ * river's surface or a shelf of its bank: `lift` to `most` metres under the
+ * road. The road is where the ground beyond first runs on for `over` metres no
+ * steeper than `level` and within `rough` metres of a line, having climbed there
+ * mostly (`share` of the way) by a bank as steep as LANDING.bank, which no
+ * street is. The end stands `low` metres over the lowest ground under the deck
+ * at most: higher, the terrain has its bank.
+ */
+export const LOST = { lift: 2.7, most: 12, over: 16, level: 0.08, rough: 0.4, share: 0.6, low: 3 }
+
+/** The road beyond an end whose ground the terrain has lost, past the bank it lies under and LOST.lift over a `shelf` found on the way; null where the ground climbs to none. */
+export function lostEnd(beyond: number[], end: number, shelf = end): Landing | null {
+  const z = [end, ...beyond]
+  const span = LOST.over / LANDING.step
+  let steep = 0
+  for (let a = 1; a + span < z.length; a++) {
+    const by = z[a] - z[a - 1]
+    if (Number.isNaN(by)) return null
+    if (by > LANDING.bank * LANDING.step) steep += by
+    const rise = z[a] - end
+    if (rise > LOST.most) return null
+    if (z[a] - shelf < LOST.lift || steep < LOST.share * rise) continue
+    const past = z.slice(a, a + span + 1)
+    const grade = (past[span] - past[0]) / LOST.over
+    if (!(Math.abs(grade) <= LOST.level) || past.some((v, i) => !(Math.abs(v - past[0] - grade * i * LANDING.step) <= LOST.rough))) continue
+    // Carried back to the end no higher than it stands: it often falls away from the bridge as an approach does.
+    return { height: z[a] - Math.min(WALL.grade, Math.max(0, grade)) * a * LANDING.step, run: a * LANDING.step, bank: false, far: true }
+  }
+  return null
+}
+
 /** Index of the last sample of the bank climbing from the end, each steeper than LANDING.bank; -1 where the ground does not climb so. */
 function climbed(beyond: number[], end: number): number {
   let top = -1
@@ -742,12 +778,13 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
  * and bends upward by at most `sag` (slope per metre), a railway less of both.
  * Heights are close to the medians lidar shows in thirteen cities. It rises
  * and falls once, and once more for every `per` metres, as decks do in lidar:
- * a change of `swell` metres or more counts. One over open water runs straight
- * between its needs, for the ground under it is the river's bed or its surface.
+ * a change of `swell` metres or more counts. One with more than the share `wet`
+ * of it over open water runs straight between its needs, for the ground under it
+ * is the river's bed or its surface.
  * Only where the straight line would stand over `much` metres too high: nearer
  * than that, either may be right.
  */
-export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6 }
+export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.02 }
 
 /** How often a line turns from climbing to falling or back, by at least `least` metres. */
 export function turns(z: number[], least: number): number {
@@ -953,7 +990,9 @@ function lifts(d: number[], short: number[], marks: number[]): number[] {
 /**
  * Deck height at every vertex. Each grounded end sits on the ground and an end
  * resting on another deck takes the height given; an end that is neither stays
- * a layer's clearance up. Between, the deck arches over the ground and what it
+ * a layer's clearance up, but for one on a `lid`, whose terrain is the deck; a
+ * track that is `single` one clearance whatever its layer. Between, the deck
+ * arches over the ground and what it
  * crosses (each held level for CURVE metres), and is held to MAX_GRADE from
  * each anchored end. A deck with `pins` (its nodes tagged `ele`, already
  * trusted) runs through them instead (see `pinned`), lifted where it would not
@@ -961,7 +1000,7 @@ function lifts(d: number[], short: number[], marks: number[]): number[] {
  * those pins show it overstated; a pin at an end is that end's height.
  */
 export function solve(
-  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; el?: boolean; kind?: Kind },
+  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; lid?: [boolean, boolean]; single?: boolean; el?: boolean; kind?: Kind },
   ground: number[],
   needs: Need[],
   resting: [number | null, number | null] = [null, null],
@@ -973,7 +1012,7 @@ export function solve(
   const { inner, ends } = pinControls(pins, total)
   const end = (i: 0 | 1, g: number) => {
     const rest = resting[i]
-    return ends[i] ?? (rest !== null ? Math.max(rest, g) : chain.grounded[i] ? g : g + LAYER_CLEARANCE * Math.max(1, chain.layer))
+    return ends[i] ?? (rest !== null ? Math.max(rest, g) : chain.grounded[i] || chain.lid?.[i] ? g : g + LAYER_CLEARANCE * (chain.single ? 1 : Math.max(1, chain.layer)))
   }
   const anchored = ([0, 1] as const).map(i => ends[i] !== null || chain.grounded[i] || resting[i] !== null)
   const [za, zb] = [end(0, ground[0]), end(1, ground[n - 1])]
@@ -988,8 +1027,9 @@ export function solve(
   lower[n - 1] = zb
   const heldEnds: [number | null, number | null] = [anchored[0] ? za : null, anchored[1] ? zb : null]
   if (!inner.length) {
-    // A recorded height already says how the deck runs, and over open water there is no ground to follow.
-    const drape = needs.some(n => n.exact || n.span) ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
+    // A recorded height already says how the deck runs, and over open water there is no ground to follow; a long viaduct that crosses a canal on its way still has its ground.
+    const wet = new Set(needs.filter(n => n.span).map(n => n.at)).size / n
+    const drape = needs.some(n => n.exact) || wet > DRAPE.wet ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
     return align(d, lower, heldEnds, chain.el, drape)
   }
   const base = pinned(d, inner, heldEnds)
@@ -1234,7 +1274,7 @@ const SPLIT_ALIKE = 0.82
 /** Nearest a held ramp may come to an end it lands on, in metres: the hold gives way rather than meet the ground too steeply. */
 const HOLD_CLEAR = 30
 
-type GoreDeck = { chain: Chain & { outline?: string | null }; z: number[]; on?: Array<{ deck: unknown; at: Point }>; grounded?: [boolean, boolean]; needs?: Need[]; g?: number[] }
+type GoreDeck = { chain: Chain & { outline?: string | null }; z: number[]; on?: Array<{ deck: unknown; at: Point }>; grounded?: [boolean, boolean]; needs?: Need[]; g?: number[]; pins?: Pin[] }
 
 /**
  * Pairs of road decks that split apart within one bridge: a ramp and the deck
@@ -1320,6 +1360,9 @@ export function holdGores(decks: GoreDeck[]) {
   }
 }
 
+/** Farthest a ramp is held off its survey, in metres. */
+const OFF_SURVEY = 0.3
+
 /** The heights a ramp would be held at against the deck it leaves, or null where the hold is not made. */
 function holdOf(decks: GoreDeck[], A: GoreDeck, B: GoreDeck, order: number[]): number[] | null {
   const d = along(A.chain.points)
@@ -1344,6 +1387,8 @@ function holdOf(decks: GoreDeck[], A: GoreDeck, B: GoreDeck, order: number[]): n
   }
   const moved = z.flatMap((v, i) => (Math.abs(v - A.z[i]) > 0.01 ? [d[i]] : []))
   if (!rejoined || !moved.length) return null
+  // A survey says where the ramp runs, level with the other or not.
+  if (A.pins?.some(pin => pin.surveyed && Math.abs(heightAt(d, z, pin.at) - pin.height) > OFF_SURVEY)) return null
   const [from, to] = [Math.min(...moved) - HOLD_CLEAR, Math.max(...moved) + HOLD_CLEAR]
   const farEnd = d[order[order.length - 1]]
   const short = A.needs?.some(need => heightAt(d, z, need.at) < Math.min(need.height, heightAt(d, A.z, need.at)) - 0.05)

@@ -65,14 +65,14 @@ const INSERT_BATCH = 500
 
 
 type Row = { id: string; kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
-  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; movable: boolean; coords: number[][] }
+  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; movable: boolean; rack: boolean; pier?: boolean; coords: number[][] }
 
 const bridgeWays = (sql: Sql) => sql`
   SELECT osm_id::text AS id, bridge_deck_class(tags) AS kind, bridge_deck_highway(tags) AS highway,
          COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') AS road, tags->>'layer' AS layer,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'oneway' AS oneway,
          COALESCE(tags->>'bridge:wikidata', tags->>'wikidata') AS wikidata, tags->>'ele' AS ele, tags->>'covered' AS covered,
-         tags->>'footway' AS footway, tags->>'bridge' = 'movable' OR tags ? 'bridge:movable' AS movable, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
+         tags->>'footway' AS footway, tags->>'bridge' = 'movable' OR tags ? 'bridge:movable' AS movable, COALESCE(tags->>'rack', 'no') <> 'no' AS rack, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
   FROM geo_places`
 // Which ways make decks is bridge_deck_class() in create-detail-views.sql,
 // which queue-bridge-decks.sql reads too.
@@ -99,7 +99,7 @@ function toWay(r: Row, pins: Map<string, number>): Way {
   const ele = taggedEle === null ? null : terrainHeight(taggedEle, middle[0], middle[1])
   return {
     id: Number(r.id), points: r.coords.map(([lng, lat]) => mercator(lng, lat)), kind, layer: Math.max(1, layer || 1), untagged: Number.isNaN(layer), width, road: r.road ?? undefined,
-    ...(vertices.length ? { pins: vertices } : {}), ...(ele !== null ? { ele } : {}), ...(r.footway === 'sidewalk' ? { sidewalk: true } : {}), ...(r.movable ? { movable: true } : {}),
+    ...(vertices.length ? { pins: vertices } : {}), ...(ele !== null ? { ele } : {}), ...(r.footway === 'sidewalk' ? { sidewalk: true } : {}), ...(r.movable ? { movable: true } : {}), ...(r.rack ? { rack: true } : {}), ...(r.pier ? { pier: true } : {}),
   }
 }
 
@@ -131,6 +131,25 @@ const untagged = (sql: Sql) => sql`
 const isGap = (sql: Sql) => sql`
   ${untagged(sql)} AND COALESCE(tags->>'layer', '0') = '0' AND bridge_deck_class(tags) = 'path'
   AND COALESCE(tags->>'footway', '') NOT IN ('sidewalk', 'crossing')`
+/** Longest piece of a road or its sidewalk between two of its bridges, with no street meeting it, that is the bridge's: over the piers of one that opens, mostly. */
+const PIER_MAX = 30
+const isPier = (sql: Sql) => sql`
+  ${untagged(sql)} AND ST_Length(geom::geography) < ${PIER_MAX} AND COALESCE(tags->>'layer', '0') !~ '^-' AND COALESCE(tags->>'embankment', 'no') = 'no'
+  AND (bridge_deck_class(tags) = 'road' OR tags->>'footway' = 'sidewalk')`
+/**
+ * Longest piece without a `bridge` that is one by the map's other word: on the layer of the bridges at both its ends, and with a
+ * `bridge:structure` or within a bridge's outline. Neither alone will do: a toll plaza keeps the structure of its bridge on the
+ * ground, and a motorway on a bank keeps the layer of the bridges it links.
+ */
+const MARKED_MAX = 300
+// The type is compared as an expression, so that no index on it is used: with a whole country in the table the
+// planner else reads all of its ways from that index, for each end of each bridge.
+const isMarked = (sql: Sql) => sql`
+  osm_type || '' = 'W' AND geom_type = 'line' AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'
+  AND GeometryType(geom) = 'LINESTRING' AND ST_Length(geom::geography) < ${MARKED_MAX}
+  AND COALESCE(tags->>'layer', '0') ~ '^[1-9]' AND COALESCE(tags->>'embankment', 'no') = 'no' AND bridge_deck_class(tags) IS NOT NULL
+  AND (tags ? 'bridge:structure' OR EXISTS (SELECT 1 FROM geo_places o WHERE o.geom_type = 'area' AND o.tags @> '{"man_made": "bridge"}'
+    AND o.geom && geo_places.geom AND ST_Covers(ST_Buffer(o.geom, 2e-5), geo_places.geom)))`
 /** One a landmark's survey names: it was measured as part of the bridge, whatever its tags leave out. */
 const isSurveyedGap = (sql: Sql) => sql`
   ${untagged(sql)} AND bridge_deck_class(tags) IS NOT NULL
@@ -172,6 +191,28 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
       WHERE g.road = o.road AND EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(f.far, 1e-7) AND ST_DWithin(b.geom, f.far, 1e-7)
         AND b.geom_type = 'line' AND ${isBridge(sql)} AND b.osm_id::text <> o.id
         AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = o.road)` : []
+    // So is a road in pieces with a few metres between them left untagged: each piece would come down to the river there.
+    // Where the terrain has a bank for it, buildDecks leaves it on the ground.
+    const piers = await sql<Row[]>`
+      SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      CROSS JOIN LATERAL (${bridgeWays(sql)}
+        WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isPier(sql)}) g
+      WHERE (SELECT count(*) FROM (VALUES (g.coords->0), (g.coords->-1)) AS e(c)
+        CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint((e.c->>0)::float8, (e.c->>1)::float8), 4326) AS p) q
+        WHERE EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(b.geom, q.p, 1e-7) AND b.geom_type = 'line' AND ${isBridge(sql)}
+            AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = g.road)
+          AND NOT EXISTS (SELECT 1 FROM geo_places x WHERE x.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(x.geom, q.p, 1e-7) AND x.geom_type = 'line' AND x.osm_type = 'W'
+            AND x.osm_id::text <> g.id AND bridge_deck_class(x.tags) IS NOT NULL AND COALESCE(x.tags->>'bridge', 'no') = 'no')) = 2`
+    gaps.push(...piers.map(r => ({ ...r, pier: true })))
+    // So is a piece the map marks as the bridge's without the tag, whatever its length: through an anchorage, as at the Golden Gate.
+    gaps.push(...await sql<Row[]>`
+      SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      CROSS JOIN LATERAL (${bridgeWays(sql)}
+        WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isMarked(sql)}) g
+      WHERE (SELECT count(*) FROM (VALUES (g.coords->0), (g.coords->-1)) AS e(c)
+        CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint((e.c->>0)::float8, (e.c->>1)::float8), 4326) AS p) q
+        WHERE EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(b.geom, q.p, 1e-7) AND b.geom_type = 'line' AND ${isBridge(sql)}
+            AND b.tags->>'layer' = g.layer AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = g.road)) = 2`)
     // So is a surveyed road or track with an untagged stretch between two bridges, which would else come down to the ground at each end of it.
     if (surveys) gaps.push(...await sql<Row[]>`
       SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
@@ -326,8 +367,14 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
     ORDER BY g.osm_type, g.osm_id, (d).path`
   const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
 
+  // The ends of roads mapped as tunnels, near the decks: a street that goes on into one is not the terrain straight on.
+  const mouthRows: Array<{ lng: number; lat: number }> = await sql`
+    SELECT DISTINCT ST_X(e) AS lng, ST_Y(e) AS lat FROM geo_places g, LATERAL (VALUES (ST_StartPoint(g.geom)), (ST_EndPoint(g.geom))) v(e)
+    WHERE g.geom_type = 'line' AND g.tags ? 'highway' AND g.geom && ${box} AND COALESCE(g.tags->>'tunnel', 'no') <> 'no' AND GeometryType(g.geom) = 'LINESTRING'`
+  const mouths = new Set(mouthRows.map(r => mercator(r.lng, r.lat).join(',')))
+
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping }
+  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
 }
 
 /**

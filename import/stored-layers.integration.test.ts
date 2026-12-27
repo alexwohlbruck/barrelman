@@ -34,6 +34,7 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   street_objects: 'VIEW',
   tall_structures: 'VIEW',
   substations: 'VIEW',
+  raceways: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -133,6 +134,17 @@ const features: Feature[] = [
   ring(-71.3, 42.39, 0.001, { leisure: 'track', sport: 'running;athletics', lanes: 'eight' }),
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
+
+  // Racing circuits on the equator, where 0.00001 is 1.1 m: a kart track whose
+  // two straights lie 5.6 m apart, one with room, closed by a bridge, and others.
+  path('20 0, 20.0006 0, 20.0006 0.00005, 20 0.00005', { highway: 'raceway', sport: 'karting', name: 'tight' }),
+  path('21 0, 21.001 0, 21.001 0.0005, 21 0.0005', { highway: 'raceway', sport: 'karting', name: 'short' }),
+  path('21 0.0005, 21 0', { highway: 'raceway', sport: 'karting', name: 'over', bridge: 'yes' }),
+  area(22, 0, 0.003, { highway: 'raceway', sport: 'karting', name: 'long' }),
+  area(23, 0, 0.01, { highway: 'raceway', sport: 'motor;karting', name: 'motor', surface: 'asphalt' }),
+  path('24 0, 24.01 0', { highway: 'raceway', sport: 'motor', name: 'tagged', width: '15.5 m', layer: '-1', oneway: '-1' }),
+  path('25 0, 25.01 0', { highway: 'raceway', name: 'below', tunnel: 'yes' }),
+  area(26, 0, 0.001, { highway: 'raceway', name: 'tarmac', area: 'yes' }),
 
   point(-73.95, 40.7, { amenity: 'bench' }),
   point(2.3, 48.87, { highway: 'street_lamp', direction: '90' }),
@@ -330,6 +342,22 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('racing circuits are as wide as their sport and their room', async () => {
+    const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, ST_AsText(l.geom) AS wkt
+      FROM raceways_live l JOIN geo_places p USING (id)`
+    const all = Object.fromEntries(rows.map(r => [r.name, r]))
+    expect(Object.keys(all).sort()).toEqual(['long', 'motor', 'over', 'short', 'tagged', 'tarmac', 'tight'])
+    expect(all.tight).toMatchObject({ kind: 'line', sport: 'karting', width: 4.5, bridge: false, layer: 0 })
+    // Its bridge is a part of it.
+    expect(all.short.width).toBe(5)
+    expect(all.over).toMatchObject({ width: 5, bridge: true, layer: 1 })
+    expect(all.long).toMatchObject({ kind: 'line', width: 8 })
+    expect(all.long.wkt).toStartWith('LINESTRING')
+    expect(all.motor).toMatchObject({ sport: 'motor', width: 11 })
+    expect(all.tagged).toMatchObject({ width: 15.5, layer: -1, wkt: 'LINESTRING(24.01 0,24 0)' })
+    expect(all.tarmac).toMatchObject({ kind: 'area', width: null })
+  })
 
   test('airfields are laid out from their thresholds', async () => {
     const rows = await sql`SELECT kind, ref, surface, round(width::numeric)::int AS width, hold, a_ref, b_ref, a_lat, b_lat,

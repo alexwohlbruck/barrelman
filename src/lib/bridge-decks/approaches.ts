@@ -35,6 +35,8 @@ const ON = 0.05
 const DOWN = { grade: 0.07, steepest: 0.1 }
 /** Metres past where it reaches the ground that it bends into the ground's own line over. */
 const EASE = 15
+/** Longest hollow at a deck's end that the road is only carried over, in metres: a longer one it comes down through. */
+const HOLLOW = 24
 /** Longest road between the ends of two decks that is taken to run straight from one to the other, in metres. */
 const BETWEEN = 90
 
@@ -95,6 +97,32 @@ export function followed(points: Point[], end: 0 | 1, ways: OnwardWay[], reach =
 }
 
 /**
+ * Heights of the road from a deck's end at `top` to another's at `meets`:
+ * straight where they are near, else down from the one and up to the other as
+ * each road comes down by itself, the higher of both. A row that ends short of
+ * the other's is left as it is, the ground being the road's between them.
+ */
+export function betweenDecks(top: number, meets: number, ground: number[], d: number[], from: From = {}, back: From = {}): number[] | null {
+  const n = ground.length
+  const total = d[n - 1]
+  if (total <= BETWEEN) return approachHeights(top, ground, d, { meets })
+  const down = approachHeights(top, ground, d, from)
+  const up = approachHeights(meets, [...ground].reverse(), d.map(s => total - s).reverse(), back)
+  if (!down || !up || down.length + up.length <= n) return down
+  up.reverse()
+  const g = steady(ground, d)
+  const at = (z: number[], i: number) => z[i] ?? -Infinity
+  const line = d.map((_, i) => Math.max(at(down, i), at(up, i - (n - up.length)), g[i]))
+  // Coming down from both it is on the ground nowhere: one structure, or one lost bank, from deck to deck.
+  const straight = d.map(s => top + ((meets - top) * s) / total)
+  const over = (z: number[]) => z.every((v, i) => i === 0 || i === n - 1 || v - ground[i] > OVER)
+  return [top, ...(over(line) && over(straight) ? straight : line).slice(1, -1), meets]
+}
+
+/** What is known of a road coming down from a deck: where it lands, and the metres to the next junction. */
+export type From = { land?: Pick<Landing, 'height' | 'run'> | null; room?: number }
+
+/**
  * Heights of the road from a deck's end at `top` over `ground`, read `d`
  * metres from that end: straight to where it is known to land, or to the
  * deck it ends at (`meets`); else down to the ground, by `room` metres where a
@@ -112,14 +140,19 @@ export function approachHeights(top: number, ground: number[], d: number[], { la
   } else if (land && land.run <= total) {
     const at = Math.min(n - 1, Math.round(land.run / EVERY))
     const off = land.height - g[at]
-    line = d.map((s, i) => (i <= at ? top + ((land.height - top) * s) / land.run : Math.max(g[i], g[i] + off * (1 - (s - land.run) / (2 * EASE)))))
+    line = d.map((s, i) => (i <= at ? top + ((land.height - top) * s) / land.run : Math.max(g[i], g[i] + off * Math.max(0, 1 - (s - land.run) / (2 * EASE)))))
   } else {
     const grade = Math.min(DOWN.steepest, Math.max(DOWN.grade, (top - g[Math.min(n - 1, Math.floor(room / EVERY))]) / Math.max(room, EVERY)))
     line = d.map((s, i) => Math.max(g[i], top - grade * s))
   }
-  if (!line.some((z, i) => i > 0 && z - g[i] > OVER)) return null
+  // The terrain as it is, not steadied: a hollow of a few metres right at the deck's end is what the road needs its heights for, as is the end alone.
+  let hollow = 0
+  while (hollow < n && line[hollow] - ground[hollow] > OVER) hollow++
+  const over = line.some((z, i) => i > hollow && z - g[i] > OVER) || hollow * EVERY > HOLLOW
+  if (!hollow && !over) return null
   if (meets != null && total <= BETWEEN) return line
   const eased = smooth(line, d, g.map((z, i) => (i ? z : -Infinity)))
-  const last = eased.reduce((k, z, i) => (z - g[i] > ON ? i : k), 0)
+  // Over the hollow alone it ends just past it, not where the ground is last a little uneven.
+  const last = over ? eased.reduce((k, z, i) => (z - g[i] > ON || i < hollow ? i : k), 0) : hollow - 1
   return eased.slice(0, Math.min(n, last + 1 + EASE / EVERY))
 }
