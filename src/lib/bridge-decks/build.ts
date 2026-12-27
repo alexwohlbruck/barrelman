@@ -1605,10 +1605,10 @@ function onRaised(s: Solved, end: 0 | 1, solved: Solved[]): number | null {
 /** Where the ground beside a road past its bridge is read, in metres out from the end and to each side, and how far it falls there from fill the terrain has. */
 const BESIDE = { out: 15, to: [15, 22, 30, 40], falls: 3 }
 
-/** The ends on an embankment that the terrain has: the ground falls away from it to both sides. The bridge starts on it, and need not be lifted onto fill that is missing. */
-async function onOwnFill(solved: Solved[], input: DeckInput, ground: Ground): Promise<Set<string>> {
+/** The ends on fill that the terrain has: the ground falls away from it to both sides. The bridge starts on it, and need not be lifted onto fill that is missing. */
+async function onOwnFill(solved: Solved[], ground: Ground): Promise<Set<string>> {
   const ends = solved.flatMap(s => ([0, 1] as const).flatMap(i => {
-    if (!s.grounded[i] || !input.raised?.has(key(s.ends[i]))) return []
+    if (!s.grounded[i]) return []
     const last = s.chain.points.length - 1
     const [p, q] = [s.chain.points[i ? last : 0], s.chain.points[i ? Math.max(0, last - 3) : Math.min(last, 3)]]
     const long = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1
@@ -1870,12 +1870,13 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
     s.held = ([0, 1] as const).map(i => held[i] ?? s.held?.[i] ?? null) as [number | null, number | null]
     s.grounded = s.grounded.map((g, i) => g && held[i] === null) as [boolean, boolean]
   }
-  const ownFill = await onOwnFill(solved, input, ground)
+  const ownFill = await onOwnFill(solved, ground)
   for (const [k, s] of solved.entries())
     hold(s, ([0, 1] as const).map(i => {
       if (!s.grounded[i]) return null
       const landed = s.lands[i]?.height ?? -Infinity
-      if (input.raised?.has(key(s.ends[i])) && !ownFill.has(key(s.ends[i]))) return Math.max(s.g[i ? s.g.length - 1 : 0], reaching(s, i), landed)
+      if (ownFill.has(key(s.ends[i]))) return null
+      if (input.raised?.has(key(s.ends[i]))) return Math.max(s.g[i ? s.g.length - 1 : 0], reaching(s, i), landed)
       const fill = fills[k][i]
       return fill === null ? null : Math.max(fill, landed)
     }) as [number | null, number | null])
