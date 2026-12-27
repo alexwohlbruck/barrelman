@@ -1067,15 +1067,15 @@ function onDeck(chain: Chain, p: Point): boolean {
 /** Metres over which an eased end is brought back onto the road it lands on. */
 const SETTLE_RUN = 30
 
-/** Least climb between a deck's two ends that is a slope, in metres, and how far the ground under it may lie from an even one, on average, as a share of that climb. */
-const HILL = { climb: 3, off: 0.2 }
+/** Least climb between a road deck's two ends that is a hill, in metres, the steepest a street climbs one, and how far the ground under it may lie from an even slope, on average, as a share of the climb. */
+const HILL = { climb: 3, grade: 0.15, off: 0.2 }
 
-/** Whether the ground climbs with the deck from one end to the other, as under a street or an incline up a hill: its ends stand where the terrain has them. Ground lost at one end lies flat, and steps up to the other. */
+/** Whether the ground climbs with a road's deck from one end to the other as a street up a hill does: its ends stand where the terrain has them. Ground lost at one end lies flat, or steps up to the other steeper than a street. */
 function onHill(chain: Chain, ground: number[]): boolean {
   const d = along(chain.points)
   const [last, total] = [ground.length - 1, d[d.length - 1]]
   const climb = ground[last] - ground[0]
-  return Math.abs(climb) > HILL.climb && ground.reduce((sum, g, i) => sum + Math.abs(g - ground[0] - (climb * d[i]) / total), 0) / ground.length < HILL.off * Math.abs(climb)
+  return Math.abs(climb) > HILL.climb && Math.abs(climb) <= HILL.grade * total && ground.reduce((sum, g, i) => sum + Math.abs(g - ground[0] - (climb * d[i]) / total), 0) / ground.length < HILL.off * Math.abs(climb)
 }
 
 /** How far from an end's road the deck's other end, or that of a deck beside it, may stand and still bear it out, and at most, in metres. */
@@ -1135,14 +1135,14 @@ const TRACK = { grade: 0.04, slack: 1, near: 5, beside: 8, along: 0.98 }
  * into, and says nothing of the track: that end stands level with the other.
  * So corrected, a track still lower than the next one of its bridge is raised to it.
  */
-function railEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, lands: Array<[Landing | null, Landing | null]>, held: (k: number) => boolean) {
+function railEnds(shaped: Chain[], racks: Set<number>, ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, lands: Array<[Landing | null, Landing | null]>, held: (k: number) => boolean) {
   const stood = (k: number) => ([0, 1] as const).map(i => lands[k][i]?.height ?? ground[k]![i ? ground[k]!.length - 1 : 0])
   const put = (k: number, end: 0 | 1, height: number) => (lands[k][end] = { height, run: 0, bank: false })
-  const tracks = shaped.flatMap((c, k) => (TRAIN.test(c.road ?? '') && c.kind === 'rail' && ground[k] && grounded[k][0] && grounded[k][1] && !held(k) ? [k] : []))
+  const tracks = shaped.flatMap((c, k) => (TRAIN.test(c.road ?? '') && c.kind === 'rail' && ground[k] && grounded[k][0] && grounded[k][1] && !held(k) && !c.ways.some(w => racks.has(w)) ? [k] : []))
   const steep = tracks.filter(k => {
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
-    if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack || onHill(shaped[k], ground[k]!)) return false
+    if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
     // A high end on its own terrain or bank is known, and the low one's ground is not the track's; one put on a bank found farther on is a guess, and gives way.
     const low = a < b ? 0 : 1
     const high = (1 - low) as 0 | 1
@@ -1187,7 +1187,7 @@ function tooSteep(chain: Chain, ground: number[], heights: Array<number | undefi
 }
 
 /** Ground under each deck, and the road each grounded end lands on, loaded a few decks at a time and nearby decks together. */
-async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks, mouths?: Set<string>) {
+async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks, racks: Set<number>, mouths?: Set<string>) {
   const out: Array<number[] | null> = shaped.map(() => null)
   const lands: Array<[Landing | null, Landing | null]> = shaped.map(() => [null, null])
   const roads: Array<[number[], number[]]> = shaped.map(() => [[], []])
@@ -1241,7 +1241,7 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
   for (const [k, g] of out.entries())
     if (g && !moved.has(k) && grounded[k][0] && grounded[k][1] && tooSteep(shaped[k], g, lands[k].map(l => l?.height)))
       lands[k] = lands[k].map(l => (l?.far ? null : l)) as [Landing | null, Landing | null]
-  railEnds(shaped, out, grounded, lands, k => !!shaped[k].pins?.length || shaped[k].ways.some(w => marks.has(w)))
+  railEnds(shaped, racks, out, grounded, lands, k => !!shaped[k].pins?.length || shaped[k].ways.some(w => marks.has(w)))
   const links = shaped.flatMap((chain, k) => (out[k] ? [{ chain, ground: out[k], grounded: grounded[k], lands: lands[k], lost: lost[k] }] : []))
   for (const k of shaped.keys())
     lands[k] = lands[k].map((l, end) => (l?.far && linkedDown(shaped[k], end, l.height, links) ? null : l)) as [Landing | null, Landing | null]
@@ -1807,7 +1807,7 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   const onward = input.crossed.filter(c => c.kind === 'road' || c.kind === 'path').map(c => c.points)
   await crossedLevels(shaped, decks.map(c => new Set(c.points.map(key))), input, ground)
   const marks = marksOf(surveyedWays)
-  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks, input.mouths)
+  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks, new Set(input.ways.filter(w => w.rack).map(w => w.id)), input.mouths)
 
   for (const [k, lid] of lidEnds(shaped, under, input).entries()) if (lid.some(Boolean)) shaped[k].lid = lid
   // Nor is it single where the terrain has the sea or a tidal river at an end, which are mapped by their coast alone.

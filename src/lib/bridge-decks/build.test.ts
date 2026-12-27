@@ -325,8 +325,8 @@ describe('buildDecks', () => {
     it('keep a funicular on its hill, and a street with a former railway in it', async () => {
       // 25 m up over 40 m, the ground climbing with it but for a dip where it bridges a road.
       const hill = { async load() {}, at: ([x]: Point) => { const s = Math.min(1, Math.max(0, (x - east(0)[0]) / (east(40)[0] - east(0)[0]))); return 230 + 25 * s - (s > 0.3 && s < 0.5 ? 6 : 0) } }
-      for (const road of ['funicular/Incline', 'primary/Hill Street', 'rail/Rack Railway']) {
-        const [deck] = await buildDecks(input({ ways: [track(1, 0, { road })], onGround: landed(0) }), hill)
+      for (const over of [{ road: 'funicular/Incline' }, { road: 'primary/Hill Street' }, { road: 'rail/Cog Railway', rack: true }]) {
+        const [deck] = await buildDecks(input({ ways: [track(1, 0, over)], onGround: landed(0) }), hill)
         expect(ends(deck)[0]).toBeCloseTo(230, 0)
         expect(ends(deck)[1]).toBeCloseTo(255, 0)
       }

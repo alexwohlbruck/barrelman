@@ -33,6 +33,8 @@ export type Way = {
   untagged?: boolean
   /** Whether it is a span that opens for ships. */
   movable?: boolean
+  /** Whether it is a rack railway, which climbs steeper than a train. */
+  rack?: boolean
   /** Carriageway width in metres. */
   width: number
   /** The road it carries, by class and ref or name, so a junction carries the road on rather than a ramp that happens to run straighter. */
