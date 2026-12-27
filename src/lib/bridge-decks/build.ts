@@ -286,8 +286,8 @@ function needs(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckInput, 
   const out = [...fixedNeeds(s, input, bases)]
   for (const lower of below) {
     if (!meet(own, box(lower.chain.points))) continue
-    // No railway is bent over a walkway whose own height is a guess: its line says more.
-    if (s.chain.kind === 'rail' && floating(lower)) continue
+    // No railway is bent over a passage carried by walkways alone, whose height is a guess: its line says more.
+    if (s.chain.kind === 'rail' && hanging(lower)) continue
     // A lower deck resting on this one forks off it at its own level: it is not cleared near where it rests.
     const total = lower.d[lower.d.length - 1]
     const rests = lower.on.filter(r => r.deck === s).map(r => (r.at === lower.chain.points[0] ? 0 : total))
@@ -1296,23 +1296,30 @@ function joint(s: Solved, end: 0 | 1, on: Solved): number | null {
   return zs + ((zOn - zs) * ds) / (ds + dOn)
 }
 
+/** Whether a deck's height is told by more than its layers and the walkways it meets. A roadway's sidewalk stands as high as the roadway. */
+const known = (s: Solved) => s.chain.kind !== 'path' || s.pins.length > 0 || !!sidewalks.get(s.chain)?.some(Boolean)
+const free = (s: Solved, end: number) => !s.grounded[end] && s.held?.[end] == null && !s.chain.lid?.[end]
+const restAt = (s: Solved, end: number) => s.on.find(r => r.at === s.chain.points[end ? s.chain.points.length - 1 : 0])?.deck
+
+/** A walkway carried by other walkways alone, as a station's passages between its flights of steps are: neither end lands, is held or meets a roadway's deck. */
+function hanging(s: Solved): boolean {
+  if (known(s) || s.hung || s.needs.some(n => n.exact)) return false
+  return [0, 1].every(end => {
+    const on = restAt(s, end)
+    return free(s, end) && (!on || !known(on))
+  })
+}
+
 /**
- * A walkway whose height nothing tells: neither end lands or is held, and each
- * meets nothing, or only the free end of another walkway, as a passage between
- * two flights of steps does. Each then rests on the other's guess, a
- * LAYER_CLEARANCE per layer of the steps.
+ * One whose height nothing tells: each end meets nothing, or only the free end
+ * of the next, as a passage between two flights of steps does. Each then rests
+ * on the other's guess, a LAYER_CLEARANCE per layer of the steps.
  */
 function floating(s: Solved): boolean {
-  // A roadway's sidewalk stands as high as the roadway.
-  const known = (o: Solved) => o.chain.kind !== 'path' || o.pins.length > 0 || !!sidewalks.get(o.chain)?.some(Boolean)
-  if (known(s) || s.hung || s.needs.some(n => n.exact)) return false
-  const free = (o: Solved, end: number) => !o.grounded[end] && o.held?.[end] == null && !o.chain.lid?.[end]
-  return ([0, 1] as const).every(end => {
-    if (!free(s, end)) return false
-    const on = s.on.find(r => r.at === s.chain.points[end ? s.chain.points.length - 1 : 0])?.deck
-    if (!on) return true
-    const other = on.ends.findIndex(p => key(p) === key(s.ends[end]))
-    return !known(on) && other >= 0 && free(on, other)
+  return hanging(s) && [0, 1].every(end => {
+    const on = restAt(s, end)
+    const other = on ? on.ends.findIndex(p => key(p) === key(s.ends[end])) : -1
+    return !on || (other >= 0 && free(on, other))
   })
 }
 

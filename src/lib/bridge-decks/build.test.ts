@@ -364,6 +364,14 @@ describe('buildDecks', () => {
       expect(under(1)).toBeCloseTo(alone, 1)
     })
 
+    it('does not lift it either where it hangs between steps up from the street', async () => {
+      const alone = (await build([line]))(1)
+      // Each flight lands at its foot; the passage meets the head of one, and the other partway.
+      const ways = [line, passage, walk(3, [east(-12, -9), east(0, -9)], 2, 'steps/'), walk(4, [east(-12, 9), east(0, 9), east(12, 9)], 2, 'steps/')]
+      const decks = await buildDecks(input({ ways, crossed, onGround: new Set([key(east(-12, -9)), key(east(-12, 9)), key(east(12, 9))]) }), ground(180))
+      expect(Math.max(...decks.find(d => d.ways.includes(1))!.heights) - 180).toBeCloseTo(alone, 1)
+    })
+
     it('runs over the line where its steps on both sides do', async () => {
       const alone = (await build([line]))(1)
       const over = await build([line, passage, ...steps(3)])
