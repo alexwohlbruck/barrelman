@@ -142,8 +142,10 @@ const isPier = (sql: Sql) => sql`
  * ground, and a motorway on a bank keeps the layer of the bridges it links.
  */
 const MARKED_MAX = 300
+// The type is compared as an expression, so that no index on it is used: with a whole country in the table the
+// planner else reads all of its ways from that index, for each end of each bridge.
 const isMarked = (sql: Sql) => sql`
-  osm_type = 'W' AND geom_type = 'line' AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'
+  osm_type || '' = 'W' AND geom_type = 'line' AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'
   AND GeometryType(geom) = 'LINESTRING' AND ST_Length(geom::geography) < ${MARKED_MAX}
   AND COALESCE(tags->>'layer', '0') ~ '^[1-9]' AND COALESCE(tags->>'embankment', 'no') = 'no' AND bridge_deck_class(tags) IS NOT NULL
   AND (tags ? 'bridge:structure' OR EXISTS (SELECT 1 FROM geo_places o WHERE o.geom_type = 'area' AND o.tags @> '{"man_made": "bridge"}'
