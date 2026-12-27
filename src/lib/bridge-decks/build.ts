@@ -7,7 +7,7 @@
  * and can be repeated whenever the map changes. Where OSM gives a deck's
  * height outright, on its nodes' `ele`, the deck is pinned to it.
  */
-import { approachHeights, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
+import { APPROACH_REACH, approachHeights, betweenDecks, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
 import {
   absorbPaths,
   absorbTracks,
@@ -1777,15 +1777,24 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
   return new Map(solved.map(s => [s, without.get(same(s)) ?? null] as const).filter(([s, before]) => !before || s.z.some((v, i) => Math.abs(v - before[i]) > 0.05)))
 }
 
+/** Metres past APPROACH_REACH within which a road is still seen to end at another deck. */
+const MEETS_ON = 30
+
 /** The road on from each deck's ends that stand over the terrain; a road between two decks once, with the first. */
 async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground): Promise<Approach[][]> {
   const roads = input.crossed.filter(c => c.kind === 'road')
   const lines = roads.map(r => r.points)
   const tops = new Map<string, number>()
-  for (const s of solved) if (s.chain.kind === 'road') for (const end of [0, 1] as const) tops.set(key(s.ends[end]), s.z[end ? s.z.length - 1 : 0])
+  const landing = new Map<string, { s: Solved; end: 0 | 1 }>()
+  for (const s of solved) if (s.chain.kind === 'road') for (const end of [0, 1] as const) {
+    tops.set(key(s.ends[end]), s.z[end ? s.z.length - 1 : 0])
+    landing.set(key(s.ends[end]), { s, end })
+  }
   const found = solved.flatMap((s, k) => (s.chain.kind !== 'road' ? [] : ([0, 1] as const).flatMap(end => {
     if (!input.onGround.has(key(s.ends[end]))) return []
-    const road = followed(s.chain.points, end, roads)
+    // A little past where a road's heights end, it may still end at a deck.
+    const far = followed(s.chain.points, end, roads, APPROACH_REACH + MEETS_ON)
+    const road = far?.whole && tops.has(key(far.points[far.points.length - 1])) ? far : followed(s.chain.points, end, roads)
     return road ? [{ s, k, end, road }] : []
   })))
   const out: Approach[][] = solved.map(() => [])
@@ -1797,8 +1806,10 @@ async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground):
       const under = filled(road.points.map(p => ground.at(p)))
       if (!under) continue
       const meets = road.whole ? tops.get(key(road.points[road.points.length - 1])) ?? null : null
-      const room = junctionAhead(s.chain.points, end, lines) - JUNCTION_ROOM
-      const heights = approachHeights(s.z[end ? s.z.length - 1 : 0], under, along(road.points), { land: s.lands[end], meets, room: Math.max(0, room) || Infinity })
+      const known = (o: Solved, e: 0 | 1) => ({ land: o.lands[e], room: Math.max(0, junctionAhead(o.chain.points, e, lines) - JUNCTION_ROOM) || Infinity })
+      const next = meets === null ? undefined : landing.get(key(road.points[road.points.length - 1]))
+      const top = s.z[end ? s.z.length - 1 : 0]
+      const heights = next ? betweenDecks(top, meets!, under, along(road.points), known(s, end), known(next.s, next.end)) : approachHeights(top, under, along(road.points), known(s, end))
       if (!heights) continue
       const ways = road.ways.flatMap(w => (w.id === undefined ? [] : [w.id]))
       const same = [...ways].sort((a, b) => a - b).join()
