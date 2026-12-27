@@ -201,6 +201,14 @@ const features: Feature[] = [
   point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
   point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
 
+  area(-104.1, 32.4, 0.0001, { amenity: 'fountain', fountain: 'splash_pad', lit: 'yes', height: '2 m', material: 'granite' }),
+  point(-104.09995, 32.40005, { amenity: 'fountain', fountain: 'nozzle' }),
+  point(-104.2, 32.4, { amenity: 'fountain', lit: 'no' }),
+  area(-104.25, 32.4, 0.0003, { amenity: 'fountain', level: '1' }),
+  area(-104.2499, 32.4001, 0.0001, { amenity: 'fountain', level: '2' }),
+  area(-104.3, 32.4, 0.0001, { amenity: 'fountain', fountain: 'drinking' }),
+  area(-104.4, 32.4, 0.0001, { amenity: 'fountain', building: 'yes' }),
+
   { type: 'W', wkt: 'LINESTRING(-102.81 32.4001, -102.79 32.4001)', tags: { highway: 'secondary' } },
   point(-102.8, 32.4, { highway: 'bus_stop', shelter: 'yes', direction: 'W' }),
   point(-102.80005, 32.4, { highway: 'bus_stop', shelter: 'yes' }),
@@ -468,6 +476,23 @@ run('stored tile layers', () => {
       // The pitch is north of them. The others have nothing to look at.
       row('bleachers', { direction: 0, width: 28, depth: 3 }),
     ])
+  })
+
+  test('fountains mapped as an area come as a point with their outline', async () => {
+    const rows = await sql`SELECT kind, outline, part, tier, fountain, lit, height, material
+      FROM street_furniture_live WHERE kind LIKE 'fountain%' AND ST_X(centroid) BETWEEN -105 AND -104 ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ kind, outline: null, part: null, tier: null, fountain: null, lit: null, height: null, material: null, ...more })
+    expect(rows.map(r => ({ ...r, outline: r.outline && r.outline.split(' ').length }))).toEqual([
+      row('fountain_basin', { outline: 4, fountain: 'splash_pad', lit: 'yes', height: 2, material: 'granite' }),
+      row('fountain_jet', { part: 'yes', fountain: 'nozzle' }),
+      row('fountain', { lit: 'no' }),
+      row('fountain_basin', { outline: 4, part: 'holds' }),
+      row('fountain_basin', { outline: 4, tier: 2 }),
+    ])
+    // 0.0001 degrees are 9.4 m east and 11.1 m north there.
+    const corners = rows[0].outline.split(' ').map((c: string) => c.split(',').map(Number))
+    expect(corners.every(([x, y]: number[]) => Math.abs(Math.abs(x) - 47) <= 1 && Math.abs(Math.abs(y) - 56) <= 1)).toBe(true)
   })
 
   test('tall_structures leave out buildings and lamp posts', async () => {

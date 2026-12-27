@@ -65,6 +65,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_furniture_centroid_idx
          OR tags->>'barrier' = 'bollard'
          OR tags->>'advertising' = 'billboard');
 
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_fountain_areas_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type = 'area' AND tags->>'amenity' = 'fountain';
+
 -- The ways street_furniture turns each object to face. Its nearest-neighbour
 -- search otherwise walks the full geom index past every building and landuse
 -- polygon around a bench before it reaches a road.

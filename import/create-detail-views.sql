@@ -349,6 +349,18 @@ WHERE geom_type = 'area'
   AND tags ?| array['leaf_type', 'wood', 'genus', 'species', 'taxon'];
 SELECT ensure_stored_layer('woods', 'v2');
 
+-- Metres from a tag: `30'` is feet, and `3,5` has a decimal comma.
+CREATE OR REPLACE FUNCTION osm_metres(value text) RETURNS real
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN value IS NULL THEN NULL
+    WHEN value ~ '^\s*~?\s*[0-9]{1,5}([.,][0-9]{1,6})?\s*(''|′|’|ft|feet|foot)' THEN
+      0.3048 * (replace(substring(value from '([0-9]+(?:[.,][0-9]+)?)'), ',', '.')::numeric
+        + COALESCE(substring(value from '(?:''|′|’)\s*([0-9]{1,2}(?:\.[0-9]{1,4})?)')::numeric, 0) / 12)
+    ELSE replace(substring(value from '^\s*~?\s*([0-9]{1,5}(?:[.,][0-9]{1,6})?)'), ',', '.')::numeric
+  END::real
+$$;
+
 -- ─── Street furniture ────────────────────────────────────────────────────────
 --
 -- One point per object, with the model to draw (`kind`) and the compass bearing
@@ -376,6 +388,16 @@ SELECT ensure_stored_layer('woods', 'v2');
 -- `fountain_jet`, a plume rather than a basin; few carry the tag. A fountain's
 -- own basin mapped as an area doesn't count. A drinking fountain mapped as
 -- amenity=fountain is `drinking_water`.
+--
+-- A fountain mapped as an area is a `fountain_basin`, a point at its middle that
+-- carries its `outline`: corners as decimetres east and north of that point, as
+-- "x,y x,y ...", without the first one again. Tiles would cut the area itself.
+-- A point within such an area has `part` = `yes`, for a client that draws the
+-- area. An area has `part` = `holds` if others lie in it, as the tiers and small
+-- basins of large fountains do: the jets are theirs.
+-- `tier` is the `level` of one that lies in another, over which it is raised;
+-- elsewhere a level is the floor of a building.
+-- `fountain`, `lit`, `height` and `material` are its tags, for all fountains.
 DROP VIEW IF EXISTS street_furniture_live;
 CREATE VIEW street_furniture_live AS
 WITH furniture AS MATERIALIZED (
@@ -392,7 +414,8 @@ WITH furniture AS MATERIALIZED (
            ELSE tags->>'amenity'
          END as kind,
          NULLIF(tags->>'direction', '') as direction,
-         COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle
+         COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle,
+         CASE WHEN tags->>'amenity' = 'fountain' THEN tags END as fountain
   FROM geo_places
   WHERE (geom_type = 'point' OR (tags->>'amenity' = 'bench'
            AND (geom_type = 'area' OR GeometryType(geom) = 'LINESTRING')))
@@ -451,7 +474,18 @@ SELECT f.fid, f.id, f.centroid,
          WHEN f.along IS NULL THEN COALESCE(beside.bearing, nearest.bearing)
          WHEN cos(radians(COALESCE(beside.bearing, nearest.bearing, 0) - f.along - 90)) >= 0 THEN f.along + 90
          ELSE f.along + 270
-       END)::int + 360) % 360)::text, '') as direction
+       END)::int + 360) % 360)::text, '') as direction,
+       NULL::text as outline,
+       CASE WHEN f.fountain IS NOT NULL AND EXISTS (
+              SELECT 1 FROM geo_places w
+              WHERE w.geom_type = 'area' AND w.tags->>'amenity' = 'fountain'
+                AND w.geom && f.centroid AND ST_Contains(w.geom, f.centroid))
+            THEN 'yes' END as part,
+       NULL::int as tier,
+       f.fountain->>'fountain' as fountain,
+       f.fountain->>'lit' as lit,
+       osm_metres(f.fountain->>'height') as height,
+       f.fountain->>'material' as material
 FROM facing f
 LEFT JOIN LATERAL (
   SELECT degrees(ST_Azimuth(m.p, m.closest)) + CASE WHEN c.front THEN 0 ELSE 180 END as bearing
@@ -516,8 +550,46 @@ LEFT JOIN LATERAL (
   WHERE m.dist <= CASE WHEN f.faces = 'road' AND r.carriageway THEN f.reach ELSE 14 END
   ORDER BY (f.faces = 'road' AND NOT r.carriageway), m.dist
   LIMIT 1
-) nearest ON true;
-SELECT ensure_stored_layer('street_furniture', 'v5');
+) nearest ON true
+UNION ALL
+SELECT (a.osm_id * 4 + CASE a.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), a.id, a.centroid,
+       'fountain_basin', '', o.outline,
+       CASE WHEN EXISTS (
+              SELECT 1 FROM geo_places i
+              WHERE i.geom_type = 'area' AND i.tags->>'amenity' = 'fountain'
+                AND (i.osm_type, i.osm_id) <> (a.osm_type, a.osm_id) AND i.geom && a.geom
+                AND i.area_m2 BETWEEN 1 AND 0.9 * a.area_m2
+                AND ST_Contains(a.geom, ST_PointOnSurface(i.geom)))
+            THEN 'holds' END,
+       CASE WHEN a.tags->>'level' ~ '^[1-6]$' AND EXISTS (
+              SELECT 1 FROM geo_places w
+              WHERE w.geom_type = 'area' AND w.tags->>'amenity' = 'fountain'
+                AND w.geom && a.geom AND w.area_m2 > a.area_m2 / 0.9
+                AND ST_Contains(w.geom, ST_PointOnSurface(a.geom)))
+            THEN (a.tags->>'level')::int END,
+       a.tags->>'fountain', a.tags->>'lit', osm_metres(a.tags->>'height'), a.tags->>'material'
+FROM geo_places a
+CROSS JOIN LATERAL (SELECT cos(radians(ST_Y(a.centroid))) as k, ST_Transform(a.centroid, 3857) as c) m
+CROSS JOIN LATERAL (
+  SELECT string_agg(round((ST_X(d.geom) - ST_X(m.c)) * m.k * 10)::int || ',' || round((ST_Y(d.geom) - ST_Y(m.c)) * m.k * 10)::int,
+                    ' ' ORDER BY d.path[1]) as outline
+  FROM (
+    SELECT ST_ExteriorRing(ST_SimplifyPreserveTopology(p.geom, 0.15 / m.k)) as ring
+    FROM ST_Dump(ST_Transform(a.geom, 3857)) p
+    ORDER BY ST_Area(p.geom) DESC
+    LIMIT 1
+  ) r
+  CROSS JOIN LATERAL ST_DumpPoints(r.ring) d
+  -- A ring ends where it starts.
+  WHERE d.path[1] < ST_NPoints(r.ring)
+) o
+WHERE a.geom_type = 'area' AND a.tags->>'amenity' = 'fountain'
+  AND COALESCE(a.tags->>'fountain', '') NOT IN ('drinking', 'bubbler', 'bottle_refill')
+  AND COALESCE(a.tags->>'building', 'no') = 'no'
+  AND COALESCE(a.tags->>'indoor', 'no') = 'no'
+  AND COALESCE(a.tags->>'location', '') NOT IN ('indoor', 'underground')
+  AND a.area_m2 BETWEEN 1 AND 10000;
+SELECT ensure_stored_layer('street_furniture', 'v6');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
@@ -1022,20 +1094,10 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
 $$;
 
 -- What the two functions above cannot say without moving buildings under the
--- clients that already read them: `30'` is feet and `3,5` has a decimal comma.
+-- clients that already read them, `osm_metres` (defined further up) can.
 -- `top_height` and `base_height` below carry the difference where there is one.
--- This and the functions after it are STRICT so a tag that is not there costs
+-- It and the functions below are STRICT so a tag that is not there costs
 -- nothing, as on most buildings: half the time they add to a rebuild.
-CREATE OR REPLACE FUNCTION osm_metres(value text) RETURNS real
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-  SELECT CASE
-    WHEN value IS NULL THEN NULL
-    WHEN value ~ '^\s*~?\s*[0-9]{1,5}([.,][0-9]{1,6})?\s*(''|′|’|ft|feet|foot)' THEN
-      0.3048 * (replace(substring(value from '([0-9]+(?:[.,][0-9]+)?)'), ',', '.')::numeric
-        + COALESCE(substring(value from '(?:''|′|’)\s*([0-9]{1,2}(?:\.[0-9]{1,4})?)')::numeric, 0) / 12)
-    ELSE replace(substring(value from '^\s*~?\s*([0-9]{1,5}(?:[.,][0-9]{1,6})?)'), ',', '.')::numeric
-  END::real
-$$;
 
 -- The first of `a;b`, in small letters with underscores.
 CREATE OR REPLACE FUNCTION osm_word(value text) RETURNS text
