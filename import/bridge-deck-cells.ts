@@ -136,6 +136,18 @@ const PIER_MAX = 30
 const isPier = (sql: Sql) => sql`
   ${untagged(sql)} AND ST_Length(geom::geography) < ${PIER_MAX} AND COALESCE(tags->>'layer', '0') !~ '^-' AND COALESCE(tags->>'embankment', 'no') = 'no'
   AND (bridge_deck_class(tags) = 'road' OR tags->>'footway' = 'sidewalk')`
+/**
+ * Longest piece without a `bridge` that is one by the map's other word: on the layer of the bridges at both its ends, and with a
+ * `bridge:structure` or within a bridge's outline. Neither alone will do: a toll plaza keeps the structure of its bridge on the
+ * ground, and a motorway on a bank keeps the layer of the bridges it links.
+ */
+const MARKED_MAX = 300
+const isMarked = (sql: Sql) => sql`
+  osm_type = 'W' AND geom_type = 'line' AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'
+  AND GeometryType(geom) = 'LINESTRING' AND ST_Length(geom::geography) < ${MARKED_MAX}
+  AND COALESCE(tags->>'layer', '0') ~ '^[1-9]' AND COALESCE(tags->>'embankment', 'no') = 'no' AND bridge_deck_class(tags) IS NOT NULL
+  AND (tags ? 'bridge:structure' OR EXISTS (SELECT 1 FROM geo_places o WHERE o.geom_type = 'area' AND o.tags @> '{"man_made": "bridge"}'
+    AND o.geom && geo_places.geom AND ST_Covers(ST_Buffer(o.geom, 2e-5), geo_places.geom)))`
 /** One a landmark's survey names: it was measured as part of the bridge, whatever its tags leave out. */
 const isSurveyedGap = (sql: Sql) => sql`
   ${untagged(sql)} AND bridge_deck_class(tags) IS NOT NULL
@@ -190,6 +202,15 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
           AND NOT EXISTS (SELECT 1 FROM geo_places x WHERE x.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(x.geom, q.p, 1e-7) AND x.geom_type = 'line' AND x.osm_type = 'W'
             AND x.osm_id::text <> g.id AND bridge_deck_class(x.tags) IS NOT NULL AND COALESCE(x.tags->>'bridge', 'no') = 'no')) = 2`
     gaps.push(...piers.map(r => ({ ...r, pier: true })))
+    // So is a piece the map marks as the bridge's without the tag, whatever its length: through an anchorage, as at the Golden Gate.
+    gaps.push(...await sql<Row[]>`
+      SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      CROSS JOIN LATERAL (${bridgeWays(sql)}
+        WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isMarked(sql)}) g
+      WHERE (SELECT count(*) FROM (VALUES (g.coords->0), (g.coords->-1)) AS e(c)
+        CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint((e.c->>0)::float8, (e.c->>1)::float8), 4326) AS p) q
+        WHERE EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(b.geom, q.p, 1e-7) AND b.geom_type = 'line' AND ${isBridge(sql)}
+            AND b.tags->>'layer' = g.layer AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = g.road)) = 2`)
     // So is a surveyed road or track with an untagged stretch between two bridges, which would else come down to the ground at each end of it.
     if (surveys) gaps.push(...await sql<Row[]>`
       SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)

@@ -265,6 +265,20 @@ type Solved = {
   pins: Pin[]
 }
 
+/** Farthest apart two surveyed places may lie for the deck to run straight between them, in metres: through an anchorage left out of the survey. */
+const SURVEY_GAP = 150
+
+/** What a deck must clear, but no higher between two surveyed places near each other than the line from one to the other: the survey knows better than the ground guessed under it. */
+function asSurveyed(needs: Need[], pins: Pin[]): Need[] {
+  const own = pins.filter(p => p.surveyed).sort((a, b) => a.at - b.at)
+  if (own.length < 2) return needs
+  return needs.map(n => {
+    const i = own.findIndex(p => p.at >= n.at)
+    if (i < 1 || own[i].at - own[i - 1].at > SURVEY_GAP) return n
+    return { ...n, height: Math.min(n.height, heightAt(own.map(p => p.at), own.map(p => p.height), n.at)) }
+  })
+}
+
 /** What a deck passes over, as heights its surface must reach. */
 function needs(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckInput, below: Solved[], bases: Map<string, Base>): Need[] {
   const own = box(s.chain.points)
@@ -281,7 +295,7 @@ function needs(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckInput, 
       out.push({ at, height: z + clear })
     }
   }
-  return out
+  return asSurveyed(out, s.pins)
 }
 
 /**
