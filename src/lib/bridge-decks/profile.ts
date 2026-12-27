@@ -632,6 +632,38 @@ function walled(beyond: number[], end: number): Landing | null {
   return null
 }
 
+/**
+ * Terrain that loses a bridge can lose the ground at its end too, down to the
+ * river's surface or a shelf of its bank: `lift` to `most` metres under the
+ * road. The road is where the ground beyond first runs on for `over` metres no
+ * steeper than `level` and within `rough` metres of a line, having climbed there
+ * mostly (`share` of the way) by a bank as steep as LANDING.bank, which no
+ * street is. The end stands `low` metres over the lowest ground under the deck
+ * at most: higher, the terrain has its bank.
+ */
+export const LOST = { lift: 2.7, most: 12, over: 16, level: 0.08, rough: 0.4, share: 0.6, low: 3 }
+
+/** The road beyond an end whose ground the terrain has lost, past the bank it lies under and LOST.lift over a `shelf` found on the way; null where the ground climbs to none. */
+export function lostEnd(beyond: number[], end: number, shelf = end): Landing | null {
+  const z = [end, ...beyond]
+  const span = LOST.over / LANDING.step
+  let steep = 0
+  for (let a = 1; a + span < z.length; a++) {
+    const by = z[a] - z[a - 1]
+    if (Number.isNaN(by)) return null
+    if (by > LANDING.bank * LANDING.step) steep += by
+    const rise = z[a] - end
+    if (rise > LOST.most) return null
+    if (z[a] - shelf < LOST.lift || steep < LOST.share * rise) continue
+    const past = z.slice(a, a + span + 1)
+    const grade = (past[span] - past[0]) / LOST.over
+    if (!(Math.abs(grade) <= LOST.level) || past.some((v, i) => !(Math.abs(v - past[0] - grade * i * LANDING.step) <= LOST.rough))) continue
+    // Carried back to the end no higher than it stands: it often falls away from the bridge as an approach does.
+    return { height: z[a] - Math.min(WALL.grade, Math.max(0, grade)) * a * LANDING.step, run: a * LANDING.step, bank: false, far: true }
+  }
+  return null
+}
+
 /** Index of the last sample of the bank climbing from the end, each steeper than LANDING.bank; -1 where the ground does not climb so. */
 function climbed(beyond: number[], end: number): number {
   let top = -1

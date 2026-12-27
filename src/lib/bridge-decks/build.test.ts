@@ -247,6 +247,51 @@ describe('buildDecks', () => {
     expect(road[0]).toBeLessThan(203)
   })
 
+  describe('an end whose ground the terrain has lost with the bridge', () => {
+    // A river 60 m wide at 200 between streets at 207, and what the terrain has between it and the street on the far bank.
+    const over = (far: (past: number) => number, near = 207) => ({ async load() {}, at: ([x]: Point) => (x < east(0)[0] ? near : x <= east(60)[0] ? 200 : far(((x - east(0)[0]) / (east(1)[0] - east(0)[0])) - 60)) })
+    const heights = (far: (past: number) => number, near?: number) => buildDecks(input({ ways: [way(1, 0, 60)], onGround: new Set([key(east(0)), key(east(60))]) }), over(far, near)).then(([deck]) => deck.heights)
+    const slanted = (s: number) => Math.min(207, 200 + Math.max(0, s - 6) * 0.23)
+    const shelved = (s: number) => (s < 4 ? 200 + s * 0.75 : s < 40 ? 203 : Math.min(207, 203 + (s - 40)))
+
+    it('lands on the street past a slanted bank or a shelf of it, not on the water', async () => {
+      expect((await heights(slanted)).at(-1)!).toBeCloseTo(207, 0)
+      expect((await heights(shelved)).at(-1)!).toBeCloseTo(207, 0)
+    })
+    it('stays down where the deck could not climb to it from its other end, whatever stands beside it', async () => {
+      // The deck beside it is level with the street; this one starts at the water.
+      const ground = over(slanted, 200.5)
+      const [ramp, level] = await buildDecks(input({ ways: [way(1, 0, 60), { ...way(2, -200, 90), points: [east(-200, 25), east(90, 25)] }], onGround: new Set([key(east(0)), key(east(60)), key(east(-200, 25)), key(east(90, 25))]) }),
+        { async load() {}, at: p => (p[1] < east(0, 15)[1] ? (p[0] < east(-190)[0] || p[0] > east(80)[0] ? 207 : 200) : ground.at(p)) })
+      expect(level.heights.at(-1)!).toBeCloseTo(207, 0)
+      expect(ramp.heights.at(-1)!).toBeLessThan(202)
+    })
+    it('stays down where another deck lands beside it on ground the terrain has', async () => {
+      // The street beside runs on at 200 past its end.
+      const ground = over(slanted)
+      const [ramp, low] = await buildDecks(input({ ways: [way(1, 0, 60), { ...way(2, 0, 60), points: [east(0, 25), east(60, 25)] }], onGround: new Set([key(east(0)), key(east(60)), key(east(0, 25)), key(east(60, 25))]) }),
+        { async load() {}, at: p => (p[1] > east(0, 15)[1] && p[0] > east(0)[0] ? 200 : ground.at(p)) }).then(d => [1, 2].map(w => d.find(x => x.ways.includes(w))!))
+      expect(low.heights.at(-1)!).toBeLessThan(202)
+      expect(ramp.heights.at(-1)!).toBeLessThan(202)
+    })
+    it('stays on the street found right past its end where that climbs on', async () => {
+      const climbing = (s: number) => (s < 6 ? 200 + s * 1.1 : 206.6 + (s - 6) * 0.04)
+      expect((await heights(climbing)).at(-1)!).toBeGreaterThan(206.5)
+    })
+    it('is not held down by a short bridge joining it whose own ground the terrain has lost', async () => {
+      const ground = over(slanted), up = (p: Point) => (p[1] - east(0)[1]) / (east(0, 1)[1] - east(0)[1])
+      const link = (far: (past: number) => number) => buildDecks(input({ ways: [way(1, 0, 60), { ...way(2, 0, 60), points: [east(57, 0), east(57, 23)] }], onGround: new Set([key(east(0)), key(east(60)), key(east(57, 23))]) }),
+        { async load() {}, at: p => (up(p) > 8 ? far(up(p) - 23) : ground.at(p)) }).then(d => d.find(x => x.ways.includes(1))!.heights.at(-1)!)
+      // Its street stands 2 m above this one's: neither bears the other out.
+      expect(await link(s => slanted(s) + Math.min(2, Math.max(0, s - 6) / 10))).toBeCloseTo(207, 0)
+      expect(await link(() => 200)).toBeLessThan(203)
+    })
+    it('stays down where the other end does, or where a street climbs from it', async () => {
+      expect((await heights(slanted, 200.5)).at(-1)!).toBeLessThan(201)
+      expect((await heights(s => Math.min(207, 200 + s * 0.12))).at(-1)!).toBeLessThan(203)
+    })
+  })
+
   describe('room for ships', () => {
     // A tidal river 300 m wide, mapped by its coast alone.
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
