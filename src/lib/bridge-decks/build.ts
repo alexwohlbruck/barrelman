@@ -124,6 +124,8 @@ export type DeckInput = {
   charted?: Charted[]
   /** Where OSM has ships pass: lines they follow, and the waters laid out for them as closed rings. */
   shipping?: Point[][]
+  /** Where a street on the ground goes on under a lid or into a tunnel. */
+  mouths?: Set<string>
 }
 
 export type Deck = {
@@ -161,7 +163,7 @@ function filled(values: number[]): number[] | null {
   return values.map((v, i) => (Number.isNaN(v) ? values[known.reduce((b, k) => (Math.abs(k - i) < Math.abs(b - i) ? k : b))] : v))
 }
 
-type Fitted = Chain & { outline: string | null; caps?: [number, number, number, number]; lanes?: [number, number]; el?: boolean }
+type Fitted = Chain & { outline: string | null; caps?: [number, number, number, number]; lanes?: [number, number]; el?: boolean; lid?: [boolean, boolean] }
 
 /**
  * Each road deck named for the bridge outline it lies in, which shapes it
@@ -296,6 +298,7 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   const depth = s.chain.kind === 'rail' ? TRACK_DEPTH : 0
   for (const { kind, at, level, covered } of crossedBy.get(s.chain) ?? []) {
     const under = heightAt(s.d, s.g, at)
+    if (level !== null && isLid(s, at, under, level)) continue
     out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth })
   }
   const water = input.water.filter(ring => meet(own, box(ring)))
@@ -522,6 +525,67 @@ async function crossedLevels(shaped: Fitted[], nodes: Array<Set<string>>, input:
   }
 }
 
+/**
+ * A lid: how much lower the way it lies over must run beside it, how level the terrain must lie along the deck this far to
+ * either side of that way, and on the whole for `wide` metres, and how near the line between the deck's ends, in metres.
+ */
+const LID = { over: 2, reach: 20, level: 0.75, wide: 60, off: 1.5 }
+
+/**
+ * Whether the terrain where a deck crosses a way is the deck itself, kept as
+ * ground as a plaza or a street on a structure often is: it runs level along
+ * the deck across the way, which lies well under it on both its sides. A road
+ * or path in a cutting has its cutting in the terrain, and a deck over it a dip.
+ */
+function isLid(s: Pick<Solved, 'chain' | 'd' | 'g'>, at: number, under: number, level: number): boolean {
+  const total = s.d[s.d.length - 1]
+  // An elevated line's street lies under it however the streets beside run.
+  if (s.chain.kind === 'rail' || under - level < LID.over || at < LID.reach || total - at < LID.reach) return false
+  const beside = [-1, -0.5, 0.5, 1].map(k => heightAt(s.d, s.g, at + k * LID.reach))
+  if (Math.abs((beside[0] + beside[3]) / 2 - under) > LID.level || Math.abs((beside[1] + beside[2]) / 2 - under) > LID.level) return false
+  // Under a viaduct the terrain lies well below its ends, and rises and falls as streets and yards do.
+  if (Math.abs(s.g[0] + ((s.g[s.g.length - 1] - s.g[0]) * at) / total - under) > LID.off) return false
+  const slope = (beside[3] - beside[0]) / (2 * LID.reach)
+  const near = s.d.flatMap((d, i) => (Math.abs(d - at) <= LID.wide ? [Math.abs(s.g[i] - under - slope * (d - at))] : []))
+  return near.reduce((sum, v) => sum + v, 0) / near.length <= LID.level
+}
+
+/**
+ * Which ends of each deck stand on terrain that is the deck itself: decks of
+ * one mapped structure and layer stand on one lid, so a crossing that shows it
+ * at one of them does for the others where the terrain is about as high.
+ */
+function lidEnds(shaped: Fitted[], under: Array<number[] | null>, input: DeckInput): Array<[boolean, boolean]> {
+  const structure = (c: Fitted) => { const o = outlineOf(c, input.outlines); return o ? `${o.id}/${c.layer}` : null }
+  const levels = new Map<string | Fitted, number[]>()
+  shaped.forEach((chain, k) => {
+    const g = under[k]
+    if (!g) return
+    const s = { chain, d: along(chain.points), g }
+    const found = (crossedBy.get(chain) ?? []).flatMap(({ at, level }) => {
+      const z = heightAt(s.d, g, at)
+      return level !== null && isLid(s, at, z, level) ? [z] : []
+    })
+    if (found.length) for (const id of [chain, structure(chain) ?? chain]) levels.set(id, [...(levels.get(id) ?? []), ...found])
+  })
+  const out = shaped.map((chain, k) => {
+    const g = under[k]
+    const lids = g ? levels.get(structure(chain) ?? chain) ?? [] : []
+    return [0, 1].map(i => lids.some(z => Math.abs(z - g![i ? g!.length - 1 : 0]) <= LID.over)) as [boolean, boolean]
+  })
+  // A deck joining one there, as a ramp up to a plaza, meets it on the lid.
+  shaped.forEach((chain, k) => {
+    const g = under[k]
+    if (g) out[k] = ([0, 1] as const).map(i => {
+      if (out[k][i]) return true
+      const [p, z] = i ? [chain.points[chain.points.length - 1], g[g.length - 1]] : [chain.points[0], g[0]]
+      return shaped.some((o, j) => o !== chain && o.layer === chain.layer && out[j].every(Boolean) && covers(grow(box(o.points), MET + 1), p) && onDeck(o, p) &&
+        Math.abs(z - under[j]![beside(o.points, p).segment]) <= LID.over)
+    }) as [boolean, boolean]
+  })
+  return out
+}
+
 const waysById = new WeakMap<Way[], Map<number, Way>>()
 
 /** A bridge way's own `ele`, a least height for the deck at the way's middle, where it stands above the ground there and no higher than a deck does. */
@@ -710,14 +774,14 @@ export function junctionAhead(points: Point[], end: 0 | 1, roads: Point[][] = []
   return Infinity
 }
 
-export function beyond(points: Point[], end: 0 | 1, roads: Point[][] = [], road = true, reach: number = LANDING.reach): Point[] {
+export function beyond(points: Point[], end: 0 | 1, roads: Point[][] = [], road = true, reach: number = LANDING.reach, mouths?: Set<string>): Point[] {
   const run = carriedOn(points, end, roads, road)
   if (!run) return []
   const scale = metresPerUnit(run.path[0][1])
   let path = run.path
-  // A way that ends before the reach runs on straight.
   const [p, q] = [path[path.length - 2], path[path.length - 1]]
-  path = [...path, [q[0] + (q[0] - p[0]) * 1e3, q[1] + (q[1] - p[1]) * 1e3]]
+  // A way that ends before the reach runs on straight, but not where it goes on under a lid or into a tunnel: the terrain past that is another's.
+  if (!run.way || !mouths?.has(key(q))) path = [...path, [q[0] + (q[0] - p[0]) * 1e3, q[1] + (q[1] - p[1]) * 1e3]]
   const samples: Point[] = []
   let [k, travelled] = [1, 0]
   for (let s = LANDING.step; s <= reach; s += LANDING.step) {
@@ -1034,7 +1098,7 @@ function tooSteep(chain: Chain, ground: number[], heights: Array<number | undefi
 }
 
 /** Ground under each deck, and the road each grounded end lands on, loaded a few decks at a time and nearby decks together. */
-async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks) {
+async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks, mouths?: Set<string>) {
   const out: Array<number[] | null> = shaped.map(() => null)
   const lands: Array<[Landing | null, Landing | null]> = shaped.map(() => [null, null])
   const roads: Array<[number[], number[]]> = shaped.map(() => [[], []])
@@ -1051,7 +1115,7 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
   const read = (points: Point[]) => points.map(p => ground.at(p))
   for (let i = 0; i < order.length; i += GROUND_BATCH) {
     const batch = order.slice(i, i + GROUND_BATCH)
-    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road', WALL.far) : []))
+    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road', WALL.far, mouths) : []))
     await ground.load(batch.flatMap(k => [...shaped[k].points, ...edges[k][0], ...edges[k][1], ...out_(k).flat()]))
     for (const k of batch) {
       const g = filled(besideGround(read(shaped[k].points), read(edges[k][0]), read(edges[k][1]), along(shaped[k].points)))
@@ -1574,7 +1638,9 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   const onward = input.crossed.filter(c => c.kind === 'road' || c.kind === 'path').map(c => c.points)
   await crossedLevels(shaped, decks.map(c => new Set(c.points.map(key))), input, ground)
   const marks = marksOf(surveyedWays)
-  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks)
+  const { under, lands, roads } = await groundUnder(shaped, edges, grounded, onward, ground, input.crossed.filter(c => c.kind === 'road').map(c => c.points), marks, input.mouths)
+
+  for (const [k, lid] of lidEnds(shaped, under, input).entries()) if (lid.some(Boolean)) shaped[k].lid = lid
 
   // The lowest ground under each outline that records a deck height, which that height is measured from.
   // Its lowest layer is the deck that height is of; a deck over it is carried above.

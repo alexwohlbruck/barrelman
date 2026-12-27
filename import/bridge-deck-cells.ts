@@ -326,8 +326,14 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
     ORDER BY g.osm_type, g.osm_id, (d).path`
   const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
 
+  // The ends of roads mapped as tunnels, near the decks: a street that goes on into one is not the terrain straight on.
+  const mouthRows: Array<{ lng: number; lat: number }> = await sql`
+    SELECT DISTINCT ST_X(e) AS lng, ST_Y(e) AS lat FROM geo_places g, LATERAL (VALUES (ST_StartPoint(g.geom)), (ST_EndPoint(g.geom))) v(e)
+    WHERE g.geom_type = 'line' AND g.tags ? 'highway' AND g.geom && ${box} AND COALESCE(g.tags->>'tunnel', 'no') <> 'no' AND GeometryType(g.geom) = 'LINESTRING'`
+  const mouths = new Set(mouthRows.map(r => mercator(r.lng, r.lat).join(',')))
+
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping }
+  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
 }
 
 /**

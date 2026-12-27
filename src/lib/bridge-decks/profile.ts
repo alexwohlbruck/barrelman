@@ -985,7 +985,7 @@ function lifts(d: number[], short: number[], marks: number[]): number[] {
 /**
  * Deck height at every vertex. Each grounded end sits on the ground and an end
  * resting on another deck takes the height given; an end that is neither stays
- * a layer's clearance up. Between, the deck arches over the ground and what it
+ * a layer's clearance up, but for one on a `lid`, whose terrain is the deck. Between, the deck arches over the ground and what it
  * crosses (each held level for CURVE metres), and is held to MAX_GRADE from
  * each anchored end. A deck with `pins` (its nodes tagged `ele`, already
  * trusted) runs through them instead (see `pinned`), lifted where it would not
@@ -993,7 +993,7 @@ function lifts(d: number[], short: number[], marks: number[]): number[] {
  * those pins show it overstated; a pin at an end is that end's height.
  */
 export function solve(
-  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; el?: boolean; kind?: Kind },
+  chain: Pick<Chain, 'points' | 'layer'> & { grounded: [boolean, boolean]; lid?: [boolean, boolean]; el?: boolean; kind?: Kind },
   ground: number[],
   needs: Need[],
   resting: [number | null, number | null] = [null, null],
@@ -1005,7 +1005,7 @@ export function solve(
   const { inner, ends } = pinControls(pins, total)
   const end = (i: 0 | 1, g: number) => {
     const rest = resting[i]
-    return ends[i] ?? (rest !== null ? Math.max(rest, g) : chain.grounded[i] ? g : g + LAYER_CLEARANCE * Math.max(1, chain.layer))
+    return ends[i] ?? (rest !== null ? Math.max(rest, g) : chain.grounded[i] || chain.lid?.[i] ? g : g + LAYER_CLEARANCE * Math.max(1, chain.layer))
   }
   const anchored = ([0, 1] as const).map(i => ends[i] !== null || chain.grounded[i] || resting[i] !== null)
   const [za, zb] = [end(0, ground[0]), end(1, ground[n - 1])]
