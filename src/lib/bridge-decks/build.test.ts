@@ -317,12 +317,21 @@ describe('buildDecks', () => {
       for (const h of ends(await both(220.8))) expect(h).toBeLessThan(222)
     })
 
-    it('stand one level up on a layer that means nothing, two over a track a layer below', async () => {
-      const free = (more: Way[] = []) => buildDecks(input({ ways: [track(1, 0, { layer: 2 }), { ...track(3), points: [east(40), east(80)], layer: 2 }, ...more], onGround: new Set([key(east(80))]) }), ground(180)).then(d => Math.max(...d.flatMap(x => (x.ways.includes(1) ? x.heights : []))))
-      const alone = await free()
-      const over = await free([{ ...track(4), points: [east(-2, 0), east(-2, 60)], layer: 1 }, { ...track(5), points: [east(20, -60), east(20, 60)], layer: 1 }])
-      expect(alone).toBeLessThan(188.5)
-      expect(over).toBeGreaterThan(alone + 3)
+    // Three lines that only rest on each other, as at the corner of an elevated loop: none has an end on the ground.
+    const corner = (more: Way[] = [], level = 180) => {
+      const at: Point[] = [east(0), east(80), east(40, 70)]
+      const lines = [0, 1, 2].map(i => ({ ...track(10 + i, 0, { layer: 2 }), points: [at[i], at[(i + 1) % 3]], road: `subway/${'ABC'[i]}` }))
+      return buildDecks(input({ ways: [...lines, ...more] }), ground(level)).then(d => Math.max(...d.flatMap(x => (x.ways.some(w => w >= 10) ? x.heights : []))) - level)
+    }
+
+    it('stand one level up on a layer that means nothing, two where a track a layer below meets them', async () => {
+      expect(await corner()).toBeLessThan(8)
+      const below = [[east(40, -60), east(40, 30)], [east(90, 60), east(30, 20)], [east(-10, 60), east(50, 20)]].map((points, i): Way => ({ ...track(5 + i), points, layer: 1, road: `subway/${'DEF'[i]}` }))
+      expect(await corner(below)).toBeGreaterThan(10)
+    })
+
+    it('keep their layer over water, whose piers stand as high as the approaches', async () => {
+      expect(await corner([], -1.3)).toBeGreaterThan(10)
     })
   })
 
