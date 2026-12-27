@@ -498,6 +498,9 @@ describe('buildDecks on a lid over a sunken road', () => {
     expect(await street([motorway(true)])).toBeLessThan(200.5)
     // So it does over one not mapped as covered, where the terrain shows no cutting under it: that is the lid.
     expect(await street([motorway()])).toBeLessThan(200.5)
+    // Under a viaduct, terrain level across the road for a little is not the deck: it lies well under the deck's ends.
+    const low = { async load() {}, at: ([x, y]: Point) => (x < east(20)[0] || x > east(280)[0] ? 200 : Math.abs(x - east(150)[0]) < band && Math.abs(y - east(0)[1]) > lidEdge ? 190 : 196) }
+    expect(await street([motorway()], low)).toBeGreaterThan(200)
     // Where the terrain has the road under the deck, in its cutting or on the level, the deck clears it.
     const wide = east(170)[0] - east(150)[0]
     const cut = { async load() {}, at: ([x]: Point) => (Math.abs(x - east(150)[0]) < wide ? 197 : 200) }

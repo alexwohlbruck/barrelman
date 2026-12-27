@@ -540,8 +540,11 @@ async function crossedLevels(shaped: Fitted[], nodes: Array<Set<string>>, input:
   }
 }
 
-/** A lid: how much lower the way it lies over must run beside it, and how level the terrain must lie along the deck this far to either side of that way, in metres. */
-const LID = { over: 2, reach: 20, level: 0.75 }
+/**
+ * A lid: how much lower the way it lies over must run beside it, how level the terrain must lie along the deck this far to
+ * either side of that way, and on the whole for `wide` metres, and how near the line between the deck's ends, in metres.
+ */
+const LID = { over: 2, reach: 20, level: 0.75, wide: 60, off: 1.5 }
 
 /**
  * Whether the terrain where a deck crosses a way is the deck itself, kept as
@@ -554,7 +557,12 @@ function isLid(s: Pick<Solved, 'chain' | 'd' | 'g'>, at: number, under: number, 
   // An elevated line's street lies under it however the streets beside run.
   if (s.chain.kind === 'rail' || under - level < LID.over || at < LID.reach || total - at < LID.reach) return false
   const beside = [-1, -0.5, 0.5, 1].map(k => heightAt(s.d, s.g, at + k * LID.reach))
-  return Math.abs((beside[0] + beside[3]) / 2 - under) <= LID.level && Math.abs((beside[1] + beside[2]) / 2 - under) <= LID.level
+  if (Math.abs((beside[0] + beside[3]) / 2 - under) > LID.level || Math.abs((beside[1] + beside[2]) / 2 - under) > LID.level) return false
+  // Under a viaduct the terrain lies well below its ends, and rises and falls as streets and yards do.
+  if (Math.abs(s.g[0] + ((s.g[s.g.length - 1] - s.g[0]) * at) / total - under) > LID.off) return false
+  const slope = (beside[3] - beside[0]) / (2 * LID.reach)
+  const near = s.d.flatMap((d, i) => (Math.abs(d - at) <= LID.wide ? [Math.abs(s.g[i] - under - slope * (d - at))] : []))
+  return near.reduce((sum, v) => sum + v, 0) / near.length <= LID.level
 }
 
 /**
@@ -1118,7 +1126,11 @@ function railEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Arr
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
     if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
-    put(k, a < b ? 0 : 1, Math.max(a, b))
+    // An end on its own terrain is known; one put on a road or bank found farther on is a guess, and gives way to it.
+    const low = a < b ? 0 : 1
+    const high = (1 - low) as 0 | 1
+    if (lands[k][high] && !lands[k][low]) put(k, high, Math.min(a, b))
+    else put(k, low, Math.max(a, b))
     return true
   })
   const heading = (c: Chain) => {
@@ -1695,11 +1707,13 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   // An elevated line follows its streets; on a bridge whose height is known it keeps the bridge's grade.
   const levelled = (o?: Outline) => o?.deck !== undefined || o?.top !== undefined
   for (const c of shaped) c.el = c.kind === 'rail' && EL.test(c.road ?? '') && !levelled(outlineOf(c, input.outlines))
+  // Not a bridge with an end over water, which stands on piers there as high as its approaches.
+  const overWater = (c: Fitted) => [c.points[0], c.points[c.points.length - 1]].some(p => input.water.some(ring => covers(box(ring), p) && inside(p, ring)))
   // A track's layer counts levels only where it meets or crosses one of a lower layer; else it is over a street's bridge farther on.
   const tracks = shaped.filter(c => c.kind === 'rail')
   const meets = (a: Fitted, b: Fitted) => [a.points[0], a.points[a.points.length - 1]].some(p => covers(grow(box(b.points), LEVELS), p) && beside(b.points, p).distance < LEVELS)
   for (const c of tracks)
-    if (c.layer > 1) c.single = !tracks.some(o => o.layer < c.layer && meet(grow(box(o.points), LEVELS), box(c.points)) && (meets(c, o) || meets(o, c) || crossings(c.points, o.points).length > 0))
+    if (c.layer > 1 && !overWater(c)) c.single = !tracks.some(o => o.layer < c.layer && meet(grow(box(o.points), LEVELS), box(c.points)) && (meets(c, o) || meets(o, c) || crossings(c.points, o.points).length > 0))
   const edges = shaped.map(edgePoints)
   const onward = input.crossed.filter(c => c.kind === 'road' || c.kind === 'path').map(c => c.points)
   await crossedLevels(shaped, decks.map(c => new Set(c.points.map(key))), input, ground)
