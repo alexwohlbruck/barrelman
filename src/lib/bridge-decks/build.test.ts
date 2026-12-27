@@ -292,6 +292,40 @@ describe('buildDecks', () => {
     })
   })
 
+  describe('the ends of a track', () => {
+    const track = (id: number, north = 0, over: Partial<Way> = {}): Way => ({ ...way(id, 0, 40), points: [east(0, north), east(40, north)], kind: 'rail', width: 5, road: 'light_rail/Blue', ...over })
+    const ends = (d: { heights: number[] }) => [d.heights[0], d.heights.at(-1)!]
+    const landed = (...norths: number[]) => new Set(norths.flatMap(n => [key(east(0, n)), key(east(40, n))]))
+
+    it('stand level where the ground at one is the street\'s, too low for a train to climb from', async () => {
+      const street = { async load() {}, at: ([x]: Point) => (x < east(38)[0] ? 219.8 : 225.5) }
+      const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), street)
+      for (const h of ends(deck)) expect(h).toBeCloseTo(225.5, 0)
+    })
+
+    it('stay where a train climbs between them', async () => {
+      const slope = { async load() {}, at: ([x]: Point) => (x < east(20)[0] ? 200 : 201.2) }
+      const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), slope)
+      expect(ends(deck)[0]).toBeCloseTo(200, 0)
+    })
+
+    it('stand as high as the next track\'s where they had to be corrected, and only then', async () => {
+      // The next track has its bank at 226; this one is steep from 217 to 221.
+      const bank = (low: number) => ({ async load() {}, at: ([x, y]: Point) => (y < east(0, 4)[1] ? 226 : x < east(20)[0] ? low : 221) })
+      const both = (low: number) => buildDecks(input({ ways: [track(1), track(2, 7)], onGround: landed(0, 7) }), bank(low)).then(d => d.find(x => x.ways.includes(1))!)
+      for (const h of ends(await both(217))) expect(h).toBeCloseTo(226, 0)
+      for (const h of ends(await both(220.8))) expect(h).toBeLessThan(222)
+    })
+
+    it('stand one level up on a layer that means nothing, two over a track a layer below', async () => {
+      const free = (more: Way[] = []) => buildDecks(input({ ways: [track(1, 0, { layer: 2 }), { ...track(3), points: [east(40), east(80)], layer: 2 }, ...more], onGround: new Set([key(east(80))]) }), ground(180)).then(d => Math.max(...d.flatMap(x => (x.ways.includes(1) ? x.heights : []))))
+      const alone = await free()
+      const over = await free([{ ...track(4), points: [east(-2, 0), east(-2, 60)], layer: 1 }, { ...track(5), points: [east(20, -60), east(20, 60)], layer: 1 }])
+      expect(alone).toBeLessThan(188.5)
+      expect(over).toBeGreaterThan(alone + 3)
+    })
+  })
+
   describe('room for ships', () => {
     // A tidal river 300 m wide, mapped by its coast alone.
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })
