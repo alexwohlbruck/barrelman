@@ -944,21 +944,25 @@ const BORNE = { by: 1, most: 3 }
 function foundEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, lands: Array<[Landing | null, Landing | null]>, lost: Array<[Landing | null, Landing | null]>) {
   const ends = shaped.flatMap((chain, k) => {
     const g = ground[k]
+    const length = along(chain.points)[chain.points.length - 1]
     return g ? ([0, 1] as const).filter(end => grounded[k][end]).map(end => {
       const i = end ? g.length - 1 : 0
-      return { k, end, kind: chain.kind, at: chain.points[end ? chain.points.length - 1 : 0], height: lost[k][end]?.height ?? lands[k][end]?.height ?? g[i] }
+      const stood = lands[k][end]?.height ?? g[i]
+      return { k, end, kind: chain.kind, length, at: chain.points[end ? chain.points.length - 1 : 0], stood, height: lost[k][end]?.height ?? stood }
     }) : []
   })
-  for (const e of ends) {
-    const land = lost[e.k][e.end]
-    if (!land) continue
+  const found = ends.filter(e => {
+    if (!lost[e.k][e.end]) return false
     const near = FILL.twin / metresPerUnit(e.at[1])
-    const d = along(shaped[e.k].points)
-    const slack = Math.min(BORNE.most, BORNE.by + (MAX_GRADE / 2) * d[d.length - 1])
-    const borne = ends.some(o => o !== e && (o.k === e.k
-      ? Math.abs(o.height - land.height) <= slack
-      : o.kind === e.kind && Math.hypot(o.at[0] - e.at[0], o.at[1] - e.at[1]) < near && Math.abs(o.height - land.height) <= BORNE.by + BORNE.by / 2))
-    if (borne) lands[e.k][e.end] = land
+    return ends.some(o => o !== e && (o.k === e.k
+      ? Math.abs(o.height - e.height) <= Math.min(BORNE.most, BORNE.by + (MAX_GRADE / 2) * e.length)
+      : o.kind === e.kind && Math.hypot(o.at[0] - e.at[0], o.at[1] - e.at[1]) < near && Math.abs(o.height - e.height) <= BORNE.by * 1.5))
+  })
+  for (const e of found) {
+    // No deck climbs so to its other end: the street beyond is another road's.
+    const other = ends.find(o => o.k === e.k && o !== e)
+    const to = other && (found.includes(other) ? other.height : other.stood)
+    if (to === undefined || Math.abs(e.height - to) <= BORNE.by + MAX_GRADE * e.length) lands[e.k][e.end] = lost[e.k][e.end]
   }
 }
 

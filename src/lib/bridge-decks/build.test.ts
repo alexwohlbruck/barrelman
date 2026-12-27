@@ -257,6 +257,14 @@ describe('buildDecks', () => {
       expect((await heights(slanted)).at(-1)!).toBeCloseTo(207, 0)
       expect((await heights(shelved)).at(-1)!).toBeCloseTo(207, 0)
     })
+    it('stays down where the deck could not climb to it from its other end, whatever stands beside it', async () => {
+      // The deck beside it is level with the street; this one starts at the water.
+      const ground = over(slanted, 200.5)
+      const [ramp, level] = await buildDecks(input({ ways: [way(1, 0, 60), { ...way(2, -200, 90), points: [east(-200, 25), east(90, 25)] }], onGround: new Set([key(east(0)), key(east(60)), key(east(-200, 25)), key(east(90, 25))]) }),
+        { async load() {}, at: p => (p[1] < east(0, 15)[1] ? (p[0] < east(-190)[0] || p[0] > east(80)[0] ? 207 : 200) : ground.at(p)) })
+      expect(level.heights.at(-1)!).toBeCloseTo(207, 0)
+      expect(ramp.heights.at(-1)!).toBeLessThan(202)
+    })
     it('stays down where the other end does, or where a street climbs from it', async () => {
       expect((await heights(slanted, 200.5)).at(-1)!).toBeLessThan(201)
       expect((await heights(s => Math.min(207, 200 + s * 0.12))).at(-1)!).toBeLessThan(203)
