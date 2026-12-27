@@ -10,9 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Fountains with their outline.** Fountains mapped as an area were not served; `street_furniture` now has them as `kind` `fountain_basin`, a point that carries the outline. All fountains carry their tags `fountain`, `lit`, `height` and `material`. No other object changes. Run **Map Detail Indexes** once, then rebuild `street_furniture`.
+* **Bus shelters, sign gantries and bleachers.** The tile source `street_objects` has a new `kind`, `bus_shelter`, for shelters mapped by themselves and for bus stops tagged `shelter=yes`, turned to the nearest road. Another new `kind`, `gantry`, has the sign gantries over roads with their `width`, facing the traffic, and `bleachers` has those beside a pitch or track with `width` and `depth`, facing it. Nothing else in the layer changes. Run **Map Detail Indexes** once, then rebuild `street_objects`.
+* **Bridge decks that a rebuild leaves alone.** Where stored heights are known to be better than what the rules make, `UPDATE bridge_decks SET kept = true WHERE id = ANY(...)` marks the rows. Build Bridge Decks and Update Bridge Decks keep a marked row while its ways, their layer and their line are the same in OSM and give it no height; else they replace it, unmarked.
+
 ### Fixed
 
 * **Railway bridges, causeways and elevated lines closer to lidar.** A bridge that starts on fill the terrain has, with the ground falling away to both sides, is no longer lifted by up to 7 m onto fill thought missing. A road's deck of 1500 m or more over open water comes down past its high span and goes on low. An elevated line stands at least 6 m over the ground between its ends, if it is not a short bridge from the ground to the ground.
+* **A long bridge is one deck from whichever area it is built.** Decks are built area by area, and a road was followed past an area's edge only from an end that stood alone. Where a ramp joined it just outside, the area built the near stretch as a deck of its own, beside the whole one of the next area: the Pulaski Skyway in New Jersey was served twice, 25 m apart in height. Every way at every joint of a deck that reaches into the area is read now.
 
 ## [0.10.100] - 2026-12-27
 
