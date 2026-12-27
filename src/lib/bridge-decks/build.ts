@@ -40,6 +40,7 @@ import {
   SIDEWALK_REACH,
   LANDING,
   type Landing,
+  LAYER_CLEARANCE,
   MAX_GRADE,
   MAX_REACH,
   TERRAIN_SLACK,
@@ -1302,14 +1303,37 @@ function joint(s: Solved, end: 0 | 1, on: Solved): number | null {
  * LAYER_CLEARANCE per layer of the steps.
  */
 function floating(s: Solved): boolean {
-  if (s.chain.kind !== 'path' || s.pins.length || s.hung || s.needs.some(n => n.exact)) return false
+  // A roadway's sidewalk stands as high as the roadway.
+  const known = (o: Solved) => o.chain.kind !== 'path' || o.pins.length > 0 || !!sidewalks.get(o.chain)?.some(Boolean)
+  if (known(s) || s.hung || s.needs.some(n => n.exact)) return false
   const free = (o: Solved, end: number) => !o.grounded[end] && o.held?.[end] == null && !o.chain.lid?.[end]
   return ([0, 1] as const).every(end => {
     if (!free(s, end)) return false
     const on = s.on.find(r => r.at === s.chain.points[end ? s.chain.points.length - 1 : 0])?.deck
     if (!on) return true
     const other = on.ends.findIndex(p => key(p) === key(s.ends[end]))
-    return on.chain.kind === 'path' && !on.pins.length && other >= 0 && free(on, other)
+    return !known(on) && other >= 0 && free(on, other)
+  })
+}
+
+/** How high the far end of a walkway stands that is met at `p`, where that is known: on the ground, held, or on a road or railway's deck. */
+function leadsTo(s: Solved, p: Point): number {
+  const last = s.chain.points.length - 1
+  const far = beside(s.chain.points, p).segment > last / 2 ? 0 : 1
+  const at = far ? last : 0
+  const on = s.on.find(r => r.at === s.chain.points[at])?.deck
+  return s.grounded[far] || s.held?.[far] != null || (on && on.chain.kind !== 'path') ? s.z[at] : -Infinity
+}
+
+/** Steepest a way up to a walkway climbs, as a share: a ramp, and a flight of steps. */
+const WALK = { ramp: 0.12, steps: 0.7 }
+
+/** Whether the layers of a walkway and of what leads up to it put it higher than that can climb to from where it starts. */
+function outOfReach(s: Solved): boolean {
+  const guess = Math.min(s.g[0], s.g[s.g.length - 1]) + LAYER_CLEARANCE * Math.max(1, s.chain.layer, ...s.on.map(r => r.deck.chain.layer))
+  return s.on.some(({ deck, at }) => {
+    const from = leadsTo(deck, at)
+    return Number.isFinite(from) && guess - from > (deck.chain.road?.startsWith('steps') ? WALK.steps : WALK.ramp) * deck.d[deck.d.length - 1] + 1
   })
 }
 
@@ -1319,9 +1343,9 @@ function resolve(s: Solved, solved: Solved[]) {
   const rests = ([0, 1] as const).map(i => (s.grounded[i] || s.held?.[i] != null ? null : restingOn(s, i, solved)))
   s.on = rests.flatMap((r, i) => (r ? [{ deck: r.on, at: s.chain.points[i ? s.chain.points.length - 1 : 0] }] : []))
   const resting = rests.map((r, i) => (r ? Math.max(joint(s, i as 0 | 1, r.on) ?? r.height, continued(s, i as 0 | 1, r.on)) : s.held?.[i] ?? s.lands[i]?.height ?? null)) as [number | null, number | null]
-  // Between steps that rest on it in turn, a passage stands as high as what it crosses asks, not by its layers.
-  if (s.needs.length && floating(s)) {
-    const top = Math.max(...s.needs.map(n => n.height))
+  // Where nobody could walk up to where its layers put it, a passage stands as high as what it crosses asks.
+  if (s.needs.length && floating(s) && outOfReach(s)) {
+    const top = Math.max(...s.needs.map(n => n.height), ...s.on.map(r => leadsTo(r.deck, r.at)))
     for (const i of [0, 1] as const) resting[i] = Math.min(resting[i] ?? Infinity, top)
   }
   s.z = solve({ ...s.chain, grounded: s.grounded }, s.g, s.needs, resting, s.pins)

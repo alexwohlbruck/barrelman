@@ -373,6 +373,24 @@ describe('buildDecks', () => {
       expect(over(2)).toBeLessThan(alone + 8)
     })
 
+    it('comes down from its layers only where nobody could climb to them', async () => {
+      const crossed = [{ kind: 'road' as const, points: [east(-40), east(40)] }]
+      const top = async (run: number) => {
+        const ramps = [walk(3, [east(0, -9 - run), east(0, -9)], 2, 'cycleway/'), walk(4, [east(0, 9 + run), east(0, 9)], 2, 'cycleway/')]
+        const decks = await buildDecks(input({ ways: [passage, ...ramps], crossed, onGround: new Set([key(east(0, -9 - run)), key(east(0, 9 + run))]) }), ground(180))
+        return Math.max(...decks.find(d => d.ways.includes(2))!.heights) - 180
+      }
+      expect(await top(30)).toBeLessThan(7)
+      expect(await top(150)).toBeGreaterThan(11)
+    })
+
+    it('stands no lower than the bank its steps come from', async () => {
+      const bank = { async load() {}, at: ([, y]: Point) => (Math.abs(y - east(0)[1]) > Math.abs(east(0, 12)[1] - east(0)[1]) ? 192 : 180) }
+      const crossed = [{ kind: 'road' as const, points: [east(-40), east(40)] }]
+      const decks = await buildDecks(input({ ways: [passage, ...steps(2)], crossed, onGround: new Set([key(east(0, -14)), key(east(0, 14))]) }), bank)
+      expect(Math.min(...decks.find(d => d.ways.includes(2))!.heights)).toBeGreaterThan(191)
+    })
+
     it('lifts it as before where the walkway\'s own height is known', async () => {
       const bridge = walk(2, [east(0, -14), east(0, 14)], 1, 'footway/')
       const banks = { async load() {}, at: ([, y]: Point) => (Math.abs(y - east(0)[1]) > Math.abs(east(0, 6)[1] - east(0)[1]) ? 188 : 180) }
