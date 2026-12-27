@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Fountains with their outline.** Fountains mapped as an area were not served; `street_furniture` now has them as `kind` `fountain_basin`, a point that carries the outline. All fountains carry their tags `fountain`, `lit`, `height` and `material`. No other object changes. Run **Map Detail Indexes** once, then rebuild `street_furniture`.
+
 ## [0.10.100] - 2026-12-27
 
 ### Added

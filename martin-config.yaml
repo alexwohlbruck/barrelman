@@ -1029,6 +1029,12 @@ postgres:
       properties:
         kind: kind
         direction: direction
+        outline: outline
+        part: part
+        fountain: fountain
+        lit: lit
+        height: height
+        material: material
       buffer: 64
       clip_geom: true
 

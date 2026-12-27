@@ -201,6 +201,12 @@ const features: Feature[] = [
   point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
   point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
 
+  area(-104.1, 32.4, 0.0001, { amenity: 'fountain', fountain: 'splash_pad', lit: 'yes', height: '2 m', material: 'granite' }),
+  point(-104.09995, 32.40005, { amenity: 'fountain', fountain: 'nozzle' }),
+  point(-104.2, 32.4, { amenity: 'fountain', lit: 'no' }),
+  area(-104.3, 32.4, 0.0001, { amenity: 'fountain', fountain: 'drinking' }),
+  area(-104.4, 32.4, 0.0001, { amenity: 'fountain', building: 'yes' }),
+
   point(-103.1, 32.4, { man_made: 'mast', 'tower:type': 'communication', 'tower:construction': 'guyed_lattice', height: '175' }),
   point(-103.2, 32.4, { man_made: 'mast', 'tower:type': 'lighting' }),
   point(-103.3, 32.4, { man_made: 'tower', 'tower:type': 'communication', 'tower:construction': 'lattice' }),
@@ -441,6 +447,21 @@ run('stored tile layers', () => {
       row('bike_share', { capacity: 19 }),
       row('flagpole', { height: 12 }),
     ])
+  })
+
+  test('fountains mapped as an area come as a point with their outline', async () => {
+    const rows = await sql`SELECT kind, outline, part, fountain, lit, height, material
+      FROM street_furniture_live WHERE kind LIKE 'fountain%' AND ST_X(centroid) BETWEEN -105 AND -104 ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ kind, outline: null, part: null, fountain: null, lit: null, height: null, material: null, ...more })
+    expect(rows.map(r => ({ ...r, outline: r.outline && r.outline.split(' ').length }))).toEqual([
+      row('fountain_basin', { outline: 4, fountain: 'splash_pad', lit: 'yes', height: 2, material: 'granite' }),
+      row('fountain_jet', { part: 'yes', fountain: 'nozzle' }),
+      row('fountain', { lit: 'no' }),
+    ])
+    // 0.0001 degrees are 9.4 m east and 11.1 m north there.
+    const corners = rows[0].outline.split(' ').map((c: string) => c.split(',').map(Number))
+    expect(corners.every(([x, y]: number[]) => Math.abs(Math.abs(x) - 47) <= 1 && Math.abs(Math.abs(y) - 56) <= 1)).toBe(true)
   })
 
   test('tall_structures leave out buildings and lamp posts', async () => {
