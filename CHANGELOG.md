@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.99] - 2026-12-26
+
 ### Added
 
 * **Bridge heights from the National Bridge Inventory.** Where OSM has no height for a US road bridge over navigable water, its deck now stands at the clearance the federal inventory records for it (3,850 bridges, in `config/bridge-clearances/`), rather than at a guess by the width of the water. Heights in OSM and surveyed heights still come first. The change reaches existing decks as they are rebuilt.
