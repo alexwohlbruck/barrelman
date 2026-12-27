@@ -33,6 +33,8 @@ export type Way = {
   untagged?: boolean
   /** Whether it is a span that opens for ships. */
   movable?: boolean
+  /** Whether it is a rack railway, which climbs steeper than a train. */
+  rack?: boolean
   /** Carriageway width in metres. */
   width: number
   /** The road it carries, by class and ref or name, so a junction carries the road on rather than a ramp that happens to run straighter. */
@@ -776,12 +778,13 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
  * and bends upward by at most `sag` (slope per metre), a railway less of both.
  * Heights are close to the medians lidar shows in thirteen cities. It rises
  * and falls once, and once more for every `per` metres, as decks do in lidar:
- * a change of `swell` metres or more counts. One over open water runs straight
- * between its needs, for the ground under it is the river's bed or its surface.
+ * a change of `swell` metres or more counts. One with more than the share `wet`
+ * of it over open water runs straight between its needs, for the ground under it
+ * is the river's bed or its surface.
  * Only where the straight line would stand over `much` metres too high: nearer
  * than that, either may be right.
  */
-export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6 }
+export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.02 }
 
 /** How often a line turns from climbing to falling or back, by at least `least` metres. */
 export function turns(z: number[], least: number): number {
@@ -1024,8 +1027,9 @@ export function solve(
   lower[n - 1] = zb
   const heldEnds: [number | null, number | null] = [anchored[0] ? za : null, anchored[1] ? zb : null]
   if (!inner.length) {
-    // A recorded height already says how the deck runs, and over open water there is no ground to follow.
-    const drape = needs.some(n => n.exact || n.span) ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
+    // A recorded height already says how the deck runs, and over open water there is no ground to follow; a long viaduct that crosses a canal on its way still has its ground.
+    const wet = new Set(needs.filter(n => n.span).map(n => n.at)).size / n
+    const drape = needs.some(n => n.exact) || wet > DRAPE.wet ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
     return align(d, lower, heldEnds, chain.el, drape)
   }
   const base = pinned(d, inner, heldEnds)

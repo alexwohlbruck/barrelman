@@ -389,8 +389,17 @@ describe('an elevated line', () => {
   })
 
   it('runs a viaduct over open water as if there were no ground to follow', () => {
-    const wet = [2000, 2500, 3000].map(at => ({ at, height: 112, span: true }))
+    const wet = Array.from({ length: 167 }, (_, i) => ({ at: 2000 + i * 6, height: 112, span: true }))
     expect(solve({ ...line, el: false }, ground, wet, [130, null])[500]).toBeGreaterThan(114)
+  })
+
+  it('brings a long viaduct down to the ground again past the high span over a canal', () => {
+    // 100 m of canal that ships need 30 m of room over.
+    const canal = Array.from({ length: 17 }, (_, i) => ({ at: 1000 + i * 6, height: 135, span: true }))
+    const z = solve({ ...line, el: false }, ground, canal, [102, null])
+    expect(z[Math.round(1050 / 6)]).toBeGreaterThan(134)
+    // Straight on to its far end it would stand over 120 there.
+    expect(z[Math.round(2500 / 6)]).toBeLessThan(112)
   })
 
   it('lets no viaduct rise and fall more often than its length allows', () => {

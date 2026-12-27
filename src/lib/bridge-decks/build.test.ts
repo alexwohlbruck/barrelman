@@ -286,6 +286,14 @@ describe('buildDecks', () => {
       expect(await link(s => slanted(s) + Math.min(2, Math.max(0, s - 6) / 10))).toBeCloseTo(207, 0)
       expect(await link(() => 200)).toBeLessThan(203)
     })
+    it('stays where it is on a street that climbs a hill between two ends on the ground', async () => {
+      // 7 m up over 60 m, and past the low end a bank as high as the other end.
+      const m = (x: number) => (x - east(0)[0]) / (east(1)[0] - east(0)[0])
+      const street = (climbs: boolean) => ({ async load() {}, at: ([x]: Point) => (m(x) < 0 ? 207 : m(x) <= 60 ? 207 - (climbs ? (7 * m(x)) / 60 : 7) : slanted(m(x) - 60)) })
+      const end = (climbs: boolean) => buildDecks(input({ ways: [way(1, 0, 60)], onGround: new Set([key(east(0)), key(east(60))]) }), street(climbs)).then(([deck]) => deck.heights.at(-1)!)
+      expect(await end(true)).toBeCloseTo(200, 0)
+      expect(await end(false)).toBeCloseTo(207, 0)
+    })
     it('stays down where the other end does, or where a street climbs from it', async () => {
       expect((await heights(slanted, 200.5)).at(-1)!).toBeLessThan(201)
       expect((await heights(s => Math.min(207, 200 + s * 0.12))).at(-1)!).toBeLessThan(203)
@@ -312,6 +320,22 @@ describe('buildDecks', () => {
       expect(Math.abs(ends(deck)[0] - ends(deck)[1])).toBeGreaterThan(4)
       expect(Math.abs(ends(level)[0] - ends(level)[1])).toBeLessThan(0.5)
       expect(ends(level)[0]).toBeCloseTo(221, 0)
+    })
+
+    it('keep a funicular on its hill, and a street with a former railway in it', async () => {
+      // 25 m up over 40 m, the ground climbing with it but for a dip where it bridges a road.
+      const hill = { async load() {}, at: ([x]: Point) => { const s = Math.min(1, Math.max(0, (x - east(0)[0]) / (east(40)[0] - east(0)[0]))); return 230 + 25 * s - (s > 0.3 && s < 0.5 ? 6 : 0) } }
+      for (const over of [{ road: 'funicular/Incline' }, { road: 'primary/Hill Street' }, { road: 'rail/Cog Railway', rack: true }]) {
+        const [deck] = await buildDecks(input({ ways: [track(1, 0, over)], onGround: landed(0) }), hill)
+        expect(ends(deck)[0]).toBeCloseTo(230, 0)
+        expect(ends(deck)[1]).toBeCloseTo(255, 0)
+      }
+      // A cutting's step, which no train climbs, is the street's all the same, but a funicular may.
+      const step = { async load() {}, at: ([x]: Point) => (x < east(35)[0] ? 230 : 240) }
+      const [train] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), step)
+      const [incline] = await buildDecks(input({ ways: [track(1, 0, { road: 'funicular/Incline' })], onGround: landed(0) }), step)
+      expect(ends(train)[0]).toBeCloseTo(240, 0)
+      expect(ends(incline)[0]).toBeCloseTo(230, 0)
     })
 
     it('stay where a train climbs between them', async () => {
