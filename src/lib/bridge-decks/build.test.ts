@@ -845,6 +845,16 @@ describe('Dem', () => {
       expect(steepest(of(with_, 3))).toBeLessThan(steepest(of(without, 3)) + 0.01)
     })
 
+    it('a deck runs straight between two surveyed places near each other, whatever it seems to cross there', async () => {
+      // Surveyed at 220 to 200 m and from 300 m on; between them the terrain is the roof of an anchorage at 219, with a path mapped under it.
+      const roof = { async load() {}, at: ([x]: Point) => (x > east(195)[0] && x < east(305)[0] ? 219 : 200) }
+      const gap = (from: number): Way => { const w = surveyed(1, 0, 600, 220); return { ...w, pins: w.pins!.filter(p => { const m = (w.points[p.vertex][0] - east(0)[0]) / (east(1)[0] - east(0)[0]); return m < 201 || m > from - 1 }) } }
+      const path = { kind: 'path' as const, points: [east(250, -100), east(250, 100)] }
+      const top = async (from: number) => Math.max(...of(await buildDecks(input({ ways: [gap(from)], crossed: [path] }), roof), 1).heights)
+      expect(await top(300)).toBeLessThan(220.6)
+      expect(await top(400)).toBeGreaterThan(221.5)
+    })
+
     it('stairs from a surveyed deck still reach the ground', async () => {
       const stairs: Way = { ...way(2, 0, 0), kind: 'path', road: 'steps/', points: [east(300), east(300, 20)] }
       const deck = of(await buildDecks(input({ ways: [surveyed(1, 0, 600, 210), stairs], onGround: new Set([key(east(300, 20))]) }), ground(200)), 2)
