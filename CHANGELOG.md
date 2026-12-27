@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Walls of tyres and pit lanes of racing circuits.** The `raceways` source also carries `barrier=tyres` as lines (`kind=tyres`), marks pit lanes with `pit` and gives them 8 m where no width is mapped, and takes a track mapped as `motor;karting` whose name says kart for a kart track. Run `scripts/refresh-view.sh raceways` once after upgrading, or let the next OSM Update do it.
+
 ## [0.10.100] - 2026-12-27
 
 ### Added
