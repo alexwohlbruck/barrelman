@@ -21,7 +21,7 @@ import { clearance, deckLevel, metres, TOWER, type Seamark, type Support } from 
 import { chartedIn } from '../src/lib/bridge-decks/charted'
 import { geoidGap, terrainHeight } from '../src/lib/bridge-decks/datum'
 import { surveyedWays, type Surveyed } from '../src/lib/bridge-decks/surveyed'
-import { inside, lngLat, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
+import { box, chains, inside, lngLat, meet, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
 
 type Sql = postgres.Sql
 
@@ -155,6 +155,19 @@ const isSurveyedGap = (sql: Sql) => sql`
   ${untagged(sql)} AND bridge_deck_class(tags) IS NOT NULL
   AND EXISTS (SELECT 1 FROM landmark_roadways r WHERE r.geom && geo_places.geom AND geo_places.osm_id = ANY(r.ways))`
 
+/**
+ * The joints of the decks that reach into a box. Where a ramp meets a road
+ * just outside what was read, the road's end there looks taken, though the
+ * road itself goes on: every way at these must be known, or the box beside
+ * this one, which knows them, makes another deck of the same road.
+ */
+function jointsIn(rows: Row[], [w, s, e, n]: Bbox): number[][] {
+  const at = new Map(rows.flatMap(r => [r.coords[0], r.coords[r.coords.length - 1]].map(c => [mercator(c[0], c[1]).join(','), c] as const)))
+  const [x0, y0] = mercator(w, n)
+  const [x1, y1] = mercator(e, s)
+  return chains(rows.map(r => toWay(r, new Map()))).filter(c => meet(box(c.points), [x0, y0, x1, y1])).flatMap(c => c.points.flatMap(p => { const c = at.get(p.join(',')); return c ? [c] : [] }))
+}
+
 /** Bridge ways around a box, followed beyond it for as long as a deck carries on. */
 export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
   const margin = 0.01
@@ -168,10 +181,11 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
     const degree = new Map<string, number>()
     for (const r of rows) for (const c of [r.coords[0], r.coords[r.coords.length - 1]]) degree.set(c.join(','), (degree.get(c.join(',')) ?? 0) + 1)
     const open = [...degree].filter(([k, d]) => d === 1 && !asked.has(k)).map(([k]) => k.split(',').map(Number))
-    if (!open.length) break
-    for (const c of open) asked.add(c.join(','))
+    const ends = [...new Map([...open, ...jointsIn(rows, [w, s, e, n]).filter(c => !asked.has(c.join(',')))].map(c => [c.join(','), c])).values()]
+    if (!ends.length) break
+    for (const c of ends) asked.add(c.join(','))
     const found: Row[] = await sql`
-      SELECT DISTINCT ON (b.id) b.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      SELECT DISTINCT ON (b.id) b.* FROM unnest(${ends.map(c => c[0])}::float8[], ${ends.map(c => c[1])}::float8[]) AS o(lng, lat)
       CROSS JOIN LATERAL (${bridgeWays(sql)}
         WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isBridge(sql)}) b`
     // A named walkway mapped as footbridges over each street with untagged stretches between is one deck across them.
