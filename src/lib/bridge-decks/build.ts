@@ -1067,6 +1067,17 @@ function onDeck(chain: Chain, p: Point): boolean {
 /** Metres over which an eased end is brought back onto the road it lands on. */
 const SETTLE_RUN = 30
 
+/** Least climb between a deck's two ends that is a slope, in metres, and how far the ground under it may lie from an even one, on average, as a share of that climb. */
+const HILL = { climb: 3, off: 0.2 }
+
+/** Whether the ground climbs with the deck from one end to the other, as under a street or an incline up a hill: its ends stand where the terrain has them. Ground lost at one end lies flat, and steps up to the other. */
+function onHill(chain: Chain, ground: number[]): boolean {
+  const d = along(chain.points)
+  const [last, total] = [ground.length - 1, d[d.length - 1]]
+  const climb = ground[last] - ground[0]
+  return Math.abs(climb) > HILL.climb && ground.reduce((sum, g, i) => sum + Math.abs(g - ground[0] - (climb * d[i]) / total), 0) / ground.length < HILL.off * Math.abs(climb)
+}
+
 /** How far from an end's road the deck's other end, or that of a deck beside it, may stand and still bear it out, and at most, in metres. */
 const BORNE = { by: 1, most: 3 }
 
@@ -1087,7 +1098,7 @@ function foundEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Ar
     }) : []
   })
   const found = ends.filter(e => {
-    if (!lost[e.k][e.end]) return false
+    if (!lost[e.k][e.end] || (grounded[e.k][0] && grounded[e.k][1] && onHill(shaped[e.k], ground[e.k]!))) return false
     const near = FILL.twin / metresPerUnit(e.at[1])
     // A deck that lands here on ground the terrain has shows where the ground is.
     if (ends.some(o => o.k !== e.k && o.kind === e.kind && !lost[o.k][o.end] && e.height - o.height > BORNE.by * 1.5 && Math.hypot(o.at[0] - e.at[0], o.at[1] - e.at[1]) < near)) return false
@@ -1108,6 +1119,9 @@ function foundEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Ar
   return moved
 }
 
+/** Railways that climb no steeper than TRACK.grade, by a deck's `road`: not a tram, a funicular, a rack or cable railway or a people mover, nor a street with a former railway in it. */
+const TRAIN = /^(rail|subway|light_rail)\//
+
 /** How near a track's end lies to another track it meets, in metres. */
 const LEVELS = 3
 
@@ -1124,11 +1138,11 @@ const TRACK = { grade: 0.04, slack: 1, near: 5, beside: 8, along: 0.98 }
 function railEnds(shaped: Chain[], ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, lands: Array<[Landing | null, Landing | null]>, held: (k: number) => boolean) {
   const stood = (k: number) => ([0, 1] as const).map(i => lands[k][i]?.height ?? ground[k]![i ? ground[k]!.length - 1 : 0])
   const put = (k: number, end: 0 | 1, height: number) => (lands[k][end] = { height, run: 0, bank: false })
-  const tracks = shaped.flatMap((c, k) => (c.kind === 'rail' && ground[k] && grounded[k][0] && grounded[k][1] && !held(k) ? [k] : []))
+  const tracks = shaped.flatMap((c, k) => (TRAIN.test(c.road ?? '') && c.kind === 'rail' && ground[k] && grounded[k][0] && grounded[k][1] && !held(k) ? [k] : []))
   const steep = tracks.filter(k => {
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
-    if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
+    if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack || onHill(shaped[k], ground[k]!)) return false
     // A high end on its own terrain or bank is known, and the low one's ground is not the track's; one put on a bank found farther on is a guess, and gives way.
     const low = a < b ? 0 : 1
     const high = (1 - low) as 0 | 1
