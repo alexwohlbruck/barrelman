@@ -12,6 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* **Bridge decks that a rebuild leaves alone.** Where stored heights are known to be better than what the rules make, `UPDATE bridge_decks SET kept = true WHERE id = ANY(...)` marks the rows. Build Bridge Decks and Update Bridge Decks keep a marked row while its ways, their layer and their line are the same in OSM and give it no height; else they replace it, unmarked.
 * **Racing circuits.** A new `raceways` detail source, in the `detail` bundle: `highway=raceway` from kart tracks to speedways, with sport, surface, bridge, layer and a width in metres, from the tag or from what is usual for the sport and fits between the bends. Built like the other stored layers, on the first refresh after the upgrade.
 
 ### Fixed

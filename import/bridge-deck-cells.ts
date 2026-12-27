@@ -397,6 +397,33 @@ export async function missingTables(sql: Sql): Promise<string[]> {
 const envelope = (sql: Sql, [w, s, e, n]: UnitBox) =>
   sql`ST_MakeEnvelope(${toDegrees(w - 1)}, ${toDegrees(s - 1)}, ${toDegrees(e + 1)}, ${toDegrees(n + 1)}, 4326)`
 
+/** How far a deck's line may lie from the stored one and still be the same, in metres: what rounding it to degrees moves it. */
+const SAME_LINE = 0.05
+
+/**
+ * The stored rows marked `kept` that a rebuild of `boxes` leaves alone: those
+ * it builds again under the same id, of the same ways and layer, along the
+ * same line, in either direction. One given a height in OSM since, on its ways
+ * or their nodes, or whose ways changed at all, is replaced as any other.
+ */
+async function keptIds(sql: Sql, boxes: UnitBox[], built: Deck[], ways: Way[]): Promise<Set<string>> {
+  const rows: Array<{ id: string; ways: string[]; layer: number; coords: Array<[number, number]> }> = (await Promise.all(boxes.map(box => sql`
+    SELECT id, ways::text[] AS ways, layer, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords FROM bridge_decks
+    WHERE kept AND format = ${FORMAT} AND anchor && ${envelope(sql, box)}
+      AND anchor_x >= ${box[0]} AND anchor_x < ${box[2]} AND anchor_y >= ${box[1]} AND anchor_y < ${box[3]}`))).flat() as any
+  if (!rows.length) return new Set()
+  const byId = new Map(built.map(d => [d.id, d]))
+  const given = new Set(ways.filter(w => w.ele !== undefined || w.pins?.length).map(w => w.id))
+  const sorted = (ids: Array<string | number>) => ids.map(String).sort().join()
+  return new Set(rows.filter(r => {
+    const d = byId.get(r.id)
+    if (!d || d.layer !== r.layer || d.points.length !== r.coords.length || sorted(d.ways) !== sorted(r.ways) || d.ways.some(w => given.has(w))) return false
+    const line = r.coords.map(([lng, lat]) => mercator(lng, lat))
+    const near = (a: Point[]) => a.every((p, i) => Math.hypot(p[0] - d.points[i][0], p[1] - d.points[i][1]) * metresPerUnit(p[1]) < SAME_LINE)
+    return near(line) || near(line.reverse())
+  }).map(r => r.id))
+}
+
 /**
  * Rebuilds the decks anchored in `boxes`, read in one go: neighbouring boxes
  * share most of what they read, so building them together is cheaper than one
@@ -410,7 +437,8 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
   const around: Bbox = degreeBox([Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
     Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))])
   const rows = await waysAround(sql, around)
-  const decks: Deck[] = rows.length ? await buildDecks(await inputFor(sql, rows), dem) : []
+  const input = rows.length ? await inputFor(sql, rows) : null
+  const decks: Deck[] = input ? await buildDecks(input, dem) : []
   const placed = decks.map(d => {
     const lngLats = d.points.map(p => lngLat(p) as [number, number])
     const xs = lngLats.map(p => p[0])
@@ -418,7 +446,9 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
     const [lng, lat] = lngLat(d.midpoint)
     return { d, at: [toUnits(lng), toUnits(lat)] as UnitPoint, lngLats, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as Bbox }
   })
-  const mine = placed.filter(p => boxes.some(b => contains(b, p.at)))
+  const own = placed.filter(p => boxes.some(b => contains(b, p.at)))
+  const kept = await keptIds(sql, boxes, own.map(p => p.d), input?.ways ?? [])
+  const mine = own.filter(p => !kept.has(p.d.id))
   const meshes = await bakeDeckFiles(sql, dem, mine.map(p => p.d), decks)
   const deleted = new Set<string>()
   await sql.begin(async rawTx => {
@@ -426,7 +456,7 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
     for (const box of boxes) {
       const [w, s, e, n] = box
       const gone: Array<{ id: string }> = await tx`DELETE FROM bridge_decks WHERE anchor && ${envelope(tx, box)}
-        AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n}
+        AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n} AND id <> ALL(${[...kept]}::text[])
         RETURNING id`
       for (const { id } of gone) deleted.add(id)
     }
@@ -468,11 +498,11 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
                 ST_MakeEnvelope(${toDegrees(w)}, ${toDegrees(s)}, ${toDegrees(e)}, ${toDegrees(n)}, 4326))
         ON CONFLICT (cell) DO NOTHING`
   })
-  const kept = new Set(mine.map(p => p.d.id))
+  const written = new Set(mine.map(p => p.d.id))
   return {
     stored: mine.length,
     built: placed.map(p => ({ id: p.d.id, anchor: p.at, box: p.box })),
-    moved: placed.filter(p => deleted.has(p.d.id) && !kept.has(p.d.id)).map(p => p.at),
+    moved: placed.filter(p => deleted.has(p.d.id) && !written.has(p.d.id)).map(p => p.at),
   }
 }
 

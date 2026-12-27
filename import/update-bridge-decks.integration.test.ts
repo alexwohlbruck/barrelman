@@ -158,6 +158,49 @@ run('incremental bridge decks', () => {
     }, 60_000)
   })
 
+  describe('a deck marked as kept', () => {
+    const heightsOf2 = async () => (await sql<{ heights: number[]; kept: boolean }[]>`SELECT heights, kept FROM bridge_decks WHERE '2' = ANY(ways::text[])`)[0]
+    const mark = () => sql`UPDATE bridge_decks SET kept = true, heights = array_fill(250::real, ARRAY[cardinality(heights)]) WHERE '2' = ANY(ways::text[])`
+    const node = `('node/901', 'N', 901, '{}', '{"ele": "212"}', ST_SetSRID(ST_MakePoint(-80.8315, ${Y}), 4326), 'point')`
+    const rebuild = async (change: string, ids: string[], edited = ids) => {
+      await replay(ids, edited, change)
+      expect(await queued()).toBeGreaterThan(0)
+      expect(await updateDecks(sql, flat(), 100)).toBe(0)
+      expect(await queued()).toBe(0)
+    }
+
+    test('keeps its heights through a rebuild while its bridge is the same, and loses them once OSM gives one', async () => {
+      const others = (await decks()).length
+      await mark()
+      // The road it lands on is edited: its cell is rebuilt round it.
+      await rebuild('SELECT 1', ['way/4'])
+      expect(await heightsOf2()).toEqual({ heights: expect.arrayContaining([250]), kept: true })
+      expect((await decks()).length).toBe(others)
+      // Nor does a line stored the other way round make it another bridge.
+      await sql`UPDATE bridge_decks SET geom = ST_Reverse(geom) WHERE kept`
+      await rebuild('SELECT 1', ['way/4'])
+      expect((await heightsOf2()).kept).toBe(true)
+      await rebuild(`INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type) VALUES ${node}`, ['node/901'])
+      expect((await heightsOf2()).kept).toBe(false)
+      expect(Math.max(...(await heightsOf2()).heights)).toBeLessThan(215)
+      await rebuild(`DELETE FROM geo_places WHERE id = 'node/901'`, ['node/901'])
+    }, 120_000)
+
+    test('is replaced once its way moves or takes another layer', async () => {
+      const was = line([-80.834, Y], [-80.832, Y])
+      for (const [there, back] of [
+        [`UPDATE geo_places SET geom = ST_GeomFromText('${line([-80.834, Y], [-80.833, Y + 0.00001], [-80.832, Y])}', 4326) WHERE id = 'way/2'`, `UPDATE geo_places SET geom = ST_GeomFromText('${was}', 4326) WHERE id = 'way/2'`],
+        [`UPDATE geo_places SET tags = tags || '{"layer": "2"}' WHERE id IN ('way/2', 'way/3')`, `UPDATE geo_places SET tags = tags || '{"layer": "1"}' WHERE id IN ('way/2', 'way/3')`],
+      ]) {
+        await mark()
+        await rebuild(there, ['way/2', 'way/3'])
+        expect((await heightsOf2()).kept).toBe(false)
+        expect(Math.max(...(await heightsOf2()).heights)).toBeLessThan(240)
+        await rebuild(back, ['way/2', 'way/3'])
+      }
+    }, 120_000)
+  })
+
   describe('a cycle that deletes, untags and adds bridges', () => {
     beforeAll(async () => {
       await replay(['way/3', 'way/5', 'way/6', 'way/7'], ['way/3', 'way/5', 'way/6', 'way/7'], `
