@@ -1031,6 +1031,7 @@ postgres:
         direction: direction
         outline: outline
         part: part
+        tier: tier
         fountain: fountain
         lit: lit
         height: height

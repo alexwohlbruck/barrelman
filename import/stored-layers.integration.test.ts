@@ -205,7 +205,7 @@ const features: Feature[] = [
   point(-104.09995, 32.40005, { amenity: 'fountain', fountain: 'nozzle' }),
   point(-104.2, 32.4, { amenity: 'fountain', lit: 'no' }),
   area(-104.25, 32.4, 0.0003, { amenity: 'fountain' }),
-  area(-104.2499, 32.4001, 0.0001, { amenity: 'fountain' }),
+  area(-104.2499, 32.4001, 0.0001, { amenity: 'fountain', level: '2' }),
   area(-104.3, 32.4, 0.0001, { amenity: 'fountain', fountain: 'drinking' }),
   area(-104.4, 32.4, 0.0001, { amenity: 'fountain', building: 'yes' }),
 
@@ -452,16 +452,16 @@ run('stored tile layers', () => {
   })
 
   test('fountains mapped as an area come as a point with their outline', async () => {
-    const rows = await sql`SELECT kind, outline, part, fountain, lit, height, material
+    const rows = await sql`SELECT kind, outline, part, tier, fountain, lit, height, material
       FROM street_furniture_live WHERE kind LIKE 'fountain%' AND ST_X(centroid) BETWEEN -105 AND -104 ORDER BY fid`
     const row = (kind: string, more = {}) =>
-      ({ kind, outline: null, part: null, fountain: null, lit: null, height: null, material: null, ...more })
+      ({ kind, outline: null, part: null, tier: null, fountain: null, lit: null, height: null, material: null, ...more })
     expect(rows.map(r => ({ ...r, outline: r.outline && r.outline.split(' ').length }))).toEqual([
       row('fountain_basin', { outline: 4, fountain: 'splash_pad', lit: 'yes', height: 2, material: 'granite' }),
       row('fountain_jet', { part: 'yes', fountain: 'nozzle' }),
       row('fountain', { lit: 'no' }),
       row('fountain_basin', { outline: 4, part: 'holds' }),
-      row('fountain_basin', { outline: 4 }),
+      row('fountain_basin', { outline: 4, tier: 2 }),
     ])
     // 0.0001 degrees are 9.4 m east and 11.1 m north there.
     const corners = rows[0].outline.split(' ').map((c: string) => c.split(',').map(Number))
