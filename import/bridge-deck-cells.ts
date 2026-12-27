@@ -131,6 +131,11 @@ const untagged = (sql: Sql) => sql`
 const isGap = (sql: Sql) => sql`
   ${untagged(sql)} AND COALESCE(tags->>'layer', '0') = '0' AND bridge_deck_class(tags) = 'path'
   AND COALESCE(tags->>'footway', '') NOT IN ('sidewalk', 'crossing')`
+/** Longest piece of a road or its sidewalk between two of its bridges, with no street meeting it, that is the bridge's: over the piers of one that opens, mostly. */
+const PIER_MAX = 30
+const isPier = (sql: Sql) => sql`
+  ${untagged(sql)} AND ST_Length(geom::geography) < ${PIER_MAX} AND COALESCE(tags->>'layer', '0') !~ '^-' AND COALESCE(tags->>'embankment', 'no') = 'no'
+  AND (bridge_deck_class(tags) = 'road' OR tags->>'footway' = 'sidewalk')`
 /** One a landmark's survey names: it was measured as part of the bridge, whatever its tags leave out. */
 const isSurveyedGap = (sql: Sql) => sql`
   ${untagged(sql)} AND bridge_deck_class(tags) IS NOT NULL
@@ -172,6 +177,17 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
       WHERE g.road = o.road AND EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(f.far, 1e-7) AND ST_DWithin(b.geom, f.far, 1e-7)
         AND b.geom_type = 'line' AND ${isBridge(sql)} AND b.osm_id::text <> o.id
         AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = o.road)` : []
+    // So is a road in pieces with a few metres between them left untagged: each piece would come down to the river there.
+    gaps.push(...await sql<Row[]>`
+      SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      CROSS JOIN LATERAL (${bridgeWays(sql)}
+        WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isPier(sql)}) g
+      WHERE (SELECT count(*) FROM (VALUES (g.coords->0), (g.coords->-1)) AS e(c)
+        CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint((e.c->>0)::float8, (e.c->>1)::float8), 4326) AS p) q
+        WHERE EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(b.geom, q.p, 1e-7) AND b.geom_type = 'line' AND ${isBridge(sql)}
+            AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = g.road)
+          AND NOT EXISTS (SELECT 1 FROM geo_places x WHERE x.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(x.geom, q.p, 1e-7) AND x.geom_type = 'line' AND x.osm_type = 'W'
+            AND x.osm_id::text <> g.id AND bridge_deck_class(x.tags) IS NOT NULL AND COALESCE(x.tags->>'bridge', 'no') = 'no')) = 2`)
     // So is a surveyed road or track with an untagged stretch between two bridges, which would else come down to the ground at each end of it.
     if (surveys) gaps.push(...await sql<Row[]>`
       SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
