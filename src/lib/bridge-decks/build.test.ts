@@ -346,6 +346,68 @@ describe('buildDecks', () => {
     })
   })
 
+  describe('a station\'s passage', () => {
+    // A line on stilts along a street, and a passage across it between two flights of steps, each up from its platform.
+    const line: Way = { ...way(1, -300, 300, 'rail'), width: 5, layer: 2, road: 'subway/Loop' }
+    const walk = (id: number, points: Point[], layer: number, road: string): Way => ({ id, points, kind: 'path', layer, width: 2, road })
+    const steps = (layer: number) => [walk(3, [east(0, -14), east(0, -9)], layer, 'steps/'), walk(4, [east(0, 14), east(0, 9)], layer, 'steps/')]
+    const passage = walk(2, [east(0, -9), east(0, 9)], 1, 'footway/')
+    // Streets it crosses hold the line up.
+    const crossed = [-60, 0, 60].map(x => ({ kind: 'road' as const, points: [east(x + 20, -40), east(x + 20, 40)] }))
+    const build = (ways: Way[]) =>
+      buildDecks(input({ ways, crossed, onGround: new Set([key(east(0, -14)), key(east(0, 14))]) }), ground(180)).then(decks => (id: number) => Math.max(...decks.find(d => d.ways.includes(id))!.heights) - 180)
+
+    it('does not lift the line it is mapped under', async () => {
+      const alone = (await build([line]))(1)
+      const under = await build([line, passage, ...steps(2)])
+      expect(alone).toBeGreaterThan(5)
+      expect(under(1)).toBeCloseTo(alone, 1)
+    })
+
+    it('does not lift it either where it hangs between steps up from the street', async () => {
+      const alone = (await build([line]))(1)
+      // Each flight lands at its foot; the passage meets the head of one, and the other partway.
+      const ways = [line, passage, walk(3, [east(-12, -9), east(0, -9)], 2, 'steps/'), walk(4, [east(-12, 9), east(0, 9), east(12, 9)], 2, 'steps/')]
+      const decks = await buildDecks(input({ ways, crossed, onGround: new Set([key(east(-12, -9)), key(east(-12, 9)), key(east(12, 9))]) }), ground(180))
+      expect(Math.max(...decks.find(d => d.ways.includes(1))!.heights) - 180).toBeCloseTo(alone, 1)
+    })
+
+    it('runs over the line where its steps on both sides do', async () => {
+      const alone = (await build([line]))(1)
+      const over = await build([line, passage, ...steps(3)])
+      expect(over(1)).toBeCloseTo(alone, 1)
+      expect(over(2)).toBeGreaterThan(alone + 4)
+      // As high as it must to clear the line, not a clearance for each of three layers.
+      expect(over(2)).toBeLessThan(alone + 8)
+    })
+
+    it('comes down from its layers only where nobody could climb to them', async () => {
+      const crossed = [{ kind: 'road' as const, points: [east(-40), east(40)] }]
+      const top = async (run: number) => {
+        const ramps = [walk(3, [east(0, -9 - run), east(0, -9)], 2, 'cycleway/'), walk(4, [east(0, 9 + run), east(0, 9)], 2, 'cycleway/')]
+        const decks = await buildDecks(input({ ways: [passage, ...ramps], crossed, onGround: new Set([key(east(0, -9 - run)), key(east(0, 9 + run))]) }), ground(180))
+        return Math.max(...decks.find(d => d.ways.includes(2))!.heights) - 180
+      }
+      expect(await top(30)).toBeLessThan(7)
+      expect(await top(150)).toBeGreaterThan(11)
+    })
+
+    it('stands no lower than the bank its steps come from', async () => {
+      const bank = { async load() {}, at: ([, y]: Point) => (Math.abs(y - east(0)[1]) > Math.abs(east(0, 12)[1] - east(0)[1]) ? 192 : 180) }
+      const crossed = [{ kind: 'road' as const, points: [east(-40), east(40)] }]
+      const decks = await buildDecks(input({ ways: [passage, ...steps(2)], crossed, onGround: new Set([key(east(0, -14)), key(east(0, 14))]) }), bank)
+      expect(Math.min(...decks.find(d => d.ways.includes(2))!.heights)).toBeGreaterThan(191)
+    })
+
+    it('lifts it as before where the walkway\'s own height is known', async () => {
+      const bridge = walk(2, [east(0, -14), east(0, 14)], 1, 'footway/')
+      const banks = { async load() {}, at: ([, y]: Point) => (Math.abs(y - east(0)[1]) > Math.abs(east(0, 6)[1] - east(0)[1]) ? 188 : 180) }
+      const [alone, both] = await Promise.all([[line], [line, bridge]].map(ways => buildDecks(input({ ways, onGround: new Set([key(east(0, -14)), key(east(0, 14))]) }), banks)))
+      const top = (d: typeof both) => Math.max(...d.find(x => x.ways.includes(1))!.heights)
+      expect(top(both)).toBeGreaterThan(top(alone) + 3)
+    })
+  })
+
   describe('room for ships', () => {
     // A tidal river 300 m wide, mapped by its coast alone.
     const river = (level: number) => ({ async load() {}, at: ([x]: Point) => (x > east(200)[0] && x < east(500)[0] ? level : level + 2 + Math.abs(x - east(350)[0]) / 5e3) })

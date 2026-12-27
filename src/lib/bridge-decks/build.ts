@@ -40,6 +40,7 @@ import {
   SIDEWALK_REACH,
   LANDING,
   type Landing,
+  LAYER_CLEARANCE,
   MAX_GRADE,
   MAX_REACH,
   TERRAIN_SLACK,
@@ -285,6 +286,8 @@ function needs(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckInput, 
   const out = [...fixedNeeds(s, input, bases)]
   for (const lower of below) {
     if (!meet(own, box(lower.chain.points))) continue
+    // No railway is bent over a passage carried by walkways alone, whose height is a guess: its line says more.
+    if (s.chain.kind === 'rail' && hanging(lower)) continue
     // A lower deck resting on this one forks off it at its own level: it is not cleared near where it rests.
     const total = lower.d[lower.d.length - 1]
     const rests = lower.on.filter(r => r.deck === s).map(r => (r.at === lower.chain.points[0] ? 0 : total))
@@ -1262,6 +1265,21 @@ function restingOn(s: Solved, end: 0 | 1, solved: Solved[]): { height: number; o
 }
 
 /**
+ * A walkway that goes on at both ends over the layer of a deck it crosses runs
+ * over that deck, whatever its own `layer` says: a passage over a station's
+ * tracks between two flights of steps tagged above them.
+ */
+function liftPassages(shaped: Fitted[], ends: string[][]) {
+  for (const [k, c] of shaped.entries()) {
+    if (c.kind !== 'path') continue
+    const on = ends[k].map(e => Math.min(...shaped.flatMap((o, j) => (j !== k && o.kind === 'path' && ends[j].includes(e) ? [o.layer] : []))))
+    const layer = Math.min(...on)
+    if (!Number.isFinite(Math.max(...on)) || layer <= c.layer) continue
+    if (shaped.some(o => o.kind !== 'path' && o.layer > c.layer && o.layer < layer && meet(box(c.points), box(o.points)) && crossings(c.points, o.points).length > 0)) c.layer = layer
+  }
+}
+
+/**
  * Where a ramp changes `layer` partway, its two decks meet end to end with
  * neither end held, and each would rest on the other's guess forever: a
  * guess of LAYER_CLEARANCE per layer stood ramps 10 m too high. The joint
@@ -1278,12 +1296,65 @@ function joint(s: Solved, end: 0 | 1, on: Solved): number | null {
   return zs + ((zOn - zs) * ds) / (ds + dOn)
 }
 
+/** Whether a deck's height is told by more than its layers and the walkways it meets. A roadway's sidewalk stands as high as the roadway. */
+const known = (s: Solved) => s.chain.kind !== 'path' || s.pins.length > 0 || !!sidewalks.get(s.chain)?.some(Boolean)
+const free = (s: Solved, end: number) => !s.grounded[end] && s.held?.[end] == null && !s.chain.lid?.[end]
+const restAt = (s: Solved, end: number) => s.on.find(r => r.at === s.chain.points[end ? s.chain.points.length - 1 : 0])?.deck
+
+/** A walkway carried by other walkways alone, as a station's passages between its flights of steps are: neither end lands, is held or meets a roadway's deck. */
+function hanging(s: Solved): boolean {
+  if (known(s) || s.hung || s.needs.some(n => n.exact)) return false
+  return [0, 1].every(end => {
+    const on = restAt(s, end)
+    return free(s, end) && (!on || !known(on))
+  })
+}
+
+/**
+ * One whose height nothing tells: each end meets nothing, or only the free end
+ * of the next, as a passage between two flights of steps does. Each then rests
+ * on the other's guess, a LAYER_CLEARANCE per layer of the steps.
+ */
+function floating(s: Solved): boolean {
+  return hanging(s) && [0, 1].every(end => {
+    const on = restAt(s, end)
+    const other = on ? on.ends.findIndex(p => key(p) === key(s.ends[end])) : -1
+    return !on || (other >= 0 && free(on, other))
+  })
+}
+
+/** How high the far end of a walkway stands that is met at `p`, where that is known: on the ground, held, or on a road or railway's deck. */
+function leadsTo(s: Solved, p: Point): number {
+  const last = s.chain.points.length - 1
+  const far = beside(s.chain.points, p).segment > last / 2 ? 0 : 1
+  const at = far ? last : 0
+  const on = s.on.find(r => r.at === s.chain.points[at])?.deck
+  return s.grounded[far] || s.held?.[far] != null || (on && on.chain.kind !== 'path') ? s.z[at] : -Infinity
+}
+
+/** Steepest a way up to a walkway climbs, as a share: a ramp, and a flight of steps. */
+const WALK = { ramp: 0.12, steps: 0.7 }
+
+/** Whether the layers of a walkway and of what leads up to it put it higher than that can climb to from where it starts. */
+function outOfReach(s: Solved): boolean {
+  const guess = Math.min(s.g[0], s.g[s.g.length - 1]) + LAYER_CLEARANCE * Math.max(1, s.chain.layer, ...s.on.map(r => r.deck.chain.layer))
+  return s.on.some(({ deck, at }) => {
+    const from = leadsTo(deck, at)
+    return Number.isFinite(from) && guess - from > (deck.chain.road?.startsWith('steps') ? WALK.steps : WALK.ramp) * deck.d[deck.d.length - 1] + 1
+  })
+}
+
 /** A deck solved again against its needs and what its ends rest on now. */
 function resolve(s: Solved, solved: Solved[]) {
   // An end held on an embankment meets the road on it, not a deck that happens to lie alongside.
   const rests = ([0, 1] as const).map(i => (s.grounded[i] || s.held?.[i] != null ? null : restingOn(s, i, solved)))
   s.on = rests.flatMap((r, i) => (r ? [{ deck: r.on, at: s.chain.points[i ? s.chain.points.length - 1 : 0] }] : []))
   const resting = rests.map((r, i) => (r ? Math.max(joint(s, i as 0 | 1, r.on) ?? r.height, continued(s, i as 0 | 1, r.on)) : s.held?.[i] ?? s.lands[i]?.height ?? null)) as [number | null, number | null]
+  // Where nobody could walk up to where its layers put it, a passage stands as high as what it crosses asks.
+  if (s.needs.length && floating(s) && outOfReach(s)) {
+    const top = Math.max(...s.needs.map(n => n.height), ...s.on.map(r => leadsTo(r.deck, r.at)))
+    for (const i of [0, 1] as const) resting[i] = Math.min(resting[i] ?? Infinity, top)
+  }
   s.z = solve({ ...s.chain, grounded: s.grounded }, s.g, s.needs, resting, s.pins)
   dipped(s)
 }
@@ -1706,6 +1777,7 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
     if (!shape) return widen(fit ? { ...c, edges: fit } : c, STEP)
     return widen({ ...c, sides: shape.sides, caps: shape.caps, edges: [Math.max(...shape.sides[0]), Math.max(...shape.sides[1])] }, STEP)
   }))
+  liftPassages(shaped, decks.map(c => [c.points[0], c.points[c.points.length - 1]].map(key)))
   markSidewalks(shaped)
   // An elevated line follows its streets; on a bridge whose height is known it keeps the bridge's grade.
   const levelled = (o?: Outline) => o?.deck !== undefined || o?.top !== undefined
