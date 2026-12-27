@@ -395,7 +395,8 @@ $$;
 -- A point within such an area has `part` = `yes`, for a client that draws the
 -- area. An area has `part` = `holds` if others lie in it, as the tiers and small
 -- basins of large fountains do: the jets are theirs.
--- `tier` is the `level` of one that is raised over others, from 1.
+-- `tier` is the `level` of one that lies in another, over which it is raised;
+-- elsewhere a level is the floor of a building.
 -- `fountain`, `lit`, `height` and `material` are its tags, for all fountains.
 DROP VIEW IF EXISTS street_furniture_live;
 CREATE VIEW street_furniture_live AS
@@ -560,7 +561,12 @@ SELECT (a.osm_id * 4 + CASE a.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 EN
                 AND i.area_m2 BETWEEN 1 AND 0.9 * a.area_m2
                 AND ST_Contains(a.geom, ST_PointOnSurface(i.geom)))
             THEN 'holds' END,
-       CASE WHEN a.tags->>'level' ~ '^[1-9]$' THEN (a.tags->>'level')::int END,
+       CASE WHEN a.tags->>'level' ~ '^[1-6]$' AND EXISTS (
+              SELECT 1 FROM geo_places w
+              WHERE w.geom_type = 'area' AND w.tags->>'amenity' = 'fountain'
+                AND w.geom && a.geom AND w.area_m2 > a.area_m2 / 0.9
+                AND ST_Contains(w.geom, ST_PointOnSurface(a.geom)))
+            THEN (a.tags->>'level')::int END,
        a.tags->>'fountain', a.tags->>'lit', osm_metres(a.tags->>'height'), a.tags->>'material'
 FROM geo_places a
 CROSS JOIN LATERAL (SELECT cos(radians(ST_Y(a.centroid))) as k, ST_Transform(a.centroid, 3857) as c) m
