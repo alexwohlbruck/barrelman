@@ -954,6 +954,9 @@ crest (an `ele` mapped as the ground's changes little). Towers and anchorages ma
 them, cambered 1 % of the span down to each tower, on no piers. `layer` is not
 a height. Where OSM has none of this, `config/bridge-elevations.json` may give
 a deck height by the bridge's Wikidata item; adding the tag to OSM is better.
+In the US, a bridge over navigable water that OSM gives no height takes the
+clearance the National Bridge Inventory records for it, over the water nearest
+the record's point (`config/bridge-clearances/`; see its README).
 Failing all of these, a road deck leaves room for ships, up to 20 m by the width
 of the water, only where ships pass beneath it: a waterway tagged `ship=yes` or
 `designated`, a `waterway=fairway`, or a channel or route among the seamarks

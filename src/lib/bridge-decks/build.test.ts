@@ -3,6 +3,7 @@ import { buildDecks, CLEARANCE, numbered, STEP, TRACK_DEPTH, type DeckInput } fr
 import { Dem, demConfigured, sampleHeights, type Heights } from './dem'
 import { DECK_DEPTH, deckLevel } from './elevation'
 import { along, mercator, type Point, type Way } from './profile'
+import type { Charted } from './charted'
 import { recorded } from './recorded'
 
 const east = (m: number, north = 0): Point =>
@@ -312,6 +313,23 @@ describe('buildDecks', () => {
       expect(await middle(-1, { kind: 'path', width: 3 })).toBeLessThan(13)
       expect(await middle(-1, { movable: true })).toBeLessThan(13)
       expect(await middle(40)).toBeLessThan(13)
+    })
+
+    it('is what a public record gives, wherever its point lies on the bridge', async () => {
+      const charted = (clearance: number, over: Partial<Charted> = {}) => ({ charted: [{ point: east(80, 6), clearance, length: 700, ...over }] })
+      // Over the middle of the river; less than the room guessed at where ships pass, too.
+      expect(Math.abs((await middle(-1, {}, charted(12))) - 14)).toBeLessThan(1.5)
+      expect(await middle(-1, {}, { shipping: channel, ...charted(5) })).toBeLessThan(10)
+      // Of its own records the higher: the other is a ramp's.
+      expect(Math.abs((await middle(-1, {}, { charted: [...charted(12).charted, ...charted(6).charted] })) - 14)).toBeLessThan(1.5)
+      // A bridge that opens has its clearance closed.
+      expect(Math.abs((await middle(-1, { movable: true }, charted(12))) - 14)).toBeLessThan(1.5)
+      // Another bridge's, one it could not climb to, and water farther off than the bridge is long.
+      expect(await middle(-1, {}, charted(12, { point: east(80, 60) }))).toBeLessThan(10)
+      expect(await middle(-1, {}, charted(61))).toBeLessThan(10)
+      expect(await middle(-1, {}, charted(12, { length: 40 }))).toBeLessThan(10)
+      // A height on its nodes holds exactly.
+      expect(await middle(-1, { points: [east(0), east(350), east(700)], pins: [{ vertex: 1, height: 8 }] }, charted(20))).toBeCloseTo(9, 1)
     })
 
     it('gives way to what records the height', async () => {
