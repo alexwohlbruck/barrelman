@@ -66,6 +66,7 @@ import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DEC
 import { climbs, pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
 import { BELIEVED_GRADE, chartedWays, type Charted } from './charted'
+import { settlePiers } from './piers'
 import { bentPoints, blocked, nearestFree, obstacles, wayHalf, type Obstacles } from './supports'
 
 /** Metres between height samples. */
@@ -1614,8 +1615,11 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   // another deck, and lands at a dead end. A deck in an outline reaches as far
   // as the outline fitted it, not just its carriageway: shaping comes later
   // and needs to know which ends land.
+  // Nor is an end a dead one on a walkway since taken into the roadway beside it.
+  const taken = decks.flatMap(o => ways.filter(w => w.kind === 'path' && o.kind === 'road' && o.ways.includes(w.id)).map(w => ({ o, w, reach: Math.max(1, w.width / 2) })))
   const grounded = decks.map((c, k) => [c.points[0], c.points[c.points.length - 1]].map(p => {
     if (input.onGround.has(key(p))) return true
+    if (taken.some(({ o, w, reach }) => o !== c && covers(grow(box(w.points), reach), p) && beside(w.points, p).distance < reach)) return false
     return !decks.some((o, j) => {
       const reach = Math.max(1, ...(o.fit ?? o.edges))
       return j !== k && covers(grow(box(o.points), reach), p) && beside(o.points, p).distance < reach
@@ -1889,7 +1893,8 @@ async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground):
   return out
 }
 
-export async function buildDecks(input: DeckInput, ground: Ground): Promise<Deck[]> {
+export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck[]> {
+  const input = await settlePiers(asked, ground)
   const solved = await settled(input, ground)
   const moved = solved.some(s => s.pins.some(p => p.surveyed)) ? await ranOut(input, solved, ground) : null
   // A scrap of footbridge meeting nothing at either end would stand alone in mid air.
