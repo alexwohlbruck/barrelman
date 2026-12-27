@@ -2,14 +2,14 @@
  * Which raw OSM tags an `osm_roads` tile carries.
  *
  * The tile is for drawing the street itself (carriageway, lanes, kerbs, paint)
- * and the paths, rails, platforms and piers beside it,
+ * the paths, rails, platforms and piers beside it, and the runways it crosses,
  * so tags that say nothing about its shape are left out: names in other
  * languages, TIGER and import bookkeeping, addresses. Values are never changed.
  * Adding a key is not a format change; a reader looks keys up by name.
  */
 
 const WAY_KEYS = new Set([
-  'access', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
+  'access', 'aeroway', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
   'busway', 'capacity', 'change', 'covered', 'crossing', 'cutting', 'cycleway', 'direction', 'divider', 'electrified',
   'embankment', 'embedded_rails', 'est_width', 'foot', 'footway', 'gauge', 'handrail', 'height', 'highway', 'incline',
   'indoor', 'junction', 'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location', 'man_made', 'maxspeed',
@@ -45,8 +45,15 @@ function kept(tags: RawTags, keys: ReadonlySet<string>, prefixes: readonly strin
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
+/** Whether an outline is a hatched area painted on the road. */
+export const isPaintedArea = (tags: RawTags) =>
+  tags?.road_marking === 'restriction' || tags?.traffic_calming === 'painted_island'
+
+/** How a painted area looks. Only painted areas carry these; a path's `colour` says nothing about the street. */
+const PAINTED_KEYS = new Set([...WAY_KEYS, 'colour', 'pattern', 'road_marking', 'stroke'])
+
 /** The tags of a way that shape a street, sorted by key. */
-export const roadWayTags = (tags: RawTags) => kept(tags, WAY_KEYS, WAY_PREFIXES)
+export const roadWayTags = (tags: RawTags) => kept(tags, isPaintedArea(tags) ? PAINTED_KEYS : WAY_KEYS, WAY_PREFIXES)
 
 /** The tags of a node that mark something on a road (signals, crossings, signs, kerbs), sorted by key. */
 export function roadNodeTags(tags: RawTags): [string, string][] {

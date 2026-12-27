@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { cellAt, cellKey, ROAD_FILE_ZOOM, RoadFile, RoadFileWriter } from '../src/lib/osm-roads/file'
 import { encodeRoadTile, Writer, type RoadNode, type RoadWay, type TagList } from '../src/lib/osm-roads/format'
-import { isArea, MOTOR, PATHWAYS, RAILWAYS, roadReach, touches, type Box } from '../src/lib/osm-roads/select'
+import { isArea, ROAD_FILTERS, roadReach, touches, type Box } from '../src/lib/osm-roads/select'
 import { roadNodeTags, roadWayTags } from '../src/lib/osm-roads/tags'
 
 const { values: args } = parseArgs({
@@ -272,12 +272,13 @@ async function osmDate(pbf: string): Promise<string | null> {
 
 /** Sorts the roads of one extract into buckets. */
 async function readRoads(pbf: string, index: string, buckets: Buckets, sets: TagSets): Promise<number> {
+  // A store on disk belongs to one extract: what the one before left in it loses positions.
+  const store = index.indexOf(',')
+  if (store > 0) rmSync(index.slice(store + 1), { force: true })
   const filter = Bun.spawn(
     [
       'osmium', 'tags-filter', '--no-progress', '-f', 'pbf,pbf_compression=none', '-o', '-', pbf,
-      `w/highway=${[...MOTOR, ...PATHWAYS].join(',')}`, 'w/footway=sidewalk,crossing,traffic_island',
-      `w/railway=${RAILWAYS.join(',')}`, 'w/public_transport=platform', 'w/man_made=pier', 'w/barrier=kerb',
-      'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking,parking_space',
+      ...ROAD_FILTERS,
     ],
     { stdout: 'pipe', stderr: 'inherit' },
   )
