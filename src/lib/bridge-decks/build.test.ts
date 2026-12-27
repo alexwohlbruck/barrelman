@@ -300,6 +300,44 @@ describe('buildDecks', () => {
     })
   })
 
+  describe('a footbridge that ends over the ground', () => {
+    // On a bank at 203 in the west, its other end 3 m over the ground, and the path that goes on east from that.
+    const build = async (over: Partial<DeckInput>, east40: (past: number) => number = () => 200) => {
+      const past = ([x]: Point) => (x - east(0)[0]) / (east(1)[0] - east(0)[0]) - 40
+      const decks = await buildDecks(input({
+        ways: [{ ...way(1, 0, 40, 'path'), width: 3, pins: [{ vertex: 0, height: 203 }, { vertex: 1, height: 203 }] } as Way], onGround: new Set([key(east(0)), key(east(40))]),
+        crossed: [{ kind: 'path', points: [east(40), east(140)] }], ...over,
+      }), { async load() {}, at: p => (past(p) <= -20 ? 203 : east40(past(p))) })
+      // Up there in every case, or there would be nothing to come down from.
+      expect(decks[0].heights.at(-1)!).toBeCloseTo(203, 1)
+      return { bridge: decks[0], slope: decks.find(d => d.id.endsWith('/slope1')), decks }
+    }
+    it('has a slope of its own down to it, no steeper than 1 in 12', async () => {
+      const { bridge, slope } = await build({})
+      expect(slope!.kind).toBe('path')
+      expect(slope!.ways).toEqual([])
+      expect(slope!.heights[0]).toBeCloseTo(bridge.heights.at(-1)!, 1)
+      expect(slope!.heights.at(-1)!).toBeCloseTo(200, 1)
+      expect(slope!.length).toBeGreaterThan(35)
+      expect(slope!.grounded).toEqual([false, true])
+      const d = along(slope!.points)
+      slope!.heights.forEach((z, i) => i && expect((slope!.heights[i - 1] - z) / (d[i] - d[i - 1])).toBeLessThan(1 / 12 + 0.01))
+    })
+    it('has none where a road or another deck comes first, or no path goes on', async () => {
+      expect((await build({ crossed: [{ kind: 'path', points: [east(40), east(140)] }, { kind: 'road', points: [east(60, -30), east(60, 30)], half: 3 }] })).slope).toBeUndefined()
+      expect((await build({ crossed: [] })).slope).toBeUndefined()
+      expect((await build({ ways: [{ ...way(1, 0, 40, 'path'), width: 3, pins: [{ vertex: 0, height: 203 }, { vertex: 1, height: 203 }] } as Way, { ...way(2, 0, 0, 'path'), points: [east(58, -30), east(58, 30)], layer: 2 }] })).slope).toBeUndefined()
+    })
+    it('does not go down to the water where the terrain has lost the bank', async () => {
+      expect((await build({}, s => (s < 50 ? 200 : 204))).slope).toBeUndefined()
+    })
+    it('is not made for a sidewalk, which comes down with its road', async () => {
+      const { decks } = await build({ ways: [{ ...way(1, 0, 40, 'path'), width: 3, pins: [{ vertex: 0, height: 203 }, { vertex: 1, height: 203 }] } as Way, { ...way(2, 0, 40), points: [east(0, 6), east(40, 6)], pins: [{ vertex: 0, height: 203 }, { vertex: 1, height: 203 }] } as Way],
+        onGround: new Set([key(east(0)), key(east(40)), key(east(0, 6)), key(east(40, 6))]) })
+      expect(decks.some(d => d.id.includes('/slope'))).toBe(false)
+    })
+  })
+
   describe('the ends of a track', () => {
     const track = (id: number, north = 0, over: Partial<Way> = {}): Way => ({ ...way(id, 0, 40), points: [east(0, north), east(40, north)], kind: 'rail', width: 5, road: 'light_rail/Blue', ...over })
     const ends = (d: { heights: number[] }) => [d.heights[0], d.heights.at(-1)!]
