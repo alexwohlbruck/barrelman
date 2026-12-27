@@ -111,6 +111,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_street_objects_geom_idx
   AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
        OR tags->>'man_made' = 'flagpole');
 
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_gantries_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type = 'line' AND tags->>'man_made' = 'gantry';
+
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_bus_shelters_geom_idx
   ON geo_places USING gist (geom)
   WHERE geom_type IN ('point', 'area')

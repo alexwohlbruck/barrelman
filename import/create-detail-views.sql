@@ -1380,10 +1380,14 @@ SELECT ensure_stored_layer('wind_turbines', 'v1');
 -- its buses go, so it is not read. A stop on the road itself, or with no road
 -- near, says too little about where its shelter is. One mapped as a building is
 -- left to `buildings_3d`.
+--
+-- A sign gantry is mapped as a line from one post to the other. It is served as
+-- its middle, with its `width` in metres and facing the traffic of the road it
+-- spans, the fastest if there are more. One over no road is left out.
 DROP VIEW IF EXISTS street_objects_live;
 CREATE VIEW street_objects_live AS
 SELECT o.fid, o.id, o.geom, o.kind,
-       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity
+       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity, NULL::real as width
 FROM (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          id, geom,
@@ -1443,7 +1447,36 @@ LEFT JOIN LATERAL (
   ORDER BY ST_Distance(m.p, m.closest), r.osm_id
   LIMIT 1
 ) near ON true
-WHERE o.kind <> 'bus_shelter' OR near.away >= 2;
+WHERE o.kind <> 'bus_shelter' OR near.away >= 2
+UNION ALL
+SELECT (g.osm_id * 4 + 1), g.id, ST_Transform(ST_SetSRID(ST_MakePoint((ST_X(e.a) + ST_X(e.b)) / 2, (ST_Y(e.a) + ST_Y(e.b)) / 2), 3857), 4326),
+       'gantry',
+       ((e.along + CASE WHEN sin(radians(road.ahead + 180 - e.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
+       osm_metres(g.tags->>'height'), NULL, e.width::real
+FROM geo_places g
+CROSS JOIN LATERAL (
+  SELECT p.a, p.b, degrees(ST_Azimuth(p.a, p.b)) as along, ST_Distance(p.a, p.b) * cos(radians(ST_Y(g.centroid))) as width
+  FROM (SELECT ST_StartPoint(l.line) as a, ST_EndPoint(l.line) as b FROM (SELECT ST_Transform(g.geom, 3857) as line) l) p
+) e
+CROSS JOIN LATERAL (
+  SELECT degrees(ST_Azimuth(ST_LineInterpolatePoint(c.line, greatest(c.at - c.step, 0)),
+                            ST_LineInterpolatePoint(c.line, least(c.at + c.step, 1))))
+           + CASE WHEN r.tags->>'oneway' = '-1' THEN 180 ELSE 0 END as ahead
+  FROM geo_places r
+  CROSS JOIN LATERAL (SELECT ST_Transform(r.geom, 3857) as line) t
+  CROSS JOIN LATERAL (
+    SELECT t.line, 1 / greatest(ST_Length(t.line), 1) as step,
+           ST_LineLocatePoint(t.line, ST_ClosestPoint(t.line, ST_Transform(g.centroid, 3857))) as at
+  ) c
+  WHERE r.geom_type = 'line' AND GeometryType(r.geom) = 'LINESTRING' AND ST_Intersects(r.geom, g.geom)
+    AND r.tags->>'highway' IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
+                               'secondary', 'secondary_link', 'tertiary', 'unclassified', 'busway')
+  ORDER BY array_position(ARRAY['motorway', 'trunk', 'motorway_link', 'trunk_link', 'primary'], r.tags->>'highway'), r.osm_id
+  LIMIT 1
+) road
+WHERE g.geom_type = 'line' AND GeometryType(g.geom) = 'LINESTRING' AND g.tags->>'man_made' = 'gantry'
+  AND COALESCE(g.tags->>'layer', '0') !~ '^-' AND COALESCE(g.tags->>'indoor', 'no') = 'no'
+  AND e.width BETWEEN 4 AND 70;
 SELECT ensure_stored_layer('street_objects', 'v2');
 
 -- What rises above its surroundings without being mapped as a building, which

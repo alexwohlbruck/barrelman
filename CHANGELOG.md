@@ -12,7 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Bus shelters.** The tile source `street_objects` has a new `kind`, `bus_shelter`, for shelters mapped by themselves and for bus stops tagged `shelter=yes`, turned to the nearest road. Nothing else in the layer changes. Run **Map Detail Indexes** once, then rebuild `street_objects`.
+* **Bus shelters and sign gantries.** The tile source `street_objects` has a new `kind`, `bus_shelter`, for shelters mapped by themselves and for bus stops tagged `shelter=yes`, turned to the nearest road. Another new `kind`, `gantry`, has the sign gantries over roads with their `width`, facing the traffic. Nothing else in the layer changes. Run **Map Detail Indexes** once, then rebuild `street_objects`.
 
 ## [0.10.100] - 2026-12-27
 
