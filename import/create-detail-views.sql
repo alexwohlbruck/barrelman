@@ -1373,6 +1373,13 @@ SELECT ensure_stored_layer('wind_turbines', 'v1');
 -- flagpoles look the same from every side; a post box and a bike dock face the
 -- nearest road unless OSM gives a direction. Hydrants in a wall or under a lid
 -- and shops that rent out bikes are left out.
+--
+-- Most bus shelters are only a tag of their stop. Those stand at the stop with
+-- their front to the nearest road, unless the shelter itself is mapped within
+-- 15 m or another stop within 8 m has it already. `direction` of a stop is where
+-- its buses go, so it is not read. A stop on the road itself, or with no road
+-- near, says too little about where its shelter is. One mapped as a building is
+-- left to `buildings_3d`.
 DROP VIEW IF EXISTS street_objects_live;
 CREATE VIEW street_objects_live AS
 SELECT o.fid, o.id, o.geom, o.kind,
@@ -1399,23 +1406,45 @@ FROM (
              AND (tags ? 'shop' OR COALESCE(tags->>'bicycle_rental', 'docking_station') <> 'docking_station'))
     AND COALESCE(tags->>'indoor', 'no') = 'no'
     AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop')
+  UNION ALL
+  SELECT (s.osm_id * 4 + CASE s.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, s.id,
+         CASE WHEN s.geom_type = 'point' THEN s.geom ELSE ST_PointOnSurface(s.geom) END as geom,
+         'bus_shelter' as kind, NULL::real as direction, NULL::real as height, NULL::int as capacity
+  FROM geo_places s
+  WHERE s.geom_type IN ('point', 'area')
+    AND ((s.tags->>'highway' = 'bus_stop' AND s.tags->>'shelter' = 'yes')
+         OR (s.tags->>'amenity' = 'shelter' AND s.tags->>'shelter_type' = 'public_transport'))
+    AND COALESCE(s.tags->>'building', 'no') = 'no'
+    AND COALESCE(s.tags->>'indoor', 'no') = 'no' AND COALESCE(s.tags->>'tunnel', 'no') = 'no'
+    AND COALESCE(s.tags->>'layer', '0') !~ '^-'
+    AND COALESCE(s.tags->>'location', '') NOT IN ('indoor', 'underground', 'roof', 'rooftop')
+    AND (s.tags->>'amenity' = 'shelter' AND s.tags->>'shelter_type' = 'public_transport' OR NOT EXISTS (
+      SELECT 1 FROM geo_places t
+      WHERE t.geom_type IN ('point', 'area')
+        AND ((t.tags->>'highway' = 'bus_stop' AND t.tags->>'shelter' = 'yes')
+             OR (t.tags->>'amenity' = 'shelter' AND t.tags->>'shelter_type' = 'public_transport'))
+        AND ST_DWithin(t.geom, s.geom, 15 / 111320.0 / cos(radians(ST_Y(s.centroid))))
+        AND CASE WHEN t.tags->>'amenity' = 'shelter' THEN ST_DWithin(t.geom::geography, s.geom::geography, 15)
+                 ELSE t.osm_id < s.osm_id AND ST_DWithin(t.geom::geography, s.geom::geography, 8) END))
 ) o
 LEFT JOIN LATERAL (
-  SELECT degrees(ST_Azimuth(m.p, m.closest))::real as bearing
+  SELECT degrees(ST_Azimuth(m.p, m.closest))::real as bearing,
+         ST_Distance(m.p, m.closest) * cos(radians(ST_Y(o.geom))) as away
   FROM geo_places r
   CROSS JOIN LATERAL (
     SELECT q.p, ST_ClosestPoint(ST_Transform(r.geom, 3857), q.p) as closest
     FROM (SELECT ST_Transform(o.geom, 3857) as p) q
   ) m
-  WHERE o.kind IN ('post_box', 'bike_share') AND o.direction IS NULL
+  WHERE o.kind IN ('post_box', 'bike_share', 'bus_shelter') AND o.direction IS NULL
     AND r.geom_type = 'line' AND r.tags ? 'highway'
     AND r.tags->>'highway' IN ('trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
                                'residential', 'living_street', 'service', 'pedestrian', 'busway')
     AND ST_DWithin(r.geom, o.geom, 25 / 111320.0 / cos(radians(ST_Y(o.geom))))
   ORDER BY ST_Distance(m.p, m.closest), r.osm_id
   LIMIT 1
-) near ON true;
-SELECT ensure_stored_layer('street_objects', 'v1');
+) near ON true
+WHERE o.kind <> 'bus_shelter' OR near.away >= 2;
+SELECT ensure_stored_layer('street_objects', 'v2');
 
 -- What rises above its surroundings without being mapped as a building, which
 -- buildings_3d draws. Lamp posts mapped as lighting masts are no higher than

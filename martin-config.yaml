@@ -677,7 +677,7 @@ postgres:
       buffer: 0
       clip_geom: true
 
-    # Hydrants, post boxes, flagpoles and bike docks, from `street_objects` (see
+    # Hydrants, post boxes, flagpoles, bike docks and bus shelters, from `street_objects` (see
     # import/create-detail-views.sql).
     street_objects:
       schema: public

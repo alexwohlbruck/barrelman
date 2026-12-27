@@ -201,6 +201,16 @@ const features: Feature[] = [
   point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
   point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
 
+  { type: 'W', wkt: 'LINESTRING(-102.81 32.4001, -102.79 32.4001)', tags: { highway: 'secondary' } },
+  point(-102.8, 32.4, { highway: 'bus_stop', shelter: 'yes', direction: 'W' }),
+  point(-102.80005, 32.4, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.801, 32.4, { highway: 'bus_stop' }),
+  point(-102.802, 32.4001, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.803, 32.4002, { amenity: 'shelter', shelter_type: 'public_transport' }),
+  point(-102.80305, 32.4002, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.804, 32.4, { amenity: 'shelter', shelter_type: 'picnic_shelter' }),
+  point(-102.85, 32.4, { highway: 'bus_stop', shelter: 'yes' }),
+
   point(-103.1, 32.4, { man_made: 'mast', 'tower:type': 'communication', 'tower:construction': 'guyed_lattice', height: '175' }),
   point(-103.2, 32.4, { man_made: 'mast', 'tower:type': 'lighting' }),
   point(-103.3, 32.4, { man_made: 'tower', 'tower:type': 'communication', 'tower:construction': 'lattice' }),
@@ -440,6 +450,11 @@ run('stored tile layers', () => {
       row('post_box', { direction: 270 }),
       row('bike_share', { capacity: 19 }),
       row('flagpole', { height: 12 }),
+      // The second stop shares the first one's; the third has none; the next is
+      // on the road; then one mapped itself, for its stop too; no road is near
+      // the last.
+      row('bus_shelter', { direction: 0 }),
+      row('bus_shelter', { direction: 180 }),
     ])
   })
 
