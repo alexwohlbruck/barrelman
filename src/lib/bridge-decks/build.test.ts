@@ -303,6 +303,17 @@ describe('buildDecks', () => {
       for (const h of ends(deck)) expect(h).toBeCloseTo(225.5, 0)
     })
 
+    it('are left alone where neither stands on its own terrain', async () => {
+      // Banks the terrain has lost at both ends, found farther on at 226 and at 221: 5 m apart over 40 m, and no telling which is the track's.
+      const lost = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 226 : x > east(49)[0] ? 221 : 217) }
+      const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), lost)
+      const known = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 226 : x > east(38)[0] ? 221 : 217) }
+      const [level] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), known)
+      expect(Math.abs(ends(deck)[0] - ends(deck)[1])).toBeGreaterThan(4)
+      expect(Math.abs(ends(level)[0] - ends(level)[1])).toBeLessThan(0.5)
+      expect(ends(level)[0]).toBeCloseTo(221, 0)
+    })
+
     it('stay where a train climbs between them', async () => {
       const slope = { async load() {}, at: ([x]: Point) => (x < east(20)[0] ? 200 : 201.2) }
       const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), slope)
