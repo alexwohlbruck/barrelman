@@ -2337,7 +2337,11 @@ ALTER TABLE bridge_decks
   -- [{ ways, line: [[lng, lat], ...], heights: [metres, one per point], half: metres from its middle to its edge }, ...].
   ADD COLUMN IF NOT EXISTS approaches jsonb,
   ADD COLUMN IF NOT EXISTS caps real[],
-  ADD COLUMN IF NOT EXISTS mesh text;
+  ADD COLUMN IF NOT EXISTS mesh text,
+  -- Set by hand where the stored heights are known to be better than what the
+  -- rules make: a rebuild leaves the row as it is while its bridge is the same
+  -- in OSM, and else replaces it, unmarked (keptIds in import/bridge-deck-cells.ts).
+  ADD COLUMN IF NOT EXISTS kept boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS bridge_decks_geom_idx ON bridge_decks USING gist (geom);
 CREATE INDEX IF NOT EXISTS bridge_decks_anchor_idx ON bridge_decks USING gist (anchor);
 
