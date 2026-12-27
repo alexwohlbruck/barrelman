@@ -1125,8 +1125,8 @@ const TRAIN = /^(rail|subway|light_rail)\//
 /** How near a track's end lies to another track it meets, in metres. */
 const LEVELS = 3
 
-/** Steepest a railway climbs over a bridge, as a share, the metres its ends may differ by all the same, how near an end its own bank is found, and how near and alike in direction the next track of one bridge runs. */
-const TRACK = { grade: 0.04, slack: 1, near: 5, beside: 8, along: 0.98 }
+/** Steepest a railway climbs over a bridge, as a share, the metres its ends may differ by all the same, how near an end its own bank is found, how high over the terrain a walled bed can carry the track on from its end, and how near and alike in direction the next track of one bridge runs. */
+const TRACK = { grade: 0.04, slack: 1, near: 5, bed: 9, beside: 8, along: 0.98 }
 
 /**
  * Puts the ends of a track's bridge where a railway can run between them.
@@ -1143,14 +1143,15 @@ function railEnds(shaped: Chain[], racks: Set<number>, ground: Array<number[] | 
     const [a, b] = stood(k)
     const total = along(shaped[k].points)[shaped[k].points.length - 1]
     if (Math.abs(a - b) <= TRACK.grade * total + TRACK.slack) return false
-    // A high end on its own terrain or bank is known, and the low one's ground is not the track's. One put on a bank found farther on gives way:
-    // lidar mostly has the bridge level with that bank, but the track beyond is drawn on the terrain, which has lost it, and would lie metres under the deck.
+    // A high end on its own terrain or bank is known, and the low one's ground is not the track's. One put on a bank found farther on is right too:
+    // lidar has such bridges level with that bank. It gives way only where an end would stand higher over the terrain than a track's bed can come down from.
     const low = a < b ? 0 : 1
     const high = (1 - low) as 0 | 1
     const far = (lands[k][high]?.run ?? 0) > TRACK.near
     // Two guesses say nothing of each other.
     if (far && lands[k][low]) return false
-    if (far) put(k, high, Math.min(a, b))
+    const over = Math.max(a, b) - Math.min(ground[k]![0], ground[k]![ground[k]!.length - 1])
+    if (far && over > TRACK.bed) put(k, high, Math.min(a, b))
     else put(k, low, Math.max(a, b))
     return true
   })
