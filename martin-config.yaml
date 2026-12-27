@@ -694,6 +694,8 @@ postgres:
         direction: direction
         height: height
         capacity: capacity
+        colour: colour
+        cap: cap
       buffer: 0
       clip_geom: true
 
@@ -1029,6 +1031,15 @@ postgres:
       properties:
         kind: kind
         direction: direction
+        material: material
+        colour: colour
+        form: form
+        backrest: backrest
+        armrest: armrest
+        covered: covered
+        seats: seats
+        lights: lights
+        height: height
       buffer: 64
       clip_geom: true
 
