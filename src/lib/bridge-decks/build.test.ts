@@ -265,6 +265,22 @@ describe('buildDecks', () => {
       expect(level.heights.at(-1)!).toBeCloseTo(207, 0)
       expect(ramp.heights.at(-1)!).toBeLessThan(202)
     })
+    it('stays down where another deck lands beside it on ground the terrain has', async () => {
+      // The street beside runs on at 200 past its end.
+      const ground = over(slanted)
+      const [ramp, low] = await buildDecks(input({ ways: [way(1, 0, 60), { ...way(2, 0, 60), points: [east(0, 25), east(60, 25)] }], onGround: new Set([key(east(0)), key(east(60)), key(east(0, 25)), key(east(60, 25))]) }),
+        { async load() {}, at: p => (p[1] > east(0, 15)[1] && p[0] > east(0)[0] ? 200 : ground.at(p)) }).then(d => [1, 2].map(w => d.find(x => x.ways.includes(w))!))
+      expect(low.heights.at(-1)!).toBeLessThan(202)
+      expect(ramp.heights.at(-1)!).toBeLessThan(202)
+    })
+    it('is not held down by a short bridge joining it whose own ground the terrain has lost', async () => {
+      const ground = over(slanted), up = (p: Point) => (p[1] - east(0)[1]) / (east(0, 1)[1] - east(0)[1])
+      const link = (far: (past: number) => number) => buildDecks(input({ ways: [way(1, 0, 60), { ...way(2, 0, 60), points: [east(57, 0), east(57, 23)] }], onGround: new Set([key(east(0)), key(east(60)), key(east(57, 23))]) }),
+        { async load() {}, at: p => (up(p) > 8 ? far(up(p) - 23) : ground.at(p)) }).then(d => d.find(x => x.ways.includes(1))!.heights.at(-1)!)
+      // Its street stands 2 m above this one's: neither bears the other out.
+      expect(await link(s => slanted(s) + Math.min(2, Math.max(0, s - 6) / 10))).toBeCloseTo(207, 0)
+      expect(await link(() => 200)).toBeLessThan(203)
+    })
     it('stays down where the other end does, or where a street climbs from it', async () => {
       expect((await heights(slanted, 200.5)).at(-1)!).toBeLessThan(201)
       expect((await heights(s => Math.min(207, 200 + s * 0.12))).at(-1)!).toBeLessThan(203)
