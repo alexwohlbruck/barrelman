@@ -784,11 +784,11 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
  * of it over open water runs straight between its needs, for the ground under it
  * is the river's bed or its surface; but a road from `trestle` metres on comes down
  * past its high span and goes on low over the water. A shorter one mostly climbs all the way to its high span, or lies level
- * high up: of the decks of 1,500 to 2,700 m read beside lidar more were farther off when brought down. A railway climbs too gently for it.
+ * high up: of the decks of 1,500 to 5,000 m read beside lidar two in three were farther off when brought down. A railway climbs too gently for it.
  * Only where the straight line would stand over `much` metres too high: nearer
  * than that, either may be right.
  */
-export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.02, trestle: 2700 }
+export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.02, trestle: 5000 }
 
 /** How often a line turns from climbing to falling or back, by at least `least` metres. */
 export function turns(z: number[], least: number): number {
