@@ -349,6 +349,93 @@ WHERE geom_type = 'area'
   AND tags ?| array['leaf_type', 'wood', 'genus', 'species', 'taxon'];
 SELECT ensure_stored_layer('woods', 'v2');
 
+-- ─── Tag values ────────────────────────────────────────────────────────────────
+--
+-- What several layers read tags with.
+
+-- The first of `a;b`, in small letters with underscores.
+CREATE OR REPLACE FUNCTION osm_word(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT NULLIF(regexp_replace(lower(trim(split_part(value, ';', 1))), '[ _-]+', '_', 'g'), '')
+$$;
+
+-- The first of several values, however they are parted: `a;b`, `a,b`, `a/b`, `a & b`.
+CREATE OR REPLACE FUNCTION osm_first(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT trim(split_part(translate(value, ',/&', ';;;'), ';', 1))
+$$;
+
+-- What street furniture is made of. A fixed list, so free text does not fill a
+-- tile's dictionary; the first of several counts.
+CREATE OR REPLACE FUNCTION furniture_material(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN m IN ('wood', 'metal', 'stone', 'concrete', 'plastic', 'brick') THEN m
+    WHEN m IN ('timber', 'wooden', 'bamboo') THEN 'wood'
+    WHEN m IN ('steel', 'stainless_steel', 'aluminium', 'aluminum', 'iron', 'cast_iron', 'wrought_iron',
+               'galvanized_steel', 'galvanised_steel', 'corten_steel', 'metal_mesh', 'metal_grid') THEN 'metal'
+    WHEN m IN ('granite', 'marble', 'limestone', 'sandstone', 'natural_stone', 'rock') THEN 'stone'
+    WHEN m IN ('cement', 'reinforced_concrete') THEN 'concrete'
+    WHEN m IN ('recycled_plastic', 'composite', 'wood_plastic', 'fibreglass', 'fiberglass', 'rubber') THEN 'plastic'
+    WHEN m = 'bricks' THEN 'brick'
+  END FROM (SELECT osm_word(osm_first(value)) AS m) w
+$$;
+
+-- A mapped colour as #rrggbb: hex as it is, and the names people use. The first
+-- of several counts; anything else is NULL.
+CREATE OR REPLACE FUNCTION osm_colour(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN c ~ '^#[0-9a-f]{6}$' THEN c
+    WHEN c ~ '^#[0-9a-f]{3}$' THEN regexp_replace(c, '([0-9a-f])', '\1\1', 'g')
+    -- `dark green`, `dark_green` and `darkgreen` are one name.
+    ELSE (SELECT '#' || hex FROM (VALUES
+      ('black', '000000'), ('white', 'ffffff'), ('grey', '808080'), ('gray', '808080'), ('silver', 'c0c0c0'),
+      ('lightgrey', 'd3d3d3'), ('lightgray', 'd3d3d3'), ('darkgrey', '555555'), ('darkgray', '555555'),
+      ('anthracite', '383e42'), ('red', 'cc2222'), ('darkred', '8b0000'), ('maroon', '800000'), ('burgundy', '800020'),
+      ('green', '228b22'), ('darkgreen', '0b5d1e'), ('lightgreen', '90ee90'), ('lime', '8bc34a'), ('olive', '808000'),
+      ('blue', '2255cc'), ('darkblue', '1b2a6b'), ('navy', '1b2a6b'), ('lightblue', 'add8e6'), ('turquoise', '40c0b8'),
+      ('teal', '008080'), ('yellow', 'f2c500'), ('gold', 'c9a227'), ('orange', 'ff8c00'), ('brown', '8b5a2b'),
+      ('darkbrown', '5a3a1e'), ('lightbrown', 'b5835a'), ('beige', 'e8dcc0'), ('cream', 'f5efd5'), ('tan', 'd2b48c'),
+      ('purple', '7b3fa0'), ('violet', '7b3fa0'), ('pink', 'f08cb0'), ('bronze', '8c6a3f'), ('copper', 'b87333'),
+      ('saddlebrown', '8b4513'), ('sienna', 'a0522d'), ('salmon', 'fa8072'), ('cyan', '40c0b8'), ('skyblue', '87ceeb'),
+      ('steelblue', '4682b4'), ('navyblue', '1b2a6b'), ('olivegreen', '6b7a2f'))
+      AS named(name, hex) WHERE name = replace(osm_word(c), '_', ''))
+  END FROM (SELECT lower(osm_first(value)) AS c) v
+$$;
+
+-- What a client needs to tell one bench, lamp or rack from the next. A field
+-- with nothing to add to the usual object is NULL, so absent from a tile.
+CREATE OR REPLACE FUNCTION furniture_fields(kind text, tags jsonb)
+RETURNS TABLE (material text, colour text, form text, backrest boolean, armrest boolean, covered boolean, seats int, lights int, height real)
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT furniture_material(tags->>'material'),
+         COALESCE(osm_colour(tags->>'colour'), osm_colour(tags->>'color')),
+         CASE kind
+           WHEN 'bollard' THEN (SELECT w FROM (SELECT osm_word(tags->>'bollard') AS w) x
+             WHERE w IN ('removable', 'rising', 'foldable', 'flexible', 'block'))
+           WHEN 'bicycle_parking' THEN (SELECT w FROM (SELECT osm_word(tags->>'bicycle_parking') AS w) x
+             WHERE w IN ('wave', 'rack', 'wall_loops', 'ground_slots', 'bollard', 'anchors', 'two_tier', 'handlebar_holder'))
+           WHEN 'street_lamp' THEN (SELECT CASE
+               WHEN 'high_mast' IN (m, s) THEN 'high'
+               WHEN m IN ('bent_mast', 'double_bent_mast', 'curved_mast', 'angled_mast', 'cantilever_mast', 'bent_arm',
+                          'straight_arm', 'straight_truss_arm', 'curved_truss_arm') THEN 'bent'
+               WHEN m IN ('wall', 'wall_mounted', 'wall_mount', 'building') OR s IN ('wall', 'wall_mounted', 'building') THEN 'wall'
+               WHEN m IN ('suspended', 'catenary', 'wire', 'cable') OR s IN ('suspended', 'catenary', 'wire', 'cable') THEN 'suspended'
+               WHEN 'ceiling' IN (m, s) THEN 'ceiling'
+               WHEN 'ground' IN (m, s) THEN 'ground'
+               WHEN m IN ('straight_mast', 'mast', 'pole', 'lamppost') THEN 'straight' END
+             FROM (SELECT osm_word(tags->>'lamp_mount') AS m, osm_word(tags->>'support') AS s) x)
+         END,
+         CASE WHEN kind = 'bench' THEN CASE tags->>'backrest' WHEN 'yes' THEN true WHEN 'no' THEN false END END,
+         CASE WHEN kind = 'bench' AND tags->>'armrest' = 'yes' THEN true END,
+         CASE WHEN kind IN ('bench', 'picnic_table', 'bicycle_parking') AND tags->>'covered' = 'yes' THEN true END,
+         CASE WHEN kind = 'bench' AND tags->>'seats' ~ '^[1-9][0-9]?$' THEN (tags->>'seats')::int END,
+         CASE WHEN kind = 'street_lamp' AND tags->>'light:count' ~ '^[2-9]$' THEN (tags->>'light:count')::int END,
+         CASE WHEN kind IN ('street_lamp', 'bollard')
+              THEN substring(tags->>'height' from '^[0-9]{1,2}(?:\.[0-9]{1,2})?(?=\s*(?:m|$))')::real END
+$$;
+
 -- Metres from a tag: `30'` is feet, and `3,5` has a decimal comma.
 CREATE OR REPLACE FUNCTION osm_metres(value text) RETURNS real
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
@@ -398,6 +485,8 @@ $$;
 -- `tier` is the `level` of one that lies in another, over which it is raised;
 -- elsewhere a level is the floor of a building.
 -- `fountain`, `lit`, `height` and `material` are its tags, for all fountains.
+--
+-- `material`, `colour` and the rest are as mapped, cleaned: see furniture_fields.
 DROP VIEW IF EXISTS street_furniture_live;
 CREATE VIEW street_furniture_live AS
 WITH furniture AS MATERIALIZED (
@@ -414,7 +503,7 @@ WITH furniture AS MATERIALIZED (
            ELSE tags->>'amenity'
          END as kind,
          NULLIF(tags->>'direction', '') as direction,
-         COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle,
+         COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle, tags,
          CASE WHEN tags->>'amenity' = 'fountain' THEN tags END as fountain
   FROM geo_places
   WHERE (geom_type = 'point' OR (tags->>'amenity' = 'bench'
@@ -484,9 +573,11 @@ SELECT f.fid, f.id, f.centroid,
        NULL::int as tier,
        f.fountain->>'fountain' as fountain,
        f.fountain->>'lit' as lit,
-       osm_metres(f.fountain->>'height') as height,
-       f.fountain->>'material' as material
+       CASE WHEN f.fountain IS NULL THEN d.height ELSE osm_metres(f.fountain->>'height') END as height,
+       CASE WHEN f.fountain IS NULL THEN d.material ELSE f.fountain->>'material' END as material,
+       d.colour, d.form, d.backrest, d.armrest, d.covered, d.seats, d.lights
 FROM facing f
+CROSS JOIN LATERAL furniture_fields(f.kind, f.tags) d
 LEFT JOIN LATERAL (
   SELECT degrees(ST_Azimuth(m.p, m.closest)) + CASE WHEN c.front THEN 0 ELSE 180 END as bearing
   FROM geo_places s
@@ -567,7 +658,8 @@ SELECT (a.osm_id * 4 + CASE a.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 EN
                 AND w.geom && a.geom AND w.area_m2 > a.area_m2 / 0.9
                 AND ST_Contains(w.geom, ST_PointOnSurface(a.geom)))
             THEN (a.tags->>'level')::int END,
-       a.tags->>'fountain', a.tags->>'lit', osm_metres(a.tags->>'height'), a.tags->>'material'
+       a.tags->>'fountain', a.tags->>'lit', osm_metres(a.tags->>'height'), a.tags->>'material',
+       osm_colour(COALESCE(a.tags->>'colour', a.tags->>'color')), NULL, NULL, NULL, NULL, NULL, NULL
 FROM geo_places a
 CROSS JOIN LATERAL (SELECT cos(radians(ST_Y(a.centroid))) as k, ST_Transform(a.centroid, 3857) as c) m
 CROSS JOIN LATERAL (
@@ -589,7 +681,7 @@ WHERE a.geom_type = 'area' AND a.tags->>'amenity' = 'fountain'
   AND COALESCE(a.tags->>'indoor', 'no') = 'no'
   AND COALESCE(a.tags->>'location', '') NOT IN ('indoor', 'underground')
   AND a.area_m2 BETWEEN 1 AND 10000;
-SELECT ensure_stored_layer('street_furniture', 'v6');
+SELECT ensure_stored_layer('street_furniture', 'v7');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
@@ -1099,12 +1191,6 @@ $$;
 -- It and the functions below are STRICT so a tag that is not there costs
 -- nothing, as on most buildings: half the time they add to a rebuild.
 
--- The first of `a;b`, in small letters with underscores.
-CREATE OR REPLACE FUNCTION osm_word(value text) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-  SELECT NULLIF(regexp_replace(lower(trim(split_part(value, ';', 1))), '[ _-]+', '_', 'g'), '')
-$$;
-
 -- Airfields: what the ground of an airport is paved and painted with. The
 -- basemap's `aeroway` layer has only a class and a ref, so a client can neither
 -- size a strip nor tell asphalt from grass. `kind` says how to draw a feature:
@@ -1453,7 +1539,8 @@ SELECT ensure_stored_layer('wind_turbines', 'v1');
 DROP VIEW IF EXISTS street_objects_live;
 CREATE VIEW street_objects_live AS
 SELECT o.fid, o.id, o.geom, o.kind,
-       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity, NULL::real as width, NULL::real as depth
+       COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity, NULL::real as width, NULL::real as depth,
+       o.colour, o.cap
 FROM (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          id, geom,
@@ -1465,7 +1552,11 @@ FROM (
          END as kind,
          osm_bearing(tags->>'direction') as direction,
          osm_metres(tags->>'height') as height,
-         CASE WHEN tags->>'capacity' ~ '^[0-9]{1,3}$' THEN (tags->>'capacity')::int END as capacity
+         CASE WHEN tags->>'capacity' ~ '^[0-9]{1,3}$' THEN (tags->>'capacity')::int END as capacity,
+         COALESCE(osm_colour(tags->>'colour'), osm_colour(tags->>'color')) as colour,
+         -- The top of a hydrant tells its flow in many cities.
+         CASE WHEN tags->>'emergency' = 'fire_hydrant'
+              THEN COALESCE(osm_colour(tags->>'bonnet:colour'), osm_colour(tags->>'cap:colour')) END as cap
   FROM geo_places
   WHERE geom_type = 'point'
     AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
@@ -1479,7 +1570,7 @@ FROM (
   UNION ALL
   SELECT (s.osm_id * 4 + CASE s.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, s.id,
          CASE WHEN s.geom_type = 'point' THEN s.geom ELSE ST_PointOnSurface(s.geom) END as geom,
-         'bus_shelter' as kind, NULL::real as direction, NULL::real as height, NULL::int as capacity
+         'bus_shelter' as kind, NULL::real as direction, NULL::real as height, NULL::int as capacity, NULL::text as colour, NULL::text as cap
   FROM geo_places s
   WHERE s.geom_type IN ('point', 'area')
     AND ((s.tags->>'highway' = 'bus_stop' AND s.tags->>'shelter' = 'yes')
@@ -1518,7 +1609,7 @@ UNION ALL
 SELECT (g.osm_id * 4 + 1), g.id, ST_Transform(ST_SetSRID(ST_MakePoint((ST_X(e.a) + ST_X(e.b)) / 2, (ST_Y(e.a) + ST_Y(e.b)) / 2), 3857), 4326),
        'gantry',
        ((e.along + CASE WHEN sin(radians(road.ahead + 180 - e.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
-       osm_metres(g.tags->>'height'), NULL, e.width::real, NULL
+       osm_metres(g.tags->>'height'), NULL, e.width::real, NULL, NULL, NULL
 FROM geo_places g
 CROSS JOIN LATERAL (
   SELECT p.a, p.b, degrees(ST_Azimuth(p.a, p.b)) as along, ST_Distance(p.a, p.b) * cos(radians(ST_Y(g.centroid))) as width
@@ -1547,7 +1638,7 @@ UNION ALL
 SELECT (b.osm_id * 4 + CASE b.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), b.id, ST_Transform(ST_Centroid(s.box), 4326),
        'bleachers',
        ((s.along + CASE WHEN sin(radians(pitch.bearing - s.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
-       osm_metres(b.tags->>'height'), NULL, s.width::real, s.depth::real
+       osm_metres(b.tags->>'height'), NULL, s.width::real, s.depth::real, NULL, NULL
 FROM geo_places b
 CROSS JOIN LATERAL (
   SELECT o.box, greatest(o.a, o.b) * o.k as width, least(o.a, o.b) * o.k as depth,
@@ -1576,7 +1667,7 @@ WHERE b.geom_type = 'area' AND b.tags->>'leisure' = 'bleachers'
   AND COALESCE(b.tags->>'building', 'no') = 'no' AND COALESCE(b.tags->>'indoor', 'no') = 'no'
   AND s.width BETWEEN 1.5 AND 120 AND s.depth BETWEEN 1 AND 25
   AND ST_Area(ST_Transform(b.geom, 3857)) > 0.8 * ST_Area(s.box);
-SELECT ensure_stored_layer('street_objects', 'v2');
+SELECT ensure_stored_layer('street_objects', 'v3');
 
 -- What rises above its surroundings without being mapped as a building, which
 -- buildings_3d draws. Lamp posts mapped as lighting masts are no higher than

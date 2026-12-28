@@ -10,6 +10,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.102] - 2026-12-27
+
+### Added
+
+* **What street furniture looks like.** `street_furniture` tiles say more of a bench, bin, lamp, bollard or bike rack where OpenStreetMap does: `material`, `colour`, `form`, `backrest`, `armrest`, `covered`, `seats`, `lights` and `height`. `street_objects` gains `colour`, and `cap` for the top of a hydrant. Colours come as `#rrggbb` and materials from a short list. `kind` and `direction` are unchanged, and the new fields are empty until each layer's next rebuild.
+
 ## [0.10.101] - 2026-12-27
 
 ### Added
