@@ -763,6 +763,8 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
   const n = lower.length
   const total = d[n - 1] || 1
   const steep = Math.abs(lower[n - 1] - lower[0]) > MAX_GRADE * total
+  const low = over ? [lower[0] - over.ground[0], lower[n - 1] - over.ground[n - 1]].every(v => v < 1) : false
+  if (el && over && !(low && total < EL_LEAST)) lower = lower.map((v, i) => Math.max(v, Math.min(over.ground[i] + EL_RISE, lower[0] + DRAPE.climb * d[i], lower[n - 1] + DRAPE.climb * (total - d[i]))))
   const taut = arch(d, lower)
   return (el ? sagged(d, lower, taut) : over ? draped(d, lower, taut, over) : taut).map((z, i) => {
     if (anchors[0] !== null) z = Math.min(z, anchors[0] + MAX_GRADE * d[i])
@@ -780,11 +782,13 @@ export function align(d: number[], lower: number[], anchors: [number | null, num
  * and falls once, and once more for every `per` metres, as decks do in lidar:
  * a change of `swell` metres or more counts. One with more than the share `wet`
  * of it over open water runs straight between its needs, for the ground under it
- * is the river's bed or its surface.
+ * is the river's bed or its surface; but a road from `trestle` metres on comes down
+ * past its high span and goes on low over the water. A shorter one mostly climbs all the way to its high span, or lies level
+ * high up: of the decks of 1,500 to 5,000 m read beside lidar two in three were farther off when brought down. A railway climbs too gently for it.
  * Only where the straight line would stand over `much` metres too high: nearer
  * than that, either may be right.
  */
-export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.02 }
+export const DRAPE = { rise: 9, layer: 3, climb: 0.05, grade: 0.04, sag: 0.0003, railGrade: 0.025, railSag: 0.0002, swell: 0.7, per: 800, railPer: 1500, much: 6, wet: 0.02, trestle: 5000 }
 
 /** How often a line turns from climbing to falling or back, by at least `least` metres. */
 export function turns(z: number[], least: number): number {
@@ -823,6 +827,10 @@ function draped(d: number[], lower: number[], taut: number[], { ground, rail, la
 
 /** Metres an elevated line's grade line is drawn taut across: a few blocks, so it runs level from street to street and comes down between. */
 const EL_REACH = 300
+
+/** Least metres an elevated line stands over the ground away from its ends, which it reaches at DRAPE.climb; from how many metres of length on where it starts and ends on the ground: a shorter one is a bridge over a path or a dip, not an elevated line. */
+const EL_RISE = 6
+const EL_LEAST = 250
 
 /** Rapid transit carried over the streets, by its `road`, whose grade line follows them rather than running taut between its ends. */
 export const EL = /^(subway|light_rail)\//
@@ -1029,7 +1037,7 @@ export function solve(
   if (!inner.length) {
     // A recorded height already says how the deck runs, and over open water there is no ground to follow; a long viaduct that crosses a canal on its way still has its ground.
     const wet = new Set(needs.filter(n => n.span).map(n => n.at)).size / n
-    const drape = needs.some(n => n.exact) || wet > DRAPE.wet ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
+    const drape = needs.some(n => n.exact) || (wet > DRAPE.wet && (total < DRAPE.trestle || chain.kind === 'rail')) ? undefined : { ground: steady(ground, d), rail: chain.kind === 'rail', layer: chain.layer }
     return align(d, lower, heldEnds, chain.el, drape)
   }
   const base = pinned(d, inner, heldEnds)

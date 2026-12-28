@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { buildDecks, CLEARANCE, numbered, STEP, TRACK_DEPTH, type DeckInput } from './build'
+import { buildDecks, CLEARANCE, numbered, STEP, TRACK_DEPTH, type DeckInput, type Ground } from './build'
 import { Dem, demConfigured, sampleHeights, type Heights } from './dem'
 import { DECK_DEPTH, deckLevel } from './elevation'
 import { along, mercator, type Point, type Way } from './profile'
@@ -472,6 +472,22 @@ describe('buildDecks', () => {
       expect(await middle(-1, { points: [east(0), east(350), east(700)], pins: [{ vertex: 1, height: 8 }] }, charted(20))).toBeCloseTo(9, 1)
     })
 
+    it('is given over two channels by two records of one bridge, whichever water their points lie nearest', async () => {
+      const wet = ([x]: Point) => (x > east(400)[0] && x < east(600)[0]) || (x > east(1500)[0] && x < east(1700)[0])
+      const two: Ground = { async load() {}, at: p => (wet(p) ? -1 : 2 + Math.abs(p[0] - east(1000)[0]) / 5e3) }
+      const channels = [500, 1600].map(m => [east(m, -400), east(m, 400)])
+      const record = (at: number, clearance: number, length = 1200): Charted => ({ point: east(at, 6), clearance, length })
+      const at = (charted: Charted[], shipping = channels) => buildDecks(input({ ways: [way(1, 0, 2200)], onGround: new Set([key(east(0)), key(east(2200))]), charted, shipping }), two)
+        .then(([deck]) => [500, 1600].map(m => deck.heights[Math.round(m / STEP)] + 1))
+      // Both points lie nearer to the first.
+      const [first, second] = await at([record(700, 30), record(900, 30)])
+      expect(first).toBeGreaterThan(31)
+      expect(second).toBeGreaterThan(31)
+      // Not one record alone, the other carriageway's, one of another clearance, one too short to reach there, or where no ships pass.
+      for (const [records, shipping] of [[[record(700, 30)]], [[record(700, 30), record(740, 30)]], [[record(700, 30), record(900, 25)]], [[record(700, 30), record(900, 30, 400)]], [[record(700, 30), record(900, 30)], channels.slice(0, 1)]] as Array<[Charted[], Point[][]?]>)
+        expect((await at(records, shipping))[1]).toBeLessThan(26)
+    })
+
     it('gives way to what records the height', async () => {
       const ring = [east(-5, 15), east(705, 15), east(705, -15), east(-5, -15), east(-5, 15)]
       const outlined = (tags: Record<string, string>) => middle(-1, {}, { shipping: channel, outlines: [{ id: 'way/9', rings: [ring], ...deckLevel(tags, []) }] })
@@ -497,6 +513,19 @@ describe('buildDecks', () => {
       expect(await crest('betsy-ross-bridge', 30071247)).toBeGreaterThan(18)
       expect(await crest('betsy-ross-bridge', 11595934)).toBeGreaterThan(18)
     })
+  })
+
+  it('lifts an end on an embankment only where the terrain has no embankment', async () => {
+    // A track over a street, its ends on fill by the map.
+    const rail: Way = { ...way(1, 0, 60, 'rail'), width: 5, road: 'rail/Main' }
+    const north = (p: Point) => Math.abs(p[1] - east(0)[1]) / Math.abs(east(0, 1)[1] - east(0)[1])
+    const at = (fill: boolean) => ({ async load() {}, at: (p: Point) => (fill && north(p) > 12 ? 195 : 200) })
+    const end = async (fill: boolean) => (await buildDecks(input({
+      ways: [rail], onGround: new Set([key(east(0)), key(east(60))]), raised: new Set([key(east(0)), key(east(60))]),
+      crossed: [{ kind: 'road', points: [east(30, -40), east(30, 40)] }],
+    }), at(fill)))[0].heights[0]
+    expect(await end(false)).toBeGreaterThan(204)
+    expect(await end(true)).toBeLessThan(201)
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {

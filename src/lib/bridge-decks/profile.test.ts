@@ -389,8 +389,32 @@ describe('an elevated line', () => {
   })
 
   it('runs a viaduct over open water as if there were no ground to follow', () => {
-    const wet = Array.from({ length: 167 }, (_, i) => ({ at: 2000 + i * 6, height: 112, span: true }))
-    expect(solve({ ...line, el: false }, ground, wet, [130, null])[500]).toBeGreaterThan(114)
+    // 1200 m, half of it a river: from its high end straight on.
+    const short = { ...line, points: resample([east(0), east(1200)], 6), el: false }
+    const wet = Array.from({ length: 100 }, (_, i) => ({ at: 300 + i * 6, height: 106, span: true }))
+    expect(solve(short, ground.slice(0, short.points.length), wet, [130, null])[100]).toBeGreaterThan(114)
+  })
+
+  it('brings a causeway down past its high span to run low over the water', () => {
+    const wet = Array.from({ length: 900 }, (_, i) => ({ at: 200 + i * 6, height: i > 380 && i < 420 ? 125 : 104, span: true }))
+    const z = solve({ ...line, el: false }, ground, wet, [101, null])
+    expect(z[Math.round((200 + 400 * 6) / 6)]).toBeGreaterThan(124)
+    for (const at of [1200, 4200]) expect(z[Math.round(at / 6)]).toBeLessThan(112)
+    // So does a road of 2,400 m, which is mostly the climb to its high span and down.
+    const shorter = { ...line, points: resample([east(0), east(2400)], 6), el: false }
+    const under = Array.from({ length: 370 }, (_, i) => ({ at: 90 + i * 6, height: i > 170 && i < 200 ? 125 : 104, span: true }))
+    expect(solve(shorter, ground.slice(0, shorter.points.length), under, [101, null])[100]).toBeGreaterThan(110)
+    // And a railway, however long.
+    expect(solve({ ...line, el: false, kind: 'rail' }, ground, wet, [101, null])[Math.round(1200 / 6)]).toBeGreaterThan(108)
+  })
+
+  it('does not lie on the ground where it crosses nothing', () => {
+    const z = solve(line, ground, [], [130, null])
+    for (const v of middle(z)) expect(v).toBeGreaterThan(105.5)
+    expect(z[z.length - 1]).toBeCloseTo(100, 1)
+    // A short bridge of it over a dip, from the ground to the ground, gets no hump.
+    const short = { ...line, points: resample([east(0), east(160)], 6), grounded: [true, true] as [boolean, boolean] }
+    for (const v of solve(short, ground.slice(0, short.points.length), [])) expect(v).toBeLessThan(100.5)
   })
 
   it('brings a long viaduct down to the ground again past the high span over a canal', () => {
