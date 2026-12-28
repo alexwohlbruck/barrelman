@@ -399,7 +399,9 @@ const chartedOn = new WeakMap<DeckInput, ReturnType<typeof chartedWays>>()
  * The clearance recorded under a deck's bridge, over the middle of the water
  * nearest the record's point. Of several there, the highest of its own, as a
  * ramp beside it has a lower one; with none of its own, the lowest, as it may be
- * the lower deck of the bridge they are of. Left out where the
+ * the lower deck of the bridge they are of. A long bridge over two channels has
+ * a record for each: a second one of the same clearance goes to the next water
+ * within its length that ships pass on and that has none. Left out where the
  * deck could not climb so high from the ground it ends on, which is a mistake
  * in the record.
  */
@@ -416,17 +418,40 @@ function recordedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g'>, input: DeckInput, n
   const waters = [...wetStretches(needs).map(w => [w[0].at, w[w.length - 1].at]), ...(crossedBy.get(s.chain) ?? []).filter(c => c.kind === 'water').map(c => [c.at, c.at])]
   const total = s.d[s.d.length - 1]
   const out = new Map<number, Need>()
-  for (const { point, clearance, length } of records) {
+  const near = ({ point, length }: Charted) => {
     const { segment, t } = beside(points, point)
     const from = s.d[segment - 1] + (s.d[segment] - s.d[segment - 1]) * t
     const off = ([a, b]: number[]) => Math.max(a - from, from - b, 0)
-    const water = waters.filter(w => off(w) <= length).sort((a, b) => off(a) - off(b) || b[1] - b[0] - (a[1] - a[0]))[0]
-    if (!water) continue
+    return waters.filter(w => off(w) <= length).sort((a, b) => off(a) - off(b) || b[1] - b[0] - (a[1] - a[0]))
+  }
+  const need = (water: number[], { clearance }: Charted): Need | null => {
     const at = (water[0] + water[1]) / 2
     const height = surface(heightAt(s.d, s.g, at)) + clearance + DECK_DEPTH
     const reached = ([[0, 0], [points.length - 1, total]] as const).every(([i, end]) => !input.onGround.has(key(points[i])) || height - s.g[i] <= BELIEVED_GRADE * Math.abs(at - end))
-    const other = out.get(at)?.height
-    if (reached && (other === undefined || (own ? height > other : height < other))) out.set(at, { at, height })
+    return reached ? { at, height } : null
+  }
+  const given = new Map<number, Charted>()
+  for (const record of records) {
+    const [water] = near(record)
+    const n = water && need(water, record)
+    if (!n) continue
+    const other = out.get(n.at)?.height
+    if (other === undefined || (own ? n.height > other : n.height < other)) {
+      out.set(n.at, n)
+      given.set(n.at, record)
+    }
+  }
+  const all = new Set(found.map(f => f.record))
+  if (given.size && all.size > given.size) {
+    const ships = passing(s, input.shipping ?? [])
+    const free = ([a, b]: number[]) => ![...out.keys()].some(at => at >= a - SAILED.gap && at <= b + SAILED.gap) && ships.some(at => at >= a - SAILED.gap && at <= b + SAILED.gap)
+    const used = new Set(given.values())
+    for (const record of all) {
+      if (used.has(record) || ![...used].some(u => u.clearance === record.clearance)) continue
+      const water = near(record).find(free)
+      const n = water && need(water, record)
+      if (n) out.set(n.at, n)
+    }
   }
   return [...out.values()]
 }
