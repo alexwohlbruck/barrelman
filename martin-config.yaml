@@ -696,6 +696,8 @@ postgres:
         capacity: capacity
         width: width
         depth: depth
+        colour: colour
+        cap: cap
       buffer: 0
       clip_geom: true
 
@@ -1038,6 +1040,13 @@ postgres:
         lit: lit
         height: height
         material: material
+        colour: colour
+        form: form
+        backrest: backrest
+        armrest: armrest
+        covered: covered
+        seats: seats
+        lights: lights
       buffer: 64
       clip_geom: true
 
