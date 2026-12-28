@@ -10,6 +10,14 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Heights measured on a bridge's nodes.** The table `bridge_node_heights` holds deck heights for nodes that have no `ele` in OSM: 123 from public lidar, on bridges in New York, Chicago, Philadelphia, Portland and Nashville (`config/bridge-node-heights/`). Decks stand on them as on `ele`, which comes first where OSM has it; a node moved in OSM loses its height. Run **Load Bridge Node Heights**, then rebuild the decks there; without it nothing changes.
+
+### Fixed
+
+* **A height at a tunnel's mouth counts.** Where a bridge goes on into a tunnel, an `ele` on their shared node was left out, for the terrain there is the hill above the road. It is taken now.
+
 ## [0.10.102] - 2026-12-27
 
 ### Added
@@ -23,7 +31,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 * **Fountains with their outline.** Fountains mapped as an area were not served; `street_furniture` now has them as `kind` `fountain_basin`, a point that carries the outline. All fountains carry their tags `fountain`, `lit`, `height` and `material`. No other object changes. Run **Map Detail Indexes** once, then rebuild `street_furniture`.
 * **Bus shelters, sign gantries and bleachers.** The tile source `street_objects` has a new `kind`, `bus_shelter`, for shelters mapped by themselves and for bus stops tagged `shelter=yes`, turned to the nearest road. Another new `kind`, `gantry`, has the sign gantries over roads with their `width`, facing the traffic, and `bleachers` has those beside a pitch or track with `width` and `depth`, facing it. Nothing else in the layer changes. Run **Map Detail Indexes** once, then rebuild `street_objects`.
 * **Bridge decks that a rebuild leaves alone.** Where stored heights are known to be better than what the rules make, `UPDATE bridge_decks SET kept = true WHERE id = ANY(...)` marks the rows. Build Bridge Decks and Update Bridge Decks keep a marked row while its ways, their layer and their line are the same in OSM and give it no height; else they replace it, unmarked.
-* **Heights measured on a bridge's nodes.** The table `bridge_node_heights` holds deck heights for nodes that have no `ele` in OSM: 116 from public lidar, on bridges in New York, Chicago, Philadelphia, Portland and Nashville (`config/bridge-node-heights/`). Decks stand on them as on `ele`, which comes first where OSM has it; a node moved in OSM loses its height. Run **Load Bridge Node Heights**, then rebuild the decks there; without it nothing changes.
 
 ### Fixed
 
