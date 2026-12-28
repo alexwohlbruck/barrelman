@@ -156,6 +156,7 @@ run('street_furniture benches', () => {
     expect(await fields({ barrier: 'bollard', bollard: 'fixed' })).toEqual({ kind: 'bollard' })
     expect(await fields({ amenity: 'bicycle_parking', bicycle_parking: 'two-tier', covered: 'yes' }))
       .toEqual({ kind: 'bicycle_parking', form: 'two_tier', covered: true })
+    expect(await fields({ amenity: 'bench', capacity: '4' })).toEqual({ kind: 'bench' })
     const lamp = { highway: 'street_lamp' }
     expect(await fields({ ...lamp, lamp_mount: 'bent_mast', 'light:count': '2', height: "30'" })).toEqual({ kind: 'street_lamp', form: 'bent', lights: 2 })
     expect(await fields({ ...lamp, support: 'wall_mounted', 'light:count': '1' })).toEqual({ kind: 'street_lamp', form: 'wall' })
@@ -164,6 +165,23 @@ run('street_furniture benches', () => {
     }
     expect(await fields({ emergency: 'fire_hydrant', colour: 'yellow', 'bonnet:colour': 'blue' }, 'street_objects_live'))
       .toEqual({ kind: 'hydrant', colour: '#f2c500', cap: '#2255cc' })
+  })
+
+  test('bike parking says how many it holds, and lockers and sheds are not racks', async () => {
+    const of = (tags: Tags) => fields({ amenity: 'bicycle_parking', ...tags })
+    expect(await of({ capacity: '12', bicycle_parking: 'stands' })).toEqual({ kind: 'bicycle_parking', form: 'stands', capacity: 12 })
+    expect(await of({ capacity: '6', bicycle_parking: 'wide-stands' })).toEqual({ kind: 'bicycle_parking', form: 'wide_stands', capacity: 6 })
+    for (const bicycle_parking of ['staple', 'inverted_u', 'hoop']) expect((await of({ bicycle_parking })).form).toBe('stands')
+    for (const capacity of ['0', '1000', '10-20', 'many', '2.5']) expect(await of({ capacity })).toEqual({ kind: 'bicycle_parking' })
+    expect(await of({ bicycle_parking: 'lockers', capacity: '8' })).toEqual({ kind: 'bicycle_lockers', capacity: 8 })
+    expect(await of({ bicycle_parking: 'shed', capacity: '20', covered: 'yes' })).toEqual({ kind: 'bicycle_shed', capacity: 20 })
+    for (const bicycle_parking of ['building', 'floor']) {
+      await directions({ tags: { amenity: 'bicycle_parking', bicycle_parking }, at: [[0, 0]] })
+      expect(await sql`SELECT kind FROM street_furniture_live`).toHaveLength(0)
+    }
+    // Both are turned to their path as a rack is.
+    await directions({ tags: { amenity: 'bicycle_parking', bicycle_parking: 'lockers' }, at: [[0, 0]] }, path)
+    expect((await sql`SELECT direction FROM street_furniture_live WHERE kind = 'bicycle_lockers'`)[0].direction).toBe('180')
   })
 
   test('fountains keep their own tags as mapped, and gain a colour', async () => {

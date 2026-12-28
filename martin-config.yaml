@@ -1047,6 +1047,7 @@ postgres:
         covered: covered
         seats: seats
         lights: lights
+        capacity: capacity
       buffer: 64
       clip_geom: true
 

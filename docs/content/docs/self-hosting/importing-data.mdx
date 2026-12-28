@@ -833,12 +833,16 @@ with nothing to add is absent.
 |---|---|
 | `material` | `wood`, `metal`, `stone`, `concrete`, `plastic` or `brick`; others are left out. Fountains have it as mapped |
 | `colour` | `#rrggbb`, from hex or a common name |
-| `form` | Bollards: `removable`, `rising`, `foldable`, `flexible`, `block`. Bike racks: `wave`, `rack`, `wall_loops`, `ground_slots`, `bollard`, `anchors`, `two_tier`, `handlebar_holder`. Lamps: `straight`, `bent` (over the road, arms too), `high`, `wall`, `suspended`, `ceiling`, `ground` |
+| `form` | Bollards: `removable`, `rising`, `foldable`, `flexible`, `block`. Bike racks: `stands`, `wide_stands`, `wave`, `rack`, `wall_loops`, `ground_slots`, `bollard`, `anchors`, `two_tier`, `handlebar_holder`. Lamps: `straight`, `bent` (over the road, arms too), `high`, `wall`, `suspended`, `ceiling`, `ground` |
 | `backrest` | `true` or `false`, benches |
 | `armrest`, `covered` | `true` only |
 | `seats` | Places on a bench |
 | `lights` | Lamps on one mast, from two up |
+| `capacity` | Bikes that fit, for racks, lockers and sheds |
 | `height` | Metres, lamps, bollards and fountains |
+
+Bike lockers and sheds have a `kind` of their own, `bicycle_lockers` and
+`bicycle_shed`.
 
 `street_objects` has `colour` too, and `cap`, the colour of a hydrant's top.
 
