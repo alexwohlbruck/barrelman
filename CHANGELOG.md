@@ -12,7 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
-* **Railway bridges, causeways and elevated lines closer to lidar.** A bridge that starts on fill the terrain has, with the ground falling away to both sides, is no longer lifted by up to 7 m onto fill thought missing. A road's deck of 5 km or more over open water comes down past its high span and goes on low. Where a bridge has two equal clearance records and crosses two shipping channels, each channel gets one. An elevated line stands at least 6 m over the ground between its ends, if it is not a short bridge from the ground to the ground.
+* **Railway bridges, causeways and elevated lines closer to lidar.** A track's bridge whose bank is found a little past one end is level with that bank, not with the street at its other end, up to 9 m over the terrain. A bridge that starts on fill the terrain has, with the ground falling away to both sides, is no longer lifted by up to 7 m onto fill thought missing. A road's deck of 5 km or more over open water comes down past its high span and goes on low. Where a bridge has two equal clearance records and crosses two shipping channels, each channel gets one. An elevated line stands at least 6 m over the ground between its ends, if it is not a short bridge from the ground to the ground.
 
 ## [0.10.102] - 2026-12-27
 

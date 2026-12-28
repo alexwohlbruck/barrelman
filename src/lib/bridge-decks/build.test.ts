@@ -315,11 +315,15 @@ describe('buildDecks', () => {
       // Banks the terrain has lost at both ends, found farther on at 226 and at 221: 5 m apart over 40 m, and no telling which is the track's.
       const lost = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 226 : x > east(49)[0] ? 221 : 217) }
       const [deck] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), lost)
-      const known = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 226 : x > east(38)[0] ? 221 : 217) }
+      const known = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 226 : x > east(38)[0] ? 221 : 214) }
       const [level] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), known)
       expect(Math.abs(ends(deck)[0] - ends(deck)[1])).toBeGreaterThan(4)
       expect(Math.abs(ends(level)[0] - ends(level)[1])).toBeLessThan(0.5)
+      // Level with the bank found, if that is no higher over the terrain than its bed can come down from.
       expect(ends(level)[0]).toBeCloseTo(221, 0)
+      const near = { async load() {}, at: ([x]: Point) => (x < east(-9)[0] ? 225 : x > east(38)[0] ? 220 : 218) }
+      const [raised] = await buildDecks(input({ ways: [track(1)], onGround: landed(0) }), near)
+      for (const h of ends(raised)) expect(h).toBeCloseTo(225, 0)
     })
 
     it('keep a funicular on its hill, and a street with a former railway in it', async () => {
