@@ -211,6 +211,23 @@ run('incremental bridge decks', () => {
       await buildArea(sql, flat(), [CELL], 0.02)
     }, 60_000)
 
+    test('is believed under the ground where the road goes into a tunnel, and nowhere else', async () => {
+      const end = -80.83
+      await loadNodeHeights(sql, [{ node: '901', lng: end, lat: Y, ele: 195, source: 'survey' }])
+      const top = async () => {
+        await buildArea(sql, flat(), [CELL], 0.02)
+        const [{ heights }] = await sql<{ heights: number[] }[]>`SELECT heights FROM bridge_decks WHERE '3' = ANY(ways::text[])`
+        return heights[heights.length - 1]
+      }
+      // The terrain lies at 200 m throughout.
+      expect(await top()).toBeGreaterThan(199)
+      await sql`UPDATE geo_places SET tags = tags || '{"tunnel": "yes", "layer": "-1"}' WHERE id = 'way/4'`
+      expect(Math.abs((await top()) - terrainHeight(195, end, Y))).toBeLessThan(0.1)
+      await sql`UPDATE geo_places SET tags = tags - 'tunnel' - 'layer' WHERE id = 'way/4'`
+      await loadNodeHeights(sql, [])
+      await buildArea(sql, flat(), [CELL], 0.02)
+    }, 60_000)
+
     test('is not asked for where the table was never made', async () => {
       await sql`ALTER TABLE bridge_node_heights RENAME TO away`
       expect(await at()).toEqual([])
