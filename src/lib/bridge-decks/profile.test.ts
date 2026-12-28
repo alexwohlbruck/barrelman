@@ -400,7 +400,11 @@ describe('an elevated line', () => {
     const z = solve({ ...line, el: false }, ground, wet, [101, null])
     expect(z[Math.round((200 + 400 * 6) / 6)]).toBeGreaterThan(124)
     for (const at of [1200, 4200]) expect(z[Math.round(at / 6)]).toBeLessThan(112)
-    // A railway climbs to it all the way.
+    // So does a road of 2,400 m, which is mostly the climb to its high span and down.
+    const shorter = { ...line, points: resample([east(0), east(2400)], 6), el: false }
+    const under = Array.from({ length: 370 }, (_, i) => ({ at: 90 + i * 6, height: i > 170 && i < 200 ? 125 : 104, span: true }))
+    expect(solve(shorter, ground.slice(0, shorter.points.length), under, [101, null])[100]).toBeGreaterThan(110)
+    // And a railway, however long.
     expect(solve({ ...line, el: false, kind: 'rail' }, ground, wet, [101, null])[Math.round(1200 / 6)]).toBeGreaterThan(108)
   })
 

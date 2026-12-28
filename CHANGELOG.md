@@ -18,7 +18,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
-* **Railway bridges, causeways and elevated lines closer to lidar.** A track's bridge whose bank is found a little past one end is level with that bank, not with the street at its other end, up to 9 m over the terrain. A bridge that starts on fill the terrain has, with the ground falling away to both sides, is no longer lifted by up to 7 m onto fill thought missing. A road's deck of 1500 m or more over open water comes down past its high span and goes on low. An elevated line stands at least 6 m over the ground between its ends, if it is not a short bridge from the ground to the ground.
+* **Railway bridges, causeways and elevated lines closer to lidar.** A track's bridge whose bank is found a little past one end is level with that bank, not with the street at its other end, up to 9 m over the terrain. A bridge that starts on fill the terrain has, with the ground falling away to both sides, is no longer lifted by up to 7 m onto fill thought missing. A road's deck of 2700 m or more over open water comes down past its high span and goes on low. An elevated line stands at least 6 m over the ground between its ends, if it is not a short bridge from the ground to the ground.
 * **A long bridge is one deck from whichever area it is built.** Decks are built area by area, and a road was followed past an area's edge only from an end that stood alone. Where a ramp joined it just outside, the area built the near stretch as a deck of its own, beside the whole one of the next area: the Pulaski Skyway in New Jersey was served twice, 25 m apart in height. Every way at every joint of a deck that reaches into the area is read now.
 
 ## [0.10.100] - 2026-12-27
