@@ -393,6 +393,9 @@ function wetStretches(needs: Need[]): Need[][] {
   return out
 }
 
+/** Metres between two records of one bridge for them to be of two channels: nearer, they are of its two carriageways. */
+const APART = 100
+
 const chartedOn = new WeakMap<DeckInput, ReturnType<typeof chartedWays>>()
 
 /**
@@ -447,7 +450,8 @@ function recordedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g'>, input: DeckInput, n
     const free = ([a, b]: number[]) => ![...out.keys()].some(at => at >= a - SAILED.gap && at <= b + SAILED.gap) && ships.some(at => at >= a - SAILED.gap && at <= b + SAILED.gap)
     const used = new Set(given.values())
     for (const record of all) {
-      if (used.has(record) || ![...used].some(u => u.clearance === record.clearance)) continue
+      const apart = (u: Charted) => Math.hypot(u.point[0] - record.point[0], u.point[1] - record.point[1]) * metresPerUnit(record.point[1])
+      if (used.has(record) || ![...used].some(u => u.clearance === record.clearance) || [...used].some(u => apart(u) < APART)) continue
       const water = near(record).find(free)
       const n = water && need(water, record)
       if (n) out.set(n.at, n)

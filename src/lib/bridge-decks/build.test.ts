@@ -483,8 +483,8 @@ describe('buildDecks', () => {
       const [first, second] = await at([record(700, 30), record(900, 30)])
       expect(first).toBeGreaterThan(31)
       expect(second).toBeGreaterThan(31)
-      // Not one record alone, one of another clearance, one too short to reach there, or where no ships pass.
-      for (const [records, shipping] of [[[record(700, 30)]], [[record(700, 30), record(900, 25)]], [[record(700, 30), record(900, 30, 400)]], [[record(700, 30), record(900, 30)], channels.slice(0, 1)]] as Array<[Charted[], Point[][]?]>)
+      // Not one record alone, the other carriageway's, one of another clearance, one too short to reach there, or where no ships pass.
+      for (const [records, shipping] of [[[record(700, 30)]], [[record(700, 30), record(740, 30)]], [[record(700, 30), record(900, 25)]], [[record(700, 30), record(900, 30, 400)]], [[record(700, 30), record(900, 30)], channels.slice(0, 1)]] as Array<[Charted[], Point[][]?]>)
         expect((await at(records, shipping))[1]).toBeLessThan(26)
     })
 
