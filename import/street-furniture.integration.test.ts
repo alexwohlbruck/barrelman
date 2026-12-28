@@ -184,6 +184,29 @@ run('street_furniture benches', () => {
     expect((await sql`SELECT direction FROM street_furniture_live WHERE kind = 'bicycle_lockers'`)[0].direction).toBe('180')
   })
 
+  test('a rack says how far a row of it may reach, and has its back to the wall it hangs on', async () => {
+    const rack = (tags: Tags = {}): Feature => ({ tags: { amenity: 'bicycle_parking', ...tags }, at: [[0, 0]] })
+    const of = async (...features: Feature[]) => {
+      await directions(...features)
+      return (await sql`SELECT direction, room FROM street_furniture_live WHERE kind LIKE 'bicycle%'`)[0]
+    }
+    expect((await of(rack(), path)).room).toBeNull()
+    // It faces south, so its row runs east and west.
+    expect((await of(rack(), path, box(3, -4, 10, 10, { building: 'yes' }))).room).toBeCloseTo(3)
+    expect((await of(rack({ direction: 'E' }), path, line({ barrier: 'fence' }, [-9, 4], [9, 4]))).room).toBeCloseTo(4)
+    for (const beside of [
+      box(-5, 1, 10, 10, { building: 'yes' }),
+      box(3, -4, 10, 10, { building: 'roof' }),
+      box(8, -4, 10, 10, { building: 'yes' }),
+      line({ barrier: 'kerb' }, [2, -4], [2, 4]),
+    ]) expect((await of(rack(), path, beside)).room).toBeNull()
+    // Of a wall north of it and a path to the east, loops take the wall.
+    const way = line({ highway: 'footway' }, [4, -30], [4, 30])
+    const wall = box(-5, 1, 10, 10, { building: 'yes' })
+    expect((await of(rack({ bicycle_parking: 'wall_loops' }), way, wall)).direction).toBe('180')
+    expect((await of(rack({ bicycle_parking: 'stands' }), way, wall)).direction).toBe('90')
+  })
+
   test('fountains keep their own tags as mapped, and gain a colour', async () => {
     const tags = { amenity: 'fountain', material: 'Carrara marble', height: '12 ft', lit: 'yes', colour: 'White' }
     expect(await fields(tags)).toEqual({ kind: 'fountain', material: 'Carrara marble', height: expect.closeTo(3.66), lit: 'yes', colour: '#ffffff' })

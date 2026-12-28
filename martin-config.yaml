@@ -1048,6 +1048,7 @@ postgres:
         seats: seats
         lights: lights
         capacity: capacity
+        room: room
       buffer: 64
       clip_geom: true
 
