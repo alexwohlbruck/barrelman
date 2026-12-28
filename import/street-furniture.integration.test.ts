@@ -1,6 +1,6 @@
 /**
  * Places benches among made-up surroundings in a throwaway schema and checks
- * which way `street_furniture` turns them.
+ * which way `street_furniture` turns them, and what it says of each object.
  *
  * Run: BARRELMAN_INTEGRATION_TESTS=1 DATABASE_URL=postgresql://barrelman:barrelman@localhost:5434/scratch \\
  *      bun test import/street-furniture.integration.test.ts
@@ -116,6 +116,61 @@ run('street_furniture benches', () => {
     expect(await directions(box(-1, -1, 2, 2, { amenity: 'bench' }), path)).toEqual(['180'])
     // A round one has no middle outside its line, and is served all the same.
     expect(await directions(line({ amenity: 'bench' }, [-3, 0], [0, 3], [3, 0]), path)).toHaveLength(1)
+  })
+
+  /** The one row the given tags make, without what has nothing to say. */
+  async function fields(tags: Tags, view = 'street_furniture_live') {
+    await directions({ tags, at: [[0, 0]] })
+    const [row] = await sql`SELECT * FROM ${sql(view)}`
+    const { fid, id, centroid, geom, direction, ...rest } = row
+    return Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null))
+  }
+
+  test('one that is only a kind says nothing more', async () => {
+    for (const amenity of ['bench', 'waste_basket', 'bicycle_parking']) {
+      expect(await fields({ amenity, seats: 'many', material: 'yes', colour: 'nice', backrest: 'unknown' })).toEqual({ kind: amenity })
+    }
+    expect(await fields({ emergency: 'fire_hydrant' }, 'street_objects_live')).toEqual({ kind: 'hydrant' })
+  })
+
+  test('material and colour are cleaned, and the first of several counts', async () => {
+    const of = async (tags: Tags) => {
+      const { material, colour } = await fields({ amenity: 'bench', ...tags })
+      return [material, colour]
+    }
+    expect(await of({ material: 'Wood; metal', colour: '#0A5' })).toEqual(['wood', '#00aa55'])
+    expect(await of({ material: 'stainless steel', color: 'Dark Green' })).toEqual(['metal', '#0b5d1e'])
+    expect(await of({ material: 'granite', colour: 'darkgreen;white' })).toEqual(['stone', '#0b5d1e'])
+    expect(await of({ material: 'recycled_plastic', colour: '#AABBCC' })).toEqual(['plastic', '#aabbcc'])
+    expect(await of({ material: 'metal,wood', colour: 'saddlebrown/black' })).toEqual(['metal', '#8b4513'])
+    // A bad British spelling leaves the American one.
+    expect(await of({ colour: 'multi', color: 'brown' })).toEqual([undefined, '#8b5a2b'])
+    expect(await of({ material: 'cheese', colour: '#12345' })).toEqual([undefined, undefined])
+  })
+
+  test('each kind has the fields that shape it, and no other', async () => {
+    expect(await fields({ amenity: 'bench', backrest: 'no', armrest: 'yes', seats: '6', covered: 'no', height: '1' }))
+      .toEqual({ kind: 'bench', backrest: false, armrest: true, seats: 6 })
+    expect(await fields({ leisure: 'picnic_table', covered: 'yes', seats: '8' })).toEqual({ kind: 'picnic_table', covered: true })
+    expect(await fields({ barrier: 'bollard', bollard: 'rising', height: '0.9 m' })).toEqual({ kind: 'bollard', form: 'rising', height: expect.closeTo(0.9) })
+    expect(await fields({ barrier: 'bollard', bollard: 'fixed' })).toEqual({ kind: 'bollard' })
+    expect(await fields({ amenity: 'bicycle_parking', bicycle_parking: 'two-tier', covered: 'yes' }))
+      .toEqual({ kind: 'bicycle_parking', form: 'two_tier', covered: true })
+    const lamp = { highway: 'street_lamp' }
+    expect(await fields({ ...lamp, lamp_mount: 'bent_mast', 'light:count': '2', height: "30'" })).toEqual({ kind: 'street_lamp', form: 'bent', lights: 2 })
+    expect(await fields({ ...lamp, support: 'wall_mounted', 'light:count': '1' })).toEqual({ kind: 'street_lamp', form: 'wall' })
+    for (const [lamp_mount, form] of [['straight_truss_arm', 'bent'], ['high_mast', 'high'], ['lamppost', 'straight']]) {
+      expect((await fields({ ...lamp, lamp_mount })).form).toBe(form)
+    }
+    expect(await fields({ emergency: 'fire_hydrant', colour: 'yellow', 'bonnet:colour': 'blue' }, 'street_objects_live'))
+      .toEqual({ kind: 'hydrant', colour: '#f2c500', cap: '#2255cc' })
+  })
+
+  test('fountains keep their own tags as mapped, and gain a colour', async () => {
+    const tags = { amenity: 'fountain', material: 'Carrara marble', height: '12 ft', lit: 'yes', colour: 'White' }
+    expect(await fields(tags)).toEqual({ kind: 'fountain', material: 'Carrara marble', height: expect.closeTo(3.66), lit: 'yes', colour: '#ffffff' })
+    const [row] = await (async () => { await directions(box(0, 0, 8, 8, tags)); await sql`UPDATE geo_places SET area_m2 = 64`; return sql`SELECT * FROM street_furniture_live` })()
+    expect([row.kind, row.material, row.colour, row.form]).toEqual(['fountain_basin', 'Carrara marble', '#ffffff', null])
   })
 
   test('nothing but benches turns its back on what is behind it', async () => {
