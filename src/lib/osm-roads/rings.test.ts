@@ -55,6 +55,12 @@ describe('relationRings', () => {
     expect(Object.fromEntries(relationRings(platform, nodesOf)[0].tags)).toEqual({
       height: '1.2', relation: '20429397', ring: 'outer', 'ring:of': 'platform',
     })
+    // What stops there comes along, and is still there after the second sifting.
+    const served = lot([[1, false]], { type: 'multipolygon', public_transport: 'platform', subway: 'yes', wheelchair: 'yes', shelter: 'yes' })
+    const [ring] = relationRings(served, nodesOf)
+    const tags = Object.fromEntries(ring.tags)
+    expect(tags).toMatchObject({ 'ring:of': 'platform', shelter: 'yes', subway: 'yes', wheelchair: 'yes' })
+    expect(roadWayTags(tags)).toEqual([...ring.tags] as [string, string][])
     expect(relationRings(lot([[1, false]], { type: 'site', amenity: 'parking' }), nodesOf)).toEqual([])
     expect(relationRings(lot([[1, false]], { type: 'multipolygon', building: 'yes' }), nodesOf)).toEqual([])
   })
