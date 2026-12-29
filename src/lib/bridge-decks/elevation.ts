@@ -239,7 +239,8 @@ export function hungStretch(points: Point[], within: boolean[], level: OutlineLe
  * The pins to believe of a deck's nodes tagged `ele`, `ground` being the
  * ground under it at each of `d`. A pin below the ground (by more than
  * PIN_BELOW) cannot be the deck's surface, unless it is `under` a roof the
- * terrain takes for ground, as a covered way's is; and one more than MAX_DECK
+ * terrain takes for ground, as a covered way's is, or the hill a tunnel goes on
+ * into at the deck's end; and one more than MAX_DECK
  * above it is a typo or another datum. Either is left out, and the deck takes
  * its height by rule there, as if the tag were not there.
  */

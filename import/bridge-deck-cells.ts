@@ -81,7 +81,7 @@ const isBridge = (sql: Sql) => sql`
   AND COALESCE(tags->>'tunnel', 'no') = 'no' AND bridge_deck_class(tags) IS NOT NULL
   AND GeometryType(geom) = 'LINESTRING'`
 
-function toWay(r: Row, pins: Map<string, number>): Way {
+function toWay(r: Row, pins: Map<string, number>, hill = new Set<string>()): Way {
   const kind = r.kind
   const lanes = Number.parseInt(r.lanes ?? '') || (r.oneway === 'yes' || r.highway?.startsWith('motorway') ? 1 : 2)
   const tagged = metres(r.width)
@@ -90,7 +90,7 @@ function toWay(r: Row, pins: Map<string, number>): Way {
   const layer = Number.parseInt(r.layer ?? '')
   const vertices = r.coords.flatMap((c, vertex) => {
     const height = pins.get(c.join(','))
-    return height === undefined ? [] : [{ vertex, height, ...(r.covered === 'yes' ? { under: true } : {}) }]
+    return height === undefined ? [] : [{ vertex, height, ...(r.covered === 'yes' || hill.has(c.join(',')) ? { under: true } : {}) }]
   })
   // OSM's `ele` is above EGM96 and the terrain is on its source's datum, so it is converted (datum.ts). A way's is
   // converted at its middle vertex, near where wayEle in build.ts takes it: the gap changes by millimetres along a bridge.
@@ -121,6 +121,22 @@ export async function nodeHeights(sql: Sql, ids: string[]): Promise<Map<string, 
     const height = metres(r.ele)
     return height === null ? [] : [[r.coords.join(','), terrainHeight(height, r.coords[0], r.coords[1])] as [string, number]]
   }))
+}
+
+/**
+ * Those of these places (as nodeHeights keys them) where a road or track goes
+ * into a tunnel: the terrain there may be the hill over it, so a height given
+ * for the node is believed under it, as on a covered way.
+ */
+async function tunnelMouths(sql: Sql, places: string[]): Promise<Set<string>> {
+  if (!places.length) return new Set()
+  const at = places.map(k => k.split(',').map(Number))
+  const rows: Array<{ i: number }> = await sql`
+    SELECT DISTINCT o.i::int AS i FROM unnest(${at.map(p => p[0])}::float8[], ${at.map(p => p[1])}::float8[]) WITH ORDINALITY AS o(lng, lat, i)
+    JOIN geo_places g ON g.geom_type = 'line' AND g.geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7)
+      AND (g.tags ? 'highway' OR g.tags ? 'railway') AND COALESCE(g.tags->>'tunnel', 'no') NOT IN ('no', 'building_passage') AND GeometryType(g.geom) = 'LINESTRING'
+      AND (ST_DWithin(ST_StartPoint(g.geom), ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) OR ST_DWithin(ST_EndPoint(g.geom), ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7))`
+  return new Set(rows.map(r => places[r.i - 1]))
 }
 
 /** Longest untagged stretch between two bridges carried on as one deck: shorter than coming down and climbing back. */
@@ -258,7 +274,8 @@ export async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Survey
 
 export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const pins = await nodeHeights(sql, rows.map(r => r.id))
-  const tagged = rows.map(r => toWay(r, pins))
+  const hill = await tunnelMouths(sql, [...pins.keys()])
+  const tagged = rows.map(r => toWay(r, pins, hill))
   const xs = rows.flatMap(r => r.coords.map(c => c[0]))
   const ys = rows.flatMap(r => r.coords.map(c => c[1]))
   const [w, s, e, n] = [Math.min(...xs) - 0.001, Math.min(...ys) - 0.001, Math.max(...xs) + 0.001, Math.max(...ys) + 0.001]

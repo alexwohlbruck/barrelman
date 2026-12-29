@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* **A height at a tunnel's mouth counts.** Where a bridge goes on into a tunnel, an `ele` on their shared node was left out, for the terrain there is the hill above the road. It is taken now.
+
 ## [0.10.102] - 2026-12-27
 
 ### Added
