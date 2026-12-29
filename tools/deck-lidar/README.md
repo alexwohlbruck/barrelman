@@ -40,14 +40,28 @@ line and rejects unknown flight years, ambiguous mapped dates and flights in
 or before the latest mapped opening, construction or reconstruction year.
 Missing bridge dates are common. They leave a risk of a replaced bridge.
 
-Inspect `rejected.jsonl` by deck and reason. One covered member excludes the
-entire deck. A reading needs five stations, at least 70% coverage, visible
-ends, no gap over 60 m, no large jump and no apparent roof at both landings.
-A surface without three samples more than 1 m above terrain, or a link under
-12 m, needs LAS bridge class 17 at the measured level at five or more stations
+Inspect `rejected.jsonl` by deck ID and reason. A line needs five stations,
+at least 70% coverage, visible ends, no gap over 60 m and no large jump.
+For a sparse or broken road trace the reader can try a parallel track 3 m
+away within the mapped width. It must agree with visible centre returns,
+including both sides of a gap. The whole replacement passes the same checks.
+An open span close to terrain, an apparent roof at both ends or a link under
+12 m needs LAS bridge class 17 at the measured level at five or more stations
 and at least 60% of the line. Very short links use five closer stations.
-Check point coverage and dates before expanding an area. Re-derive from a
-better survey if needed. Never fill gaps by editing the generated file.
+
+Covered ways are excluded unless a road has a continuous lower trace and
+a distinct upper trace 2.5–15 m higher over at least 60% of the cover
+and five stations. The lower trace must continue the open part of the same
+road. When fewer than five open stations fit, it must meet a unique surveyed
+open road at an end. Export that neighbour in the same batch. The import
+checks the covered members again and drops a dependent line if its open
+neighbour is unavailable. Never edit a generated file to fill gaps.
+
+When two open levels pass, the import can switch to the other level only if
+it alone meets the measured continuation. It follows unbranched chains of
+tunnel ways to the next deck, allowing for grade. No tunnel interior is
+inferred from the roof. Check dates, cover and adjoining profiles before
+expanding an area.
 
 ## Budget
 
@@ -61,7 +75,8 @@ first. Neither download size nor time is a disk reservation.
 
 On the server budget the combined file, its in-memory parsed copy, saved rows,
 database WAL and new meshes. An isolated two-cell subset built 53 decks in
-under a minute with warm terrain and used about 1.4 MiB of compressed meshes.
+about two minutes including before/after checks with warm terrain. Allow
+at least 2 MiB for its compressed meshes.
 A full cell can cost much more. Measure with `wc -c`, `pg_total_relation_size`,
 `du` and `df` before and after the first cell. With only 28 GB free, keep
 the old meshes, run one area at a time and stop before the next area if there
@@ -110,11 +125,13 @@ docker compose exec -T -e BRIDGE_DECKS_LIDAR=/data/decks-20261229.jsonl barrelma
 
 Each cell commits separately. Exact membership, sampled centreline, kind,
 layer and dates are checked again. Existing model surveys win. The measured
-side eases into an unmeasured shared end. A steep grade, sharp bend or spike
-in the final line keeps the original deck. The build compares steps, overlaps,
-crossing clearances and changes of grade at joins with the ordinary build.
-A new conflict can reject both proposed lines. Budget extra CPU for these
-checks in dense areas. A removed or renumbered deck may simply have no match. Compare
+side eases into an unmeasured shared end. The build compares grades, bends,
+spikes, steps, overlaps, crossing clearances and changes of grade at joins
+with the ordinary build. It can retain the ordinary segment at a conflict
+and taper back to measurements. If the resulting profile still fails, the
+whole deck keeps its original heights. Capture stderr and inspect each
+`Skipping lidar` entry for the deck ID, rule and any conflicting neighbour.
+Reconcile these with the worker rejections. Budget extra CPU in dense areas. A removed or renumbered deck may simply have no match. Compare
 accepted IDs to stored rows. A previously kept deck can remain protected by
 the ordinary build.
 
