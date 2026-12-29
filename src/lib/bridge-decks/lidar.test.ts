@@ -1,0 +1,59 @@
+import { expect, test } from 'bun:test'
+import { buildDecks, type DeckInput } from './build'
+import { pinLidar, readLidar, type Member } from './lidar'
+import { lngLat, mercator, type Point } from './profile'
+
+const a = mercator(-74, 40)
+const b = mercator(-73.999, 40)
+const way = { id: 1, kind: 'road' as const, layer: 1, points: [a, b], width: 7 }
+const ground = { async load() {}, at: () => 2 }
+const base: DeckInput = { ways: [way], onGround: new Set(), outlines: [], kerbs: [], water: [], crossed: [], wikidata: new Map() }
+const member: Member = { id: '1', dates: [null, '1990'], covered: null }
+const reading = (id: string, points: Point[]) => JSON.stringify({
+  id, ways: [1], kind: 'road', layer: 1, datum: 'NAVD88', year: 2020, survey: 'test', seen: 25,
+  line: points.map(p => [...lngLat(p).map(n => +n.toFixed(7)), 7]),
+})
+
+test('build pins the exact chain, then honours new cover, reconstruction and geometry changes', async () => {
+  const [before] = await buildDecks(base, ground)
+  const profiles = readLidar(reading(before.id, before.points))
+  const build = async (m: Member) => (await buildDecks({ ...base, lidar: { profiles, members: new Map([[1, m]]) } }, ground))[0]
+  expect(before.heights).not.toEqual(before.points.map(() => 7))
+  expect((await build(member)).heights).toEqual(before.points.map(() => 7))
+  for (const changes of [{ covered: 'arcade' }, { dates: ['2020'] }, { dates: ['2023-10-12'] }, { dates: ['unknown'] }])
+    expect(await build({ ...member, ...changes })).toEqual(before)
+  profiles.get(before.id)!.line[1][0] += 0.00001
+  expect(await build(member)).toEqual(before)
+})
+
+test('a model survey wins and a new step onto an unmeasured deck drops the proposal', () => {
+  const profiles = readLidar(reading('d', way.points))
+  const lidar = { profiles, members: new Map([[1, member]]) }
+  const next = { chain: { ...way, ways: [2] }, z: [3, 3], pins: [], on: [] }
+  const own = { chain: { ...way, ways: [1] }, z: [3, 3], pins: [], on: [{ deck: next, at: b }] }
+  pinLidar([own, next], ['d', 'n'], lidar)
+  expect(own.z).toEqual([3, 3])
+  expect(next.z).toEqual([3, 3])
+  const model = { ...own, pins: [{ surveyed: true }], on: [] }
+  pinLidar([model], ['d'], lidar)
+  expect(model.z).toEqual([3, 3])
+})
+
+test('rejects an empty, duplicate, invalid or unconverted artifact', () => {
+  const row = reading('d', way.points)
+  for (const bad of ['', row + '\n' + row, row.replace('NAVD88', 'EGM96'), row.replace('2020', 'null')])
+    expect(() => readLidar(bad)).toThrow()
+})
+
+test('keeps a shared endpoint without moving the adjacent deck or losing the far end', () => {
+  const points = Array.from({ length: 16 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const profiles = readLidar(reading('d', points))
+  const next = { chain: { ...way, ways: [2], points: [mercator(-74.001, 40), a] }, z: [5, 5], pins: [], on: [] }
+  const own = { chain: { ...way, ways: [1], points }, z: points.map(() => 5), pins: [], on: [{ deck: next, at: a }] }
+  pinLidar([own, next], ['d', 'n'], { profiles, members: new Map([[1, member]]) })
+  expect(next.z).toEqual([5, 5])
+  expect(own.z[0]).toBe(5)
+  expect(own.z[1]).toBeGreaterThan(5)
+  expect(own.z[1]).toBeLessThan(5.6)
+  expect(own.z.at(-1)).toBe(7)
+})

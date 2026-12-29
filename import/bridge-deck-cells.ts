@@ -9,6 +9,8 @@
  * in: those anchored there are deleted and those whose midpoint falls there
  * written, in one transaction. Any box works, on any grid, as often as wanted.
  */
+import { readFileSync } from 'node:fs'
+import { readLidar, type Member } from '../src/lib/bridge-decks/lidar'
 import type postgres from 'postgres'
 import { bakeDeckFiles } from './bridge-meshes'
 import type { Bbox } from '../src/config/regions'
@@ -64,14 +66,16 @@ const SUPPORT_NEAR = 60
 const INSERT_BATCH = 500
 
 
-type Row = { id: string; kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
-  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; movable: boolean; rack: boolean; pier?: boolean; coords: number[][] }
+type Row = Member & { kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
+  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; footway: string | null; movable: boolean; rack: boolean; pier?: boolean; coords: number[][] }
 
 const bridgeWays = (sql: Sql) => sql`
   SELECT osm_id::text AS id, bridge_deck_class(tags) AS kind, bridge_deck_highway(tags) AS highway,
          COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') AS road, tags->>'layer' AS layer,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'oneway' AS oneway,
          COALESCE(tags->>'bridge:wikidata', tags->>'wikidata') AS wikidata, tags->>'ele' AS ele, tags->>'covered' AS covered,
+         json_build_array(tags->>'start_date', tags->>'bridge:start_date', tags->>'opening_date', tags->>'reconstruction_date',
+               tags->>'bridge:reconstruction_date', tags->>'year_built') AS dates,
          tags->>'footway' AS footway, tags->>'bridge' = 'movable' OR tags ? 'bridge:movable' AS movable, COALESCE(tags->>'rack', 'no') <> 'no' AS rack, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
   FROM geo_places`
 // Which ways make decks is bridge_deck_class() in create-detail-views.sql,
@@ -256,6 +260,15 @@ export async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Survey
   return rows.map(r => ({ kind: r.kind, layer: r.layer, ways: r.ways.map(Number), line: r.coords.map(([lng, lat], i) => [lng, lat, r.heights[i]] as [number, number, number]) }))
 }
 
+// One immutable snapshot per build, shared by all its cells.
+let cache: { path: string; profiles: ReturnType<typeof readLidar> } | undefined
+function lidarFor(rows: Row[]) {
+  const path = process.env.BRIDGE_DECKS_LIDAR
+  if (!path) return undefined
+  if (cache?.path !== path) cache = { path, profiles: readLidar(readFileSync(path, 'utf8')) }
+  return { profiles: cache.profiles, members: new Map(rows.map(r => [Number(r.id), r])) }
+}
+
 export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const pins = await nodeHeights(sql, rows.map(r => r.id))
   const tagged = rows.map(r => toWay(r, pins))
@@ -388,7 +401,7 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const mouths = new Set(mouthRows.map(r => mercator(r.lng, r.lat).join(',')))
 
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
+  return { lidar: lidarFor(rows), ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
 }
 
 /**
