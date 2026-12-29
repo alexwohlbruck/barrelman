@@ -5,7 +5,8 @@ import { lngLat, mercator, type Point } from './profile'
 
 const a = mercator(-74, 40)
 const b = mercator(-73.999, 40)
-const way = { id: 1, kind: 'road' as const, layer: 1, points: [a, b], width: 7 }
+const way = { edges: [3, 3] as [number, number], id: 1, kind: 'road' as const, layer: 1, points: [a, b], width: 7 }
+const context = { grounded: [true, true] as [boolean, boolean], g: [2, 2] }
 const ground = { async load() {}, at: () => 2 }
 const base: DeckInput = { ways: [way], onGround: new Set(), outlines: [], kerbs: [], water: [], crossed: [], wikidata: new Map() }
 const member: Member = { id: '1', dates: [null, '1990'], covered: null }
@@ -29,8 +30,8 @@ test('build pins the exact chain, then honours new cover, reconstruction and geo
 test('a model survey wins and a new step onto an unmeasured deck drops the proposal', () => {
   const profiles = readLidar(reading('d', way.points))
   const lidar = { profiles, members: new Map([[1, member]]) }
-  const next = { chain: { ...way, ways: [2] }, z: [3, 3], pins: [], on: [] }
-  const own = { chain: { ...way, ways: [1] }, z: [3, 3], pins: [], on: [{ deck: next, at: b }] }
+  const next = { ...context, chain: { ...way, ways: [2] }, z: [3, 3], pins: [], on: [] }
+  const own = { ...context, chain: { ...way, ways: [1] }, z: [3, 3], pins: [], on: [{ deck: next, at: b }] }
   pinLidar([own, next], ['d', 'n'], lidar)
   expect(own.z).toEqual([3, 3])
   expect(next.z).toEqual([3, 3])
@@ -48,8 +49,8 @@ test('rejects an empty, duplicate, invalid or unconverted artifact', () => {
 test('keeps a shared endpoint without moving the adjacent deck or losing the far end', () => {
   const points = Array.from({ length: 16 }, (_, i) => mercator(-74 + i / 15000, 40))
   const profiles = readLidar(reading('d', points))
-  const next = { chain: { ...way, ways: [2], points: [mercator(-74.001, 40), a] }, z: [5, 5], pins: [], on: [] }
-  const own = { chain: { ...way, ways: [1], points }, z: points.map(() => 5), pins: [], on: [{ deck: next, at: a }] }
+  const next = { ...context, chain: { ...way, ways: [2], points: [mercator(-74.001, 40), a] }, z: [5, 5], pins: [], on: [] }
+  const own = { ...context, chain: { ...way, ways: [1], points }, z: points.map(() => 5), pins: [], on: [{ deck: next, at: a }] }
   pinLidar([own, next], ['d', 'n'], { profiles, members: new Map([[1, member]]) })
   expect(next.z).toEqual([5, 5])
   expect(own.z[0]).toBe(5)
@@ -65,7 +66,17 @@ test('keeps the ordinary profile when a measured line has a sharp vertical bend'
   // A 5% climb and descent both look plausible station by station.
   profiles.get('d')!.line.forEach((p, i) => { p[2] -= 0.28 * Math.abs(i - 5) })
   const ordinary = points.map(() => 5)
-  const own = { chain: { ...way, ways: [1], points }, z: ordinary, pins: [], on: [] }
+  const own = { ...context, chain: { ...way, ways: [1], points }, z: ordinary, pins: [], on: [] }
   pinLidar([own], ['d'], { profiles, members: new Map([[1, member]]) })
+  expect(own.z).toEqual(ordinary)
+})
+
+test('a new overlap with a separate parallel deck cancels the reading', () => {
+  const points = Array.from({ length: 16 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const profiles = readLidar(reading('d', points))
+  const ordinary = points.map(() => 12)
+  const own = { ...context, chain: { ...way, ways: [1], points }, z: ordinary, pins: [], on: [] }
+  const under = { ...context, chain: { ...way, ways: [2], points }, z: points.map(() => 6), pins: [], on: [] }
+  pinLidar([own, under], ['d', 'under'], { profiles, members: new Map([[1, member]]) })
   expect(own.z).toEqual(ordinary)
 })

@@ -1,5 +1,8 @@
+import { clashes, lurches } from '../structure-audit/decks'
+import type { Deck } from './build'
+import { deckDefects } from './continuity'
 import { profileIssues, round } from '../structure-audit/profile'
-import { along, beside, lngLat, MAX_GRADE, type Kind, type Point } from './profile'
+import { along, beside, box, grow, lngLat, MAX_GRADE, meet, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
 export type Reading = Surveyed & { id: string; year: number; survey: string }
@@ -24,7 +27,9 @@ export function readLidar(text: string): Map<string, Reading> {
 }
 
 type Surface = {
-  chain: { ways: number[]; kind: Kind; layer: number; points: Point[] }
+  chain: Pick<Chain, 'ways' | 'kind' | 'layer' | 'points' | 'edges' | 'sides'>
+  grounded: [boolean, boolean]
+  g: number[]
   pins: { surveyed?: boolean }[]
   z: number[]
   on: { deck: Surface; at: Point }[]
@@ -73,6 +78,42 @@ function meetEnd(s: Surface, at: Point, z: number[]) {
   }
 }
 
+// The solver's support graph misses some side-by-side joins and crossings.
+// Compare the same nearby decks with and without the proposed heights.
+function neighbourhood(solved: Surface[], ids: string[], proposed: Map<Surface, number[]>) {
+  const bounds = solved.map(s => grow(box(s.chain.points), Math.max(...s.chain.edges) + 2))
+  const changed = bounds.filter((_, i) => proposed.has(solved[i]))
+  const nearby = new Map<string, Surface>()
+  const decks: Deck[] = []
+  for (const [i, s] of solved.entries()) {
+    if (!changed.some(b => meet(b, bounds[i]))) continue
+    const { points, ways, kind, layer, edges, sides } = s.chain
+    nearby.set(ids[i], s)
+    decks.push({
+      id: ids[i], points, ways, kind, layer, edges, sides: sides ?? null, grounded: s.grounded,
+      heights: s.z.map(round), ground: s.g, length: along(points)[points.length - 1],
+      bridge: '', piers: [], midpoint: points[points.length >> 1], caps: null,
+    })
+  }
+  const problems = (ds: Deck[]) => [
+    ...deckDefects(ds).filter(q => q.kind === 'step' || q.kind === 'overlap'),
+    ...clashes(ds), ...lurches(ds),
+  ]
+  const before = problems(decks)
+  return (drop: Set<Surface>) => {
+    const trial = decks.map(d => {
+      const z = proposed.get(nearby.get(d.id)!)
+      return z ? { ...d, heights: z.map(round) } : d
+    })
+    for (const q of problems(trial)) {
+      if (before.some(r => r.kind === q.kind && r.deck === q.deck && r.other === q.other &&
+        (q.kind === 'clash' ? q.size >= r.size : q.size <= r.size))) continue
+      drop.add(nearby.get(q.deck)!)
+      if (q.other) drop.add(nearby.get(q.other)!)
+    }
+  }
+}
+
 /** Pin whole measured lines after the ordinary solve, before piers, approaches
  * and meshes. A rejected deck keeps the ordinary solve, even beside a pin. */
 export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
@@ -113,6 +154,8 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   }
   // Reject both sides of a new step. Removing one proposal may expose
   // another step farther along a chain of adjoining ramps.
+  if (!proposed.size) return
+  const check = neighbourhood(solved, ids, proposed)
   while (proposed.size) {
     const drop = new Set<Surface>()
     for (const s of solved) for (const { deck, at } of s.on) {
@@ -124,8 +167,9 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
         drop.add(deck)
       }
     }
-    if (!drop.size) break
-    for (const s of drop) if (proposed.delete(s)) skip(readings.get(s)!, 'step at junction')
+    if (!drop.size) check(drop)
+    if (![...drop].some(s => proposed.has(s))) break
+    for (const s of drop) if (proposed.delete(s)) skip(readings.get(s)!, 'conflict with neighbouring deck')
   }
   for (const [s, z] of proposed) s.z = z
 }
