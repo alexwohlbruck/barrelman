@@ -404,6 +404,18 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   END FROM (SELECT lower(osm_first(value)) AS c) v
 $$;
 
+-- A `direction` in whole degrees clockwise from north, from a number or a point
+-- of the compass.
+CREATE OR REPLACE FUNCTION osm_bearing(value text) RETURNS smallint
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN value ~ '^\s*-?[0-9]{1,4}(\.[0-9]{1,6})?\s*°?\s*$' THEN
+      (((round(substring(value from '-?[0-9]+(?:\.[0-9]+)?')::numeric) % 360) + 360) % 360)::smallint
+    ELSE round((array_position(ARRAY['n','nne','ne','ene','e','ese','se','sse','s','ssw','sw','wsw','w','wnw','nw','nnw'],
+                               lower(trim(value))) - 1) * 22.5)::smallint
+  END
+$$;
+
 -- What a client needs to tell one bench, lamp or rack from the next. A field
 -- with nothing to add to the usual object is NULL, so absent from a tile.
 CREATE OR REPLACE FUNCTION furniture_fields(kind text, tags jsonb)
@@ -414,8 +426,12 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
          CASE kind
            WHEN 'bollard' THEN (SELECT w FROM (SELECT osm_word(tags->>'bollard') AS w) x
              WHERE w IN ('removable', 'rising', 'foldable', 'flexible', 'block'))
-           WHEN 'bicycle_parking' THEN (SELECT w FROM (SELECT osm_word(tags->>'bicycle_parking') AS w) x
-             WHERE w IN ('wave', 'rack', 'wall_loops', 'ground_slots', 'bollard', 'anchors', 'two_tier', 'handlebar_holder'))
+           WHEN 'bicycle_parking' THEN (SELECT CASE
+               WHEN w IN ('stands', 'wide_stands', 'wave', 'rack', 'wall_loops', 'ground_slots', 'bollard', 'anchors',
+                          'two_tier', 'handlebar_holder') THEN w
+               -- Other names of the same hoop.
+               WHEN w IN ('staple', 'inverted_u', 'hoop') THEN 'stands' END
+             FROM (SELECT osm_word(tags->>'bicycle_parking') AS w) x)
            WHEN 'street_lamp' THEN (SELECT CASE
                WHEN 'high_mast' IN (m, s) THEN 'high'
                WHEN m IN ('bent_mast', 'double_bent_mast', 'curved_mast', 'angled_mast', 'cantilever_mast', 'bent_arm',
@@ -429,7 +445,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
          END,
          CASE WHEN kind = 'bench' THEN CASE tags->>'backrest' WHEN 'yes' THEN true WHEN 'no' THEN false END END,
          CASE WHEN kind = 'bench' AND tags->>'armrest' = 'yes' THEN true END,
-         CASE WHEN kind IN ('bench', 'picnic_table', 'bicycle_parking') AND tags->>'covered' = 'yes' THEN true END,
+         CASE WHEN kind IN ('bench', 'picnic_table', 'bicycle_parking', 'bicycle_lockers') AND tags->>'covered' = 'yes' THEN true END,
          CASE WHEN kind = 'bench' AND tags->>'seats' ~ '^[1-9][0-9]?$' THEN (tags->>'seats')::int END,
          CASE WHEN kind = 'street_lamp' AND tags->>'light:count' ~ '^[2-9]$' THEN (tags->>'light:count')::int END,
          CASE WHEN kind IN ('street_lamp', 'bollard')
@@ -487,6 +503,12 @@ $$;
 -- `fountain`, `lit`, `height` and `material` are its tags, for all fountains.
 --
 -- `material`, `colour` and the rest are as mapped, cleaned: see furniture_fields.
+-- Bike lockers and sheds are `bicycle_lockers` and `bicycle_shed`, so that a
+-- client that draws a rack for every `bicycle_parking` draws none for them. All
+-- three have their `capacity` in bikes, and `room`: metres from their middle to
+-- the nearest wall, fence or building on either side of them, where one is within
+-- 7 m, so that a row of them is not drawn into it. Loops on a wall have their back
+-- to it.
 DROP VIEW IF EXISTS street_furniture_live;
 CREATE VIEW street_furniture_live AS
 WITH furniture AS MATERIALIZED (
@@ -500,6 +522,8 @@ WITH furniture AS MATERIALIZED (
            WHEN tags->>'barrier' = 'bollard' THEN 'bollard'
            WHEN tags->>'advertising' = 'billboard' THEN 'billboard'
            WHEN tags->>'fountain' IN ('drinking', 'bubbler', 'bottle_refill') THEN 'drinking_water'
+           WHEN tags->>'amenity' = 'bicycle_parking' AND tags->>'bicycle_parking' IN ('lockers', 'shed')
+             THEN 'bicycle_' || (tags->>'bicycle_parking')
            ELSE tags->>'amenity'
          END as kind,
          NULLIF(tags->>'direction', '') as direction,
@@ -517,8 +541,9 @@ WITH furniture AS MATERIALIZED (
     -- A recycling *centre* is a depot you drive to, not a container on the
     -- pavement; only recycling_type tells the two apart.
     AND COALESCE(tags->>'recycling_type', 'container') <> 'centre'
-    -- Bike parking is drawn as a rack, so sheds, lockers and garages are left out.
-    AND COALESCE(tags->>'bicycle_parking', 'stands') NOT IN ('building', 'shed', 'lockers', 'floor')
+    -- Bike parking is drawn as a rack, so garages and painted floors are left
+    -- out, and lockers and sheds are kinds of their own.
+    AND COALESCE(tags->>'bicycle_parking', 'stands') NOT IN ('building', 'floor')
     AND COALESCE(tags->>'indoor', 'no') = 'no'
     AND COALESCE(tags->>'location', '') NOT IN ('indoor', 'underground')
 ),
@@ -526,7 +551,7 @@ facing AS (
   SELECT f.*,
          CASE
            WHEN f.direction IS NOT NULL THEN NULL
-           WHEN f.kind IN ('bench', 'picnic_table', 'bicycle_parking', 'drinking_water') THEN 'path'
+           WHEN f.kind IN ('bench', 'picnic_table', 'bicycle_parking', 'bicycle_lockers', 'bicycle_shed', 'drinking_water') THEN 'path'
            WHEN f.kind IN ('street_lamp', 'billboard') THEN 'road'
          END as faces,
          -- The bearing a bench's length runs in, where it is longer than wide.
@@ -575,7 +600,10 @@ SELECT f.fid, f.id, f.centroid,
        f.fountain->>'lit' as lit,
        CASE WHEN f.fountain IS NULL THEN d.height ELSE osm_metres(f.fountain->>'height') END as height,
        CASE WHEN f.fountain IS NULL THEN d.material ELSE f.fountain->>'material' END as material,
-       d.colour, d.form, d.backrest, d.armrest, d.covered, d.seats, d.lights
+       d.colour, d.form, d.backrest, d.armrest, d.covered, d.seats, d.lights,
+       CASE WHEN f.tags->>'amenity' = 'bicycle_parking' AND f.tags->>'capacity' ~ '^[1-9][0-9]{0,2}$'
+            THEN (f.tags->>'capacity')::int END as capacity,
+       side.room
 FROM facing f
 CROSS JOIN LATERAL furniture_fields(f.kind, f.tags) d
 LEFT JOIN LATERAL (
@@ -599,7 +627,7 @@ LEFT JOIN LATERAL (
     SELECT p, ST_ClosestPoint(ST_Transform(s.geom, 3857), p) as closest
     FROM (SELECT ST_Transform(f.centroid, 3857) as p) q
   ) m
-  WHERE f.kind = 'bench' AND f.direction IS NULL
+  WHERE (f.kind = 'bench' OR d.form IN ('wall_loops', 'anchors') AND k.rank <= 2) AND f.direction IS NULL
     AND s.geom_type IN ('line', 'area') AND k.rank IS NOT NULL
     AND ST_DWithin(s.geom, f.centroid, 5 / 111320.0 / cos(radians(ST_Y(f.centroid))))
     -- Touching or around the bench it says nothing about a side.
@@ -642,6 +670,26 @@ LEFT JOIN LATERAL (
   ORDER BY (f.faces = 'road' AND NOT r.carriageway), m.dist
   LIMIT 1
 ) nearest ON true
+LEFT JOIN LATERAL (
+  SELECT round((min(ST_Distance(c.p, h.hit)) * max(c.k))::numeric, 1)::real as room
+  FROM (
+    SELECT ST_Transform(f.centroid, 3857) as p, cos(radians(ST_Y(f.centroid))) as k,
+           -- Side-on to the way it faces.
+           radians(COALESCE(osm_bearing(f.direction), beside.bearing, nearest.bearing) + 90) as a
+  ) c
+  CROSS JOIN LATERAL (
+    SELECT ST_Buffer(ST_MakeLine(ST_Translate(c.p, -7 * sin(c.a) / c.k, -7 * cos(c.a) / c.k),
+                                 ST_Translate(c.p, 7 * sin(c.a) / c.k, 7 * cos(c.a) / c.k)), 0.2 / c.k, 'endcap=flat') as strip
+  ) l
+  JOIN geo_places s ON s.geom_type IN ('line', 'area')
+    AND (COALESCE(s.tags->>'building', 'no') NOT IN ('no', 'roof')
+         OR s.tags->>'barrier' IN ('wall', 'retaining_wall', 'city_wall', 'fence', 'hedge'))
+    AND ST_DWithin(s.geom, f.centroid, 7.5 / 111320.0 / c.k)
+  CROSS JOIN LATERAL (
+    SELECT ST_Intersection(ST_Transform(CASE WHEN s.geom_type = 'area' THEN ST_Boundary(s.geom) ELSE s.geom END, 3857), l.strip) as hit
+  ) h
+  WHERE f.kind IN ('bicycle_parking', 'bicycle_lockers', 'bicycle_shed') AND NOT ST_IsEmpty(h.hit)
+) side ON true
 UNION ALL
 SELECT (a.osm_id * 4 + CASE a.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), a.id, a.centroid,
        'fountain_basin', '', o.outline,
@@ -659,7 +707,7 @@ SELECT (a.osm_id * 4 + CASE a.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 EN
                 AND ST_Contains(w.geom, ST_PointOnSurface(a.geom)))
             THEN (a.tags->>'level')::int END,
        a.tags->>'fountain', a.tags->>'lit', osm_metres(a.tags->>'height'), a.tags->>'material',
-       osm_colour(COALESCE(a.tags->>'colour', a.tags->>'color')), NULL, NULL, NULL, NULL, NULL, NULL
+       osm_colour(COALESCE(a.tags->>'colour', a.tags->>'color')), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM geo_places a
 CROSS JOIN LATERAL (SELECT cos(radians(ST_Y(a.centroid))) as k, ST_Transform(a.centroid, 3857) as c) m
 CROSS JOIN LATERAL (
@@ -681,7 +729,7 @@ WHERE a.geom_type = 'area' AND a.tags->>'amenity' = 'fountain'
   AND COALESCE(a.tags->>'indoor', 'no') = 'no'
   AND COALESCE(a.tags->>'location', '') NOT IN ('indoor', 'underground')
   AND a.area_m2 BETWEEN 1 AND 10000;
-SELECT ensure_stored_layer('street_furniture', 'v7');
+SELECT ensure_stored_layer('street_furniture', 'v8');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
@@ -1426,18 +1474,6 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
     WHEN 'cross_gabled' THEN 'crosspitched'
     WHEN 'sawtooth' THEN 'sawtooth'
     WHEN 'butterfly' THEN 'butterfly'
-  END
-$$;
-
--- `roof:direction` in whole degrees clockwise from north, from a number or a
--- point of the compass.
-CREATE OR REPLACE FUNCTION osm_bearing(value text) RETURNS smallint
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-  SELECT CASE
-    WHEN value ~ '^\s*-?[0-9]{1,4}(\.[0-9]{1,6})?\s*°?\s*$' THEN
-      (((round(substring(value from '-?[0-9]+(?:\.[0-9]+)?')::numeric) % 360) + 360) % 360)::smallint
-    ELSE round((array_position(ARRAY['n','nne','ne','ene','e','ese','se','sse','s','ssw','sw','wsw','w','wnw','nw','nnw'],
-                               lower(trim(value))) - 1) * 22.5)::smallint
   END
 $$;
 
