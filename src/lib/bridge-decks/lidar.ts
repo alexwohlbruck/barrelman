@@ -300,6 +300,13 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     proposed.clear()
     for (const [s, raw] of measured) proposed.set(s, raw.slice())
     joinLines(solved, proposed)
+    // Paths have no road approach to carry a change onto draped terrain.
+    for (const [s, z] of proposed) if (s.chain.kind === 'path') {
+      for (const end of [0, 1] as const) {
+        const i = end ? z.length - 1 : 0
+        if (s.grounded[end] && Math.abs(z[i] - s.z[i]) > 0.3) hold(s, z, s.chain.points[i])
+      }
+    }
     for (const [s, z] of proposed) for (const at of retained.get(s) ?? []) hold(s, z, at)
     const drop = new Map<Surface, string>()
     const repair = new Map<Surface, Point[]>()

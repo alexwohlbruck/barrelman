@@ -195,3 +195,13 @@ test('a second conflict far from a repaired joint keeps the measured road betwee
   expect(own.z[90]).toBeCloseTo(10, 2)
   expect(own.z.at(-1)).toBeCloseTo(7, 2)
 })
+
+test('surveyed paths still meet the original terrain landings', () => {
+  const points = Array.from({ length: 70 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const row = { ...JSON.parse(reading('path', points)), kind: 'path' }
+  const path = { ...context, chain: { ...way, kind: 'path' as const, ways: [1], points }, z: points.map(() => 5), pins: [], on: [] }
+  pinLidar([path], ['path'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
+  expect(path.z[0]).toBeCloseTo(5, 2)
+  expect(path.z[35]).toBeCloseTo(7, 2)
+  expect(path.z.at(-1)).toBeCloseTo(5, 2)
+})
