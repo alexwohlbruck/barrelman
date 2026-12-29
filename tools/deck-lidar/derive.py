@@ -1,0 +1,322 @@
+"""Derive NAVD88 deck profiles from USGS 3DEP Entwine Point Tiles, offline from Barrelman."""
+
+import argparse
+import collections
+import datetime
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import re
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+
+import laspy
+import numpy as np
+
+STEP, SIDE = 3, 1.5
+RADIUS = 6378137
+BASE = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/"
+
+
+class Tiles:
+    """One serial reader. Only complete responses enter the bounded LRU."""
+
+    def __init__(self, root, limit):
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        self.limit = limit
+        self.used = self.downloaded = self.next_request = 0
+        self.files = collections.OrderedDict()
+        for p in sorted(root.glob("*.tile"), key=lambda p: p.stat().st_mtime):
+            self.files[p] = p.stat().st_size
+            self.used += self.files[p]
+        self.trim()
+
+    def trim(self):
+        while self.used > self.limit:
+            p, size = self.files.popitem(last=False)
+            p.unlink()
+            self.used -= size
+
+    def get(self, key):
+        p = self.root / (hashlib.sha256(key.encode()).hexdigest() + ".tile")
+        if p in self.files:
+            self.files.move_to_end(p)
+            return p.read_bytes()
+        req = urllib.request.Request(
+            BASE + key, headers={"User-Agent": "Barrelman-deck-survey/1"}
+        )
+        for attempt in range(5):
+            time.sleep(max(0, self.next_request - time.monotonic()))
+            self.next_request = time.monotonic() + 0.3
+            try:
+                with urllib.request.urlopen(req, timeout=60) as response:
+                    data = response.read()
+                break
+            except OSError as err:
+                delay = 2 ** (attempt + 1)
+                if isinstance(err, urllib.error.HTTPError):
+                    if err.code not in (408, 429, 500, 502, 503, 504):
+                        raise
+                    retry = err.headers.get("Retry-After")
+                    if retry:
+                        delay = max(delay, int(retry))
+                if attempt == 4:
+                    raise
+                time.sleep(delay)
+        self.downloaded += len(data)
+        tmp = p.with_suffix(".part")
+        tmp.write_bytes(data)
+        tmp.replace(p)
+        self.files[p] = len(data)
+        self.used += len(data)
+        self.trim()
+        return data
+
+
+def stations(coords):
+    def mercator(lon, lat):
+        return RADIUS * math.radians(lon), RADIUS * math.asinh(
+            math.tan(math.radians(lat))
+        )
+
+    points = [mercator(*p) for p in coords]
+    scale = 1 / math.cos(math.radians(coords[0][1]))
+    distances = np.r_[
+        0, np.cumsum([math.dist(a, b) / scale for a, b in zip(points, points[1:])])
+    ]
+    at = np.arange(0, distances[-1] + 1e-6, STEP)
+    return (
+        np.array([np.interp(at, distances, axis) for axis in zip(*points)]).T,
+        distances,
+        scale,
+    )
+
+
+def tile_keys(get, samples, r):
+    ept = json.loads(get("ept.json"))
+    if str(ept["srs"]["horizontal"]) != "3857" or ept["dataType"] != "laszip":
+        raise ValueError("expected USGS Web Mercator LAZ")
+    b = ept["bounds"]
+    hierarchy = json.loads(get("ept-hierarchy/0-0-0-0.json"))
+
+    def walk(d, x, y, z):
+        key = f"{d}-{x}-{y}-{z}"
+        if key not in hierarchy:
+            return
+        w = (b[3] - b[0]) / 2**d
+        lo = np.array([b[0] + x * w, b[1] + y * w])
+        if not np.any(np.all((samples >= lo - r) & (samples <= lo + w + r), axis=1)):
+            return
+        if hierarchy[key] == -1:
+            hierarchy.update(json.loads(get(f"ept-hierarchy/{key}.json")))
+        if hierarchy[key] > 0:
+            yield key
+        for i in range(8):
+            yield from walk(
+                d + 1, 2 * x + (i & 1), 2 * y + ((i >> 1) & 1), 2 * z + (i >> 2)
+            )
+
+    yield from walk(0, 0, 0, 0)
+
+
+def flight_year(seconds):
+    # EPT repacking sometimes drops the LAS time flag. A GPS week is at
+    # most 604800 s. Accept only unambiguous adjusted standard GPS times.
+    if not 604800 < seconds < 1e9:
+        return None
+    date = datetime.datetime(1980, 1, 6) + datetime.timedelta(
+        seconds=seconds + 1e9 - 18
+    )
+    return date.year if date.year <= datetime.date.today().year else None
+
+
+def read_points(get, xy, scale):
+    groups = [[] for _ in xy]
+    r = SIDE * scale
+    oldest = math.inf
+    for key in tile_keys(get, xy, r):
+        las = laspy.read(io.BytesIO(get(f"ept-data/{key}.laz")))
+        ok = ~np.isin(las.classification, [7, 18]) & ~np.asarray(
+            las.withheld, dtype=bool
+        )
+        x, y, z = (np.asarray(a)[ok] for a in (las.x, las.y, las.z))
+        if not len(x):
+            continue
+        times = np.asarray(las.gps_time)[ok] if hasattr(las, "gps_time") else None
+        order = np.argsort(x)
+        for (u, v), group in zip(xy, groups):
+            low, high = np.searchsorted(x, [u - r, u + r], sorter=order)
+            ids = order[low:high]
+            ids = ids[np.hypot(x[ids] - u, y[ids] - v) <= r]
+            if len(ids):
+                group.extend(z[ids])
+                year = (
+                    flight_year(float(times[ids].min())) if times is not None else None
+                )
+                oldest = min(oldest, year or 0)
+    return [
+        (i * STEP, layers(g)) for i, g in enumerate(groups)
+    ], oldest if 0 < oldest < math.inf else None
+
+
+def layers(group):
+    z = np.sort(group)
+    return [
+        (round(float(np.median(p)), 2), len(p))
+        for p in np.split(z, np.where(np.diff(z) > 0.6)[0] + 1)
+        if len(p) >= 4
+    ]
+
+
+def trace(samples):
+    """Least-cost path through height clusters. Pay for gaps, thin returns and steep changes."""
+    use = [(at, ls) for at, ls in samples if ls]
+    nodes = [
+        (j, at, z, 1 - c / sum(n for _, n in ls))
+        for j, (at, ls) in enumerate(use)
+        for z, c in ls
+    ]
+    best = []
+    for i, (j, at, z, thin) in enumerate(nodes):
+        choice = (0.7 * j, -1)
+        for m in range(i - 1, -1, -1):
+            prev, start, y, _ = nodes[m]
+            if j == prev:
+                continue
+            if j - prev > 50:
+                break
+            cost = (
+                best[m][0]
+                + 0.7 * (j - prev - 1)
+                + 3 * max(0, abs(z - y) - 0.07 * (at - start) - 0.05)
+                + 0.3 * abs(z - y)
+            )
+            if cost < choice[0]:
+                choice = cost, m
+        best.append((choice[0] + 0.4 * thin, choice[1]))
+    line = []
+    if nodes:
+        m = min(
+            range(len(nodes)),
+            key=lambda i: best[i][0] + 0.7 * (len(use) - 1 - nodes[i][0]),
+        )
+        while m >= 0:
+            line.append(nodes[m][1:3])
+            m = best[m][1]
+    return line[::-1]
+
+
+def reject(d, distances, line, year):
+    if len(line) < 5:
+        return "too few returns"
+    if not year:
+        return "unknown flight date"
+    for date in d["dates"] or []:
+        years = re.findall(r"(?<!\d)\d{4}(?!\d)", date)
+        if not years:
+            return "unclear bridge date"
+        if max(map(int, years)) >= year:
+            return "flight not later than bridge"
+    at, z = np.array(line).T
+    if len(line) < 0.7 * distances[-1] / STEP:
+        return "under 70% seen"
+    if np.diff(at).max() > 60:
+        return "gap over 60 m"
+    if at[0] > 30 or distances[-1] - at[-1] > 33:
+        return "end missing"
+    limit = 0.12 if d["kind"] == "path" else 0.10
+    if np.any(np.abs(np.diff(z)) > limit * np.diff(at) + 0.25):
+        return "height jump"
+    above = z - np.interp(at, distances, d["g"])
+    if np.count_nonzero(above > 1) < 3:
+        return "no clear span above ground"
+    if all(
+        h - g < 1 and top - g >= 3
+        for h, g, top in zip(
+            (d["h"][0], d["h"][-1]), (d["g"][0], d["g"][-1]), (z[0], z[-1])
+        )
+    ):
+        return "possible roof at both ends"
+    return None
+
+
+def derive(d, survey, reader):
+    record = dict(id=d["id"], survey=survey)
+    if d["covered"] or d["missing"] or not d["ways"]:
+        return dict(record, reason="covered" if d["covered"] else "unknown way")
+    xy, distances, scale = stations(d["c"])
+    samples, year = reader(xy, scale)
+    line = trace(samples)
+    record.update(year=year, seen=len(line))
+    reason = reject(d, distances, line, year)
+    if reason:
+        return dict(record, reason=reason)
+    at, z = np.array(line).T
+    heights = np.interp(distances, at, z).round(2)
+    return dict(
+        record,
+        datum="NAVD88",
+        kind=d["kind"],
+        layer=d["layer"],
+        ways=d["ways"],
+        line=[[*p, float(h)] for p, h in zip(d["c"], heights)],
+    )
+
+
+def run(args):
+    root = args.work
+    tiles = Tiles(root / "tiles", args.cache_mib * 1024**2)
+
+    def reader(xy, scale):
+        return read_points(lambda path: tiles.get(args.survey + "/" + path), xy, scale)
+
+    # Resume per input row, survey and algorithm revision. Re-emit only
+    # records belonging to this export, even after deletions or retagging.
+    with (
+        sqlite3.connect(root / "progress.sqlite") as db,
+        args.input.open() as source,
+        (root / "profiles.tmp").open("w") as good,
+        (root / "rejected.tmp").open("w") as bad,
+    ):
+        db.execute(
+            "create table if not exists results (key text primary key, result text not null)"
+        )
+        version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        for i, row in enumerate(source, 1):
+            key = hashlib.sha256((version + args.survey + row).encode()).hexdigest()
+            hit = db.execute(
+                "select result from results where key=?", (key,)
+            ).fetchone()
+            if hit:
+                result = hit[0]
+            else:
+                result = json.dumps(
+                    derive(json.loads(row), args.survey, reader),
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+                db.execute("insert into results values (?,?)", (key, result))
+                db.commit()
+            print(result, file=bad if "reason" in json.loads(result) else good)
+            if i % 25 == 0:
+                print(i, "decks,", tiles.downloaded, "bytes fetched", flush=True)
+    for name in ("rejected", "profiles"):
+        (root / f"{name}.tmp").replace(root / f"{name}.jsonl")
+    print("Downloaded", tiles.downloaded, "bytes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("survey", help="USGS EPT project in NAVD88 metres")
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--cache-mib", type=int, default=2048)
+    args = parser.parse_args()
+    if args.cache_mib < 1 or not re.fullmatch(r"[A-Za-z0-9_-]+", args.survey):
+        parser.error("invalid survey or cache size")
+    run(args)
