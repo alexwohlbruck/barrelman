@@ -5,14 +5,15 @@ import collections
 import datetime
 import hashlib
 import io
+import itertools
 import json
 import math
-from pathlib import Path
 import re
 import sqlite3
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import laspy
 import numpy as np
@@ -87,13 +88,17 @@ def stations(coords):
     points = [mercator(*p) for p in coords]
     scale = 1 / math.cos(math.radians(coords[0][1]))
     distances = np.r_[
-        0, np.cumsum([math.dist(a, b) / scale for a, b in zip(points, points[1:])])
+        0, np.cumsum([math.dist(a, b) / scale for a, b in itertools.pairwise(points)])
     ]
-    at = np.arange(0, distances[-1] + 1e-6, STEP)
+    # Short slip roads can be as little as one deck sample long. Require
+    # five stations there too, and independent LAS bridge classification.
+    step = distances[-1] / 4 if 6 <= distances[-1] < 4 * STEP else STEP
+    at = np.arange(0, distances[-1] + 1e-6, step)
     return (
         np.array([np.interp(at, distances, axis) for axis in zip(*points)]).T,
         distances,
         scale,
+        step,
     )
 
 
@@ -135,7 +140,8 @@ def flight_year(seconds):
     return date.year if date.year <= datetime.date.today().year else None
 
 
-def read_points(get, xy, scale):
+def read_points(get, xy, scale, step=STEP):
+    bridges = [[] for _ in xy]
     groups = [[] for _ in xy]
     r = SIDE * scale
     oldest = math.inf
@@ -148,20 +154,32 @@ def read_points(get, xy, scale):
         if not len(x):
             continue
         times = np.asarray(las.gps_time)[ok] if hasattr(las, "gps_time") else None
+        classes = np.asarray(las.classification)[ok]
         order = np.argsort(x)
-        for (u, v), group in zip(xy, groups):
+        for (u, v), group, deck in zip(xy, groups, bridges):
             low, high = np.searchsorted(x, [u - r, u + r], sorter=order)
             ids = order[low:high]
             ids = ids[np.hypot(x[ids] - u, y[ids] - v) <= r]
             if len(ids):
                 group.extend(z[ids])
+                deck.extend(z[ids[classes[ids] == 17]])
                 year = (
                     flight_year(float(times[ids].min())) if times is not None else None
                 )
                 oldest = min(oldest, year or 0)
-    return [
-        (i * STEP, layers(g)) for i, g in enumerate(groups)
-    ], oldest if 0 < oldest < math.inf else None
+    samples = [(i * step, layers(g)) for i, g in enumerate(groups)]
+    return samples, oldest if 0 < oldest < math.inf else None, bridges
+
+
+def classified(samples, bridges, line):
+    """LAS 17 means bridge deck. Only count returns on the selected level."""
+    counts = {(at, z): n for at, ls in samples for z, n in ls}
+    by_at = {at: group for (at, _), group in zip(samples, bridges)}
+    supported = sum(
+        sum(abs(h - z) <= 0.25 for h in by_at[at]) >= max(4, counts[at, z] / 2)
+        for at, z in line
+    )
+    return bool(supported >= max(5, 0.6 * len(line)))
 
 
 def layers(group):
@@ -211,7 +229,7 @@ def trace(samples):
     return line[::-1]
 
 
-def reject(d, distances, line, year):
+def reject(d, distances, line, year, bridge=False):
     if len(line) < 5:
         return "too few returns"
     if not year:
@@ -233,7 +251,7 @@ def reject(d, distances, line, year):
     if np.any(np.abs(np.diff(z)) > limit * np.diff(at) + 0.25):
         return "height jump"
     above = z - np.interp(at, distances, d["g"])
-    if np.count_nonzero(above > 1) < 3:
+    if not bridge and (distances[-1] < 4 * STEP or np.count_nonzero(above > 1) < 3):
         return "no clear span above ground"
     if all(
         h - g < 1 and top - g >= 3
@@ -246,14 +264,15 @@ def reject(d, distances, line, year):
 
 
 def derive(d, survey, reader):
-    record = dict(id=d["id"], survey=survey)
+    record = {"id": d["id"], "survey": survey}
     if d["covered"] or d["missing"] or not d["ways"]:
         return dict(record, reason="covered" if d["covered"] else "unknown way")
-    xy, distances, scale = stations(d["c"])
-    samples, year = reader(xy, scale)
+    xy, distances, scale, step = stations(d["c"])
+    samples, year, bridges = reader(xy, scale, step)
     line = trace(samples)
     record.update(year=year, seen=len(line))
-    reason = reject(d, distances, line, year)
+    record["classified"] = classified(samples, bridges, line)
+    reason = reject(d, distances, line, year, record["classified"])
     if reason:
         return dict(record, reason=reason)
     at, z = np.array(line).T
@@ -272,8 +291,10 @@ def run(args):
     root = args.work
     tiles = Tiles(root / "tiles", args.cache_mib * 1024**2)
 
-    def reader(xy, scale):
-        return read_points(lambda path: tiles.get(args.survey + "/" + path), xy, scale)
+    def reader(xy, scale, step):
+        return read_points(
+            lambda path: tiles.get(args.survey + "/" + path), xy, scale, step
+        )
 
     # Resume per input row, survey and algorithm revision. Re-emit only
     # records belonging to this export, even after deletions or retagging.

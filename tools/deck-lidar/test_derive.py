@@ -2,14 +2,14 @@ import io
 import json
 import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 import urllib.error
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import laspy
 import numpy as np
-
-from derive import Tiles, derive, flight_year, layers, read_points, reject, trace
+from derive import Tiles, derive, flight_year, layers, read_points, reject, run, trace
 
 
 class Reader(unittest.TestCase):
@@ -24,11 +24,11 @@ class Reader(unittest.TestCase):
         las.write(data, do_compress=True)
         tiles = {
             "ept.json": json.dumps(
-                dict(
-                    bounds=[-1, -1, -1, 31, 31, 31],
-                    srs=dict(horizontal="3857"),
-                    dataType="laszip",
-                )
+                {
+                    "bounds": [-1, -1, -1, 31, 31, 31],
+                    "srs": {"horizontal": "3857"},
+                    "dataType": "laszip",
+                }
             ),
             "ept-hierarchy/0-0-0-0.json": '{"0-0-0-0":0,"1-0-0-0":-1,"1-1-1-0":5}',
             "ept-hierarchy/1-0-0-0.json": '{"1-0-0-0":6}',
@@ -36,7 +36,7 @@ class Reader(unittest.TestCase):
         }
         self.assertEqual(
             read_points(tiles.__getitem__, np.array([[0, 0]]), 1),
-            ([(0, [(8, 4)])], 2021),
+            ([(0, [(8, 4)])], 2021, [[]]),
         )
         self.assertIsNone(flight_year(12345))
 
@@ -46,18 +46,72 @@ class Reader(unittest.TestCase):
         ]
         self.assertEqual(trace(points), [(i * 3, 8) for i in range(8)])
 
+    def test_short_ramp_needs_bridge_returns_on_the_selected_level(self):
+        deck = {
+            "id": "ramp",
+            "ways": [17],
+            "kind": "road",
+            "layer": 2,
+            "dates": None,
+            "covered": False,
+            "missing": False,
+            "h": [10, 10],
+            "g": [5, 5],
+            "c": [[-74, 40], [-73.9999, 40]],
+        }
+
+        def read(z):
+            def reader(xy, scale, step):
+                self.assertEqual(len(xy), 5)
+                return (
+                    [(i * step, [(5, 9)]) for i in range(5)],
+                    2020,
+                    [[np.float64(z)] * 8 for _ in xy],
+                )
+
+            return derive(deck, "survey", reader)
+
+        self.assertEqual(read(11)["reason"], "no clear span above ground")
+        self.assertEqual(json.loads(json.dumps(read(5)))["line"][0][2], 5)
+
+    @patch("derive.derive")
+    def test_resume_after_interruption_rechecks_changed_rows(self, measure):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            args = SimpleNamespace(
+                input=work / "export", work=work, survey="s", cache_mib=1
+            )
+            args.input.write_text('{"id":"a"}\n{"id":"b"}\n')
+            measure.side_effect = [{"id": "a"}, OSError("offline")]
+            with self.assertRaises(OSError):
+                run(args)
+            self.assertFalse((work / "profiles.jsonl").exists())
+            measure.side_effect = [{"id": "b", "reason": "covered"}]
+            run(args)
+            self.assertEqual(
+                json.loads((work / "profiles.jsonl").read_text()), {"id": "a"}
+            )
+            self.assertEqual(
+                json.loads((work / "rejected.jsonl").read_text())["id"], "b"
+            )
+            args.input.write_text('{"id":"a","covered":true}\n')
+            measure.side_effect = [{"id": "a", "reason": "covered"}]
+            run(args)
+            self.assertEqual((work / "profiles.jsonl").read_text(), "")
+            self.assertEqual(measure.call_count, 4)
+
     def test_checks(self):
-        d = dict(
-            covered=True,
-            missing=False,
-            id="d",
-            ways=[1],
-            kind="road",
-            layer=1,
-            dates=None,
-            h=[0, 0],
-            g=[0, 0],
-        )
+        d = {
+            "covered": True,
+            "missing": False,
+            "id": "d",
+            "ways": [1],
+            "kind": "road",
+            "layer": 1,
+            "dates": None,
+            "h": [0, 0],
+            "g": [0, 0],
+        }
         self.assertEqual(derive(d, "survey", None)["reason"], "covered")
         line = [(i * 3, 6) for i in range(31)]
 
