@@ -309,11 +309,15 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     proposed.clear()
     for (const [s, raw] of measured) proposed.set(s, raw.slice())
     joinLines(solved, proposed)
-    // Paths have no road approach to carry a change onto draped terrain.
+    // A path has no road approach. When one end confirms the old level,
+    // keep elevated landings over hollows. If the entire walk is on a
+    // different level, terrain under it is no evidence of a landing.
     for (const [s, z] of proposed) if (s.chain.kind === 'path') {
+      if (![0, z.length - 1].some(i => Math.abs(z[i] - s.z[i]) <= OFF.height)) continue
       for (const end of [0, 1] as const) {
         const i = end ? z.length - 1 : 0
-        if (s.grounded[end] && Math.abs(z[i] - s.z[i]) > 0.3) hold(s, z, s.chain.points[i])
+        if (s.grounded[end] && s.z[i] - s.g[i] > OFF.height && z[i] > s.z[i])
+          join(s, s.chain.points[i], z, s.z[i])
       }
     }
     for (const [s, z] of proposed) for (const at of retained.get(s) ?? []) hold(s, z, at)

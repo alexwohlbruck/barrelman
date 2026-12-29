@@ -196,14 +196,15 @@ test('a second conflict far from a repaired joint keeps the measured road betwee
   expect(own.z.at(-1)).toBeCloseTo(7, 2)
 })
 
-test('surveyed paths still meet the original terrain landings', () => {
+test('paths with one agreeing end still meet the raised landing at the other', () => {
   const points = Array.from({ length: 70 }, (_, i) => mercator(-74 + i / 15000, 40))
   const row = { ...JSON.parse(reading('path', points)), kind: 'path' }
-  const path = { ...context, chain: { ...way, kind: 'path' as const, ways: [1], points }, z: points.map(() => 5), pins: [], on: [] }
+  const path = { ...context, chain: { ...way, kind: 'path' as const, ways: [1], points },
+    g: points.map(() => 2), z: points.map((_, i) => 5 + 2 * i / (points.length - 1)), pins: [], on: [] }
   pinLidar([path], ['path'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
   expect(path.z[0]).toBeCloseTo(5, 2)
   expect(path.z[35]).toBeCloseTo(7, 2)
-  expect(path.z.at(-1)).toBeCloseTo(5, 2)
+  expect(path.z.at(-1)).toBeCloseTo(7, 2)
 })
 
 test('one existing overlap cannot excuse two separate new overlaps', () => {
@@ -214,4 +215,14 @@ test('one existing overlap cannot excuse two separate new overlaps', () => {
   const under = { ...context, chain: { ...way, ways: [2], points }, z: points.map(() => 9), pins: [], on: [] }
   pinLidar([own, under], ['d', 'under'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
   expect(own.z).toEqual(points.map(() => 11.2))
+})
+
+
+test('an entire elevated path above the terrain is not pulled down at both ends', () => {
+  const points = Array.from({ length: 10 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const row = { ...JSON.parse(reading('path', points)), kind: 'path' }
+  const path = { ...context, chain: { ...way, kind: 'path' as const, ways: [1], points },
+    g: points.map(() => 2), z: points.map(() => 4), pins: [], on: [] }
+  pinLidar([path], ['path'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
+  expect(path.z).toEqual(points.map(() => 7))
 })
