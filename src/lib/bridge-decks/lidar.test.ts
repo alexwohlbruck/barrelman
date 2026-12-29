@@ -95,3 +95,22 @@ test('a covered way needs a verified lower line on that exact part of the chain'
   row.lower.paired = 1
   expect(() => readLidar(JSON.stringify(row))).toThrow()
 })
+
+test('chooses the continuous measured level through a split tunnel, without pinning its roof', () => {
+  const end = mercator(-73.998, 40)
+  const middle = mercator(-73.9985, 40)
+  const far = mercator(-73.997, 40)
+  const first = { ...JSON.parse(reading('a', [a, b])), alternate: [13.2, 13.3] }
+  const last = { ...JSON.parse(reading('b', [end, far])), ways: [2] }
+  for (const p of last.line) p[2] = 14
+  const profiles = readLidar([first, last].map(r => JSON.stringify(r)).join('\n'))
+  const members = new Map([[1, member], [2, { ...member, id: '2' }]])
+  const left = { ...context, chain: { ...way, ways: [1] }, z: [4, 4], pins: [], on: [] }
+  const right = { ...context, chain: { ...way, ways: [2], points: [end, far] }, z: [8, 8], pins: [], on: [] }
+  const tunnels = [{ a: b, b: middle, length: 43 }, { a: end, b: middle, length: 43 }]
+  pinLidar([left, right], ['a', 'b'], { profiles, members, tunnels })
+  expect(left.z).toEqual(first.alternate)
+  expect(right.z).toEqual([14, 14])
+  pinLidar([left, right], ['a', 'b'], { profiles, members, tunnels: [tunnels[0]] })
+  expect(left.z).toEqual([7, 7])
+})

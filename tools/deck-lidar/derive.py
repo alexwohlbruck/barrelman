@@ -376,6 +376,18 @@ def derive(d, survey, reader):
         return dict(record, reason=reason)
     at, z = np.array(line).T
     heights = np.interp(distances, at, z).round(2)
+    if not d["covered"]:
+        # Keep a second independently usable level only for a continuation
+        # that disambiguates the two. Never blend across the vertical gap.
+        remaining = [
+            (x, [(h, count) for h, count in ls if abs(h - top) >= 2.5])
+            for (x, ls), top in zip(samples, np.interp([x for x, _ in samples], at, z))
+        ]
+        other = trace(remaining)
+        if not reject(d, distances, other, year, classified(samples, bridges, other)):
+            record["alternate"] = (
+                np.interp(distances, *np.array(other).T).round(2).tolist()
+            )
     return dict(
         record,
         datum="NAVD88",

@@ -395,13 +395,18 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
 
   // The ends of roads mapped as tunnels, near the decks: a street that goes on into one is not the terrain straight on.
-  const mouthRows: Array<{ lng: number; lat: number }> = await sql`
-    SELECT DISTINCT ST_X(e) AS lng, ST_Y(e) AS lat FROM geo_places g, LATERAL (VALUES (ST_StartPoint(g.geom)), (ST_EndPoint(g.geom))) v(e)
+  const lidar = lidarFor(rows)
+  const mouthRows: Array<{ x: number; y: number; u: number; v: number; length: number }> = await sql`
+    SELECT ST_X(ST_StartPoint(g.geom)) AS x, ST_Y(ST_StartPoint(g.geom)) AS y,
+           ST_X(ST_EndPoint(g.geom)) AS u, ST_Y(ST_EndPoint(g.geom)) AS v,
+           ${lidar ? sql`ST_Length(g.geom::geography)` : sql`0`} AS length
+    FROM geo_places g
     WHERE g.geom_type = 'line' AND g.tags ? 'highway' AND g.geom && ${box} AND COALESCE(g.tags->>'tunnel', 'no') <> 'no' AND GeometryType(g.geom) = 'LINESTRING'`
-  const mouths = new Set(mouthRows.map(r => mercator(r.lng, r.lat).join(',')))
+  const tunnels = mouthRows.map(r => ({ a: mercator(r.x, r.y), b: mercator(r.u, r.v), length: r.length }))
+  const mouths = new Set(tunnels.flatMap(t => [t.a.join(','), t.b.join(',')]))
 
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { lidar: lidarFor(rows), ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
+  return { lidar: lidar && { ...lidar, tunnels }, ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
 }
 
 /**

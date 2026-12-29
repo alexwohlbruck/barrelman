@@ -183,3 +183,28 @@ class Reader(unittest.TestCase):
         self.assertIn("reason", measure(9, 9.1))  # one surface
         deck["cover"] = [[2, 0, 1]]
         self.assertIn("reason", measure(9))  # no open witness
+
+    def test_keeps_a_second_measured_level_for_a_junction(self):
+        deck = dict(
+            id="r",
+            ways=[2],
+            kind="road",
+            layer=1,
+            dates=None,
+            covered=False,
+            missing=False,
+            h=[4, 7],
+            g=[2, 2],
+            c=[[0, 0], [0.001, 0]],
+        )
+
+        def reader(xy, scale, step):
+            return (
+                [(i * step, [(6, 8), (14, 30)]) for i in range(len(xy))],
+                2020,
+                [[] for _ in xy],
+            )
+
+        result = derive(deck, "test", reader)
+        self.assertEqual(result["line"][0][-1], 14)
+        self.assertEqual(result["alternate"], [6, 6])

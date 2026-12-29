@@ -6,9 +6,10 @@ import { along, beside, box, grow, lngLat, MAX_GRADE, meet, type Chain, type Poi
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
 type Lower = { ways: number[]; open: number; paired: number }
-export type Reading = Surveyed & { id: string; year: number; survey: string; lower?: Lower }
+export type Reading = Surveyed & { id: string; year: number; survey: string; lower?: Lower; alternate?: number[] }
 export type Member = { id: string; covered: string | null; dates: (string | null)[] }
-export type Lidar = { profiles: Map<string, Reading>; members: Map<number, Member> }
+type Tunnel = { a: Point; b: Point; length: number }
+export type Lidar = { tunnels?: Tunnel[]; profiles: Map<string, Reading>; members: Map<number, Member> }
 
 /** Fail the build before writing any cells if the survey file is broken. */
 export function readLidar(text: string): Map<string, Reading> {
@@ -26,7 +27,11 @@ export function readLidar(text: string): Map<string, Reading> {
         !lower.ways.every((w: number) => r.ways.includes(w)) || !Number.isInteger(lower.open) || lower.open < 5 ||
         !Number.isInteger(lower.paired) || lower.paired < 5 || lower.paired + lower.open > r.seen))
       throw new Error(`Invalid lower-surface evidence for ${r.id}`)
-    profiles.set(r.id, { ...parsed[0], id: r.id, survey: r.survey, year: r.year, lower })
+    const alternate = r.alternate
+    if (alternate !== undefined && (lower || !Array.isArray(alternate) || alternate.length !== r.line.length ||
+        !alternate.every((z: number) => Number.isFinite(z) && z > -430 && z < 6000)))
+      throw new Error(`Invalid alternate level for ${r.id}`)
+    profiles.set(r.id, { ...parsed[0], id: r.id, survey: r.survey, year: r.year, lower, alternate })
   }
   if (!profiles.size) throw new Error('Empty lidar file')
   return profiles
@@ -64,6 +69,61 @@ function mismatch(r: Reading, s: Surface, members: Lidar['members']): string | n
     }
   }
   return null
+}
+
+type End = { s: Surface; index: number }
+type Link = { next: string; length: number }
+
+/** Follow only unique continuations. OSM can split a tunnel over several
+ * ways. A branch, cycle or an unseen far portal supplies no evidence. */
+function selectLevel(readings: Map<Surface, Reading>, tunnels: Tunnel[]) {
+  const ends = new Map<string, End[]>()
+  const links = new Map<string, Link[]>()
+  for (const [s] of readings) {
+    const points = s.chain.points
+    for (const index of [0, points.length - 1]) {
+      const key = points[index].join()
+      ends.set(key, [...(ends.get(key) ?? []), { s, index }])
+    }
+  }
+  for (const { a, b, length } of tunnels) {
+    const x = a.join(), y = b.join()
+    links.set(x, [...(links.get(x) ?? []), { next: y, length }])
+    links.set(y, [...(links.get(y) ?? []), { next: x, length }])
+  }
+  function beyond(s: Surface, index: number) {
+    let at = s.chain.points[index].join(), length = 0
+    const visited = new Set<string>()
+    while (!visited.has(at)) {
+      visited.add(at)
+      const peers = (ends.get(at) ?? []).filter(e => e.s !== s && e.s.chain.kind === s.chain.kind)
+      if (peers.length) return peers.length === 1 ? { ...peers[0], length } : null
+      if (s.chain.kind !== 'road') break
+      const along = (links.get(at) ?? []).filter(e => !visited.has(e.next))
+      if (along.length !== 1) break
+      at = along[0].next
+      length += along[0].length
+    }
+    return null
+  }
+  const selected = new Map<Surface, number[]>()
+  for (const [s, r] of readings) {
+    if (!r.alternate) continue
+    const controls: { index: number; z: number; tolerance: number }[] = []
+    for (const index of [0, r.line.length - 1]) {
+      const peer = beyond(s, index)
+      if (!peer) continue
+      const other = readings.get(peer.s)!
+      if (other.alternate) continue
+      controls.push({ index, z: other.line[peer.index][2], tolerance: OFF.height + MAX_GRADE * peer.length })
+    }
+    // Never average stacked roads. Switch only when the other measured
+    // surface is the sole one that can meet every known continuation.
+    if (controls.some(c => Math.abs(r.line[c.index][2] - c.z) > c.tolerance) &&
+        controls.every(c => Math.abs(r.alternate![c.index] - c.z) <= c.tolerance))
+      selected.set(s, r.alternate)
+  }
+  return selected
 }
 
 function height(s: Surface, at: Point, z = s.z): number {
@@ -109,7 +169,7 @@ function neighbourhood(solved: Surface[], ids: string[], proposed: Map<Surface, 
     ...clashes(ds), ...lurches(ds),
   ]
   const before = problems(decks)
-  return (drop: Set<Surface>) => {
+  return (drop: Map<Surface, string>) => {
     const trial = decks.map(d => {
       const z = proposed.get(nearby.get(d.id)!)
       return z ? { ...d, heights: z.map(round) } : d
@@ -117,8 +177,8 @@ function neighbourhood(solved: Surface[], ids: string[], proposed: Map<Surface, 
     for (const q of problems(trial)) {
       if (before.some(r => r.kind === q.kind && r.deck === q.deck && r.other === q.other &&
         (q.kind === 'clash' ? q.size >= r.size : q.size <= r.size))) continue
-      drop.add(nearby.get(q.deck)!)
-      if (q.other) drop.add(nearby.get(q.other)!)
+      drop.set(nearby.get(q.deck)!, q.kind + " with " + q.other)
+      if (q.other) drop.set(nearby.get(q.other)!, q.kind + " with " + q.deck)
     }
   }
 }
@@ -135,8 +195,9 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     const reason = mismatch(r, s, lidar.members)
     if (reason) return skip(r, reason)
     readings.set(s, r)
-    proposed.set(s, r.line.map(p => p[2]))
   })
+  const selected = selectLevel(readings, lidar.tunnels ?? [])
+  for (const [s, r] of readings) proposed.set(s, selected.get(s)?.slice() ?? r.line.map(p => p[2]))
   for (const s of solved) for (const { deck, at } of s.on) {
     if (proposed.has(s) === proposed.has(deck)) continue
     const measured = proposed.has(s) ? s : deck
@@ -147,7 +208,7 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   // A short ramp may have no room left for a trustworthy reading.
   for (const [s, z] of proposed) {
     const r = readings.get(s)!
-    if (z.filter((h, i) => Math.abs(h - r.line[i][2]) <= OFF.height).length < Math.max(2, z.length / 2)) {
+    if (z.filter((h, i) => Math.abs(h - (selected.get(s)?.[i] ?? r.line[i][2])) <= OFF.height).length < Math.max(2, z.length / 2)) {
       proposed.delete(s)
       skip(r, 'too short to meet neighbour')
       continue
@@ -167,19 +228,19 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   if (!proposed.size) return
   const check = neighbourhood(solved, ids, proposed)
   while (proposed.size) {
-    const drop = new Set<Surface>()
+    const drop = new Map<Surface, string>()
     for (const s of solved) for (const { deck, at } of s.on) {
       if (!proposed.has(s) && !proposed.has(deck)) continue
       const before = Math.abs(height(s, at) - height(deck, at))
       const after = Math.abs(height(s, at, proposed.get(s)) - height(deck, at, proposed.get(deck)))
       if (after > Math.max(0.3, before + 0.01)) {
-        drop.add(s)
-        drop.add(deck)
+        drop.set(s, 'support step onto ' + ids[solved.indexOf(deck)])
+        drop.set(deck, 'support step from ' + ids[solved.indexOf(s)])
       }
     }
     if (!drop.size) check(drop)
-    if (![...drop].some(s => proposed.has(s))) break
-    for (const s of drop) if (proposed.delete(s)) skip(readings.get(s)!, 'conflict with neighbouring deck')
+    if (![...drop.keys()].some(s => proposed.has(s))) break
+    for (const [s, reason] of drop) if (proposed.delete(s)) skip(readings.get(s)!, reason)
   }
   for (const [s, z] of proposed) s.z = z
 }
