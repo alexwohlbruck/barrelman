@@ -114,3 +114,32 @@ test('chooses the continuous measured level through a split tunnel, without pinn
   pinLidar([left, right], ['a', 'b'], { profiles, members, tunnels: [tunnels[0]] })
   expect(left.z).toEqual([7, 7])
 })
+
+test('two surveyed ways share their joint without losing either measured line', () => {
+  const points = Array.from({ length: 31 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const left = points.slice(0, 16), right = points.slice(15)
+  const row = { ...JSON.parse(reading('right', right)), ways: [2] }
+  for (const p of row.line) p[2] = 7.36
+  const profiles = readLidar(reading('left', left) + '\n' + JSON.stringify(row))
+  const members = new Map([[1, member], [2, { ...member, id: '2' }]])
+  const next = { ...context, chain: { ...way, ways: [2], points: right }, z: right.map(() => 5), pins: [], on: [] }
+  const own = { ...context, chain: { ...way, ways: [1], points: left }, z: left.map(() => 5), pins: [], on: [{ deck: next, at: right[0] }] }
+  pinLidar([own, next], ['left', 'right'], { profiles, members })
+  expect(own.z.at(-1)).toBeCloseTo(next.z[0], 2)
+  expect(own.z[0]).toBeCloseTo(7, 2)
+  expect(next.z.at(-1)).toBeCloseTo(7.36, 2)
+})
+
+test('an entirely covered line loses its permission when its open witness disappears', () => {
+  const row = { ...JSON.parse(reading('d', way.points)), lower: { ways: [1], open: 0, paired: 18, peer: 'open' } }
+  const next = [b, mercator(-73.998, 40)]
+  const open = { ...JSON.parse(reading('open', next)), ways: [2] }
+  const members = new Map([[1, { ...member, covered: 'yes' }], [2, { ...member, id: '2' }]])
+  const profiles = readLidar([row, open].map(r => JSON.stringify(r)).join('\n'))
+  const own = { ...context, chain: { ...way, ways: [1] }, z: [4, 4], pins: [], on: [] }
+  const peer = { ...context, chain: { ...way, ways: [2], points: next }, z: [4, 4], pins: [], on: [] }
+  pinLidar([own], ['d'], { profiles, members })
+  expect(own.z).toEqual([4, 4])
+  pinLidar([own, peer], ['d', 'open'], { profiles, members })
+  expect(own.z).toEqual([7, 7])
+})

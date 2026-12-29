@@ -2,10 +2,10 @@ import { clashes, lurches } from '../structure-audit/decks'
 import type { Deck } from './build'
 import { deckDefects } from './continuity'
 import { profileIssues, round } from '../structure-audit/profile'
-import { along, beside, box, grow, lngLat, MAX_GRADE, meet, type Chain, type Point } from './profile'
+import { along, beside, box, fair, grow, PINNED, lngLat, MAX_GRADE, meet, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
-type Lower = { ways: number[]; open: number; paired: number }
+type Lower = { ways: number[]; open: number; paired: number; peer?: string }
 export type Reading = Surveyed & { id: string; year: number; survey: string; lower?: Lower; alternate?: number[] }
 export type Member = { id: string; covered: string | null; dates: (string | null)[] }
 type Tunnel = { a: Point; b: Point; length: number }
@@ -24,7 +24,8 @@ export function readLidar(text: string): Map<string, Reading> {
       throw new Error(`Invalid or duplicate lidar reading for ${r?.id}`)
     const lower = r.lower
     if (lower !== undefined && (!Array.isArray(lower?.ways) || !lower.ways.length ||
-        !lower.ways.every((w: number) => r.ways.includes(w)) || !Number.isInteger(lower.open) || lower.open < 5 ||
+        !lower.ways.every((w: number) => r.ways.includes(w)) || !Number.isInteger(lower.open) || lower.open < 0 ||
+        (lower.open < 5 && (typeof lower.peer !== 'string' || !lower.peer)) ||
         !Number.isInteger(lower.paired) || lower.paired < 5 || lower.paired + lower.open > r.seen))
       throw new Error(`Invalid lower-surface evidence for ${r.id}`)
     const alternate = r.alternate
@@ -131,27 +132,64 @@ function height(s: Surface, at: Point, z = s.z): number {
   return z[i - 1] * (1 - t) + z[i] * t
 }
 
-/** Where a measured deck continues onto an unmeasured one, keep their
- * shared endpoint. A cubic eases the correction to zero with no abrupt
- * change of grade. Its peak slope is 1.5 times the average. */
-function meetEnd(s: Surface, at: Point, z: number[]) {
+/** Ease a small survey discrepancy or a transition into the old profile.
+ * The cubic has zero slope at either end and a peak slope of 1.5 times
+ * the mean. An unmeasured ramp can also land mid-span. */
+function join(s: Surface, at: Point, z: number[], target: number) {
   const points = s.chain.points
-  const end = points.findIndex(p => p[0] === at[0] && p[1] === at[1])
-  if (end !== 0 && end !== z.length - 1) return
+  const { segment: j, t } = beside(points, at)
+  const gap = target - height(s, at, z)
+  if (Math.abs(gap) < 0.01) return
   const d = along(points)
-  const gap = s.z[end] - z[end]
+  const centre = d[j - 1] * (1 - t) + d[j] * t
   const reach = Math.max(24, 1.5 * Math.abs(gap) / MAX_GRADE)
   for (let i = 0; i < z.length; i++) {
-    const t = Math.min(1, Math.abs(d[i] - d[end]) / reach)
-    z[i] += gap * (1 - t) ** 2 * (1 + 2 * t)
+    const u = Math.min(1, Math.abs(d[i] - centre) / reach)
+    z[i] += gap * (1 - u) ** 2 * (1 + 2 * u)
   }
+}
+
+function joinLines(solved: Surface[], proposed: Map<Surface, number[]>) {
+  for (const s of solved) for (const { deck, at } of s.on) {
+    const a = proposed.get(s), b = proposed.get(deck)
+    if (a && b) {
+      const x = height(s, at, a), y = height(deck, at, b)
+      if (Math.abs(x - y) > 2 * OFF.height) continue
+      // At a merge the through road controls the ramp, while two
+      // consecutive measured ends share their small difference equally.
+      const points = deck.chain.points
+      const end = [points[0], points[points.length - 1]].some(p => p[0] === at[0] && p[1] === at[1])
+      const z = end ? (x + y) / 2 : y
+      join(s, at, a, z)
+      if (end) join(deck, at, b, z)
+    } else if (a) join(s, at, a, height(s, at))
+    else if (b) join(deck, at, b, height(deck, at))
+  }
+}
+
+function checked(s: Surface, z: number[], measured: number[]): string | number[] {
+  const distances = along(s.chain.points)
+  const step = round(distances[distances.length - 1]) / (z.length - 1)
+  if (z.filter((h, i) => Math.abs(h - measured[i]) <= OFF.height).length < Math.max(2, z.length / 2))
+    return 'too short to meet neighbour'
+  const [issue] = profileIssues(z.map(round), step, s.chain.kind)
+  if (!issue) return z
+  // Scattered returns can put a slight kink in a real grade. Try the
+  // solver's vertical curve while holding both ends and limiting motion.
+  const weight = z.map((_, i) => i === 0 || i === z.length - 1 ? PINNED : 1)
+  for (const span of [24, 48, 72]) {
+    const curve = fair(z, distances, { weight }, span)
+    if (curve.every((v, i) => Math.abs(v - z[i]) <= OFF.height) &&
+        !profileIssues(curve.map(round), step, s.chain.kind).length) return curve
+  }
+  return issue.kind
 }
 
 // The solver's support graph misses some side-by-side joins and crossings.
 // Compare the same nearby decks with and without the proposed heights.
-function neighbourhood(solved: Surface[], ids: string[], proposed: Map<Surface, number[]>) {
+function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, number[]>) {
   const bounds = solved.map(s => grow(box(s.chain.points), Math.max(...s.chain.edges) + 2))
-  const changed = bounds.filter((_, i) => proposed.has(solved[i]))
+  const changed = bounds.filter((_, i) => measured.has(solved[i]))
   const nearby = new Map<string, Surface>()
   const decks: Deck[] = []
   for (const [i, s] of solved.entries()) {
@@ -169,7 +207,7 @@ function neighbourhood(solved: Surface[], ids: string[], proposed: Map<Surface, 
     ...clashes(ds), ...lurches(ds),
   ]
   const before = problems(decks)
-  return (drop: Map<Surface, string>) => {
+  return (drop: Map<Surface, string>, proposed: Map<Surface, number[]>) => {
     const trial = decks.map(d => {
       const z = proposed.get(nearby.get(d.id)!)
       return z ? { ...d, heights: z.map(round) } : d
@@ -197,39 +235,39 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     readings.set(s, r)
   })
   const selected = selectLevel(readings, lidar.tunnels ?? [])
-  for (const [s, r] of readings) proposed.set(s, selected.get(s)?.slice() ?? r.line.map(p => p[2]))
-  for (const s of solved) for (const { deck, at } of s.on) {
-    if (proposed.has(s) === proposed.has(deck)) continue
-    const measured = proposed.has(s) ? s : deck
-    const z = proposed.get(measured)!
-    if (Math.abs(height(measured, at, z) - height(measured, at)) > 0.3)
-      meetEnd(measured, at, z)
-  }
-  // A short ramp may have no room left for a trustworthy reading.
-  for (const [s, z] of proposed) {
-    const r = readings.get(s)!
-    if (z.filter((h, i) => Math.abs(h - (selected.get(s)?.[i] ?? r.line[i][2])) <= OFF.height).length < Math.max(2, z.length / 2)) {
-      proposed.delete(s)
-      skip(r, 'too short to meet neighbour')
-      continue
-    }
-    // Individually plausible returns can still form a sharp crest or dip.
-    // Audit the actual, rounded deck, including both transitions.
-    const distances = along(s.chain.points)
-    const step = round(distances[distances.length - 1]) / (z.length - 1)
-    const [issue] = profileIssues(z.map(round), step, s.chain.kind)
-    if (issue) {
-      proposed.delete(s)
-      skip(r, issue.kind)
+  const witnesses = new Map<Surface, Surface>()
+  for (const [s, r] of readings) {
+    if (!r.lower?.peer) continue
+    const peer = solved[ids.indexOf(r.lower.peer)]
+    const open = readings.get(peer)
+    const sharesEnd = open && !open.lower && !open.alternate && open.kind === 'road' &&
+      [r.line[0], r.line[r.line.length - 1]].some(([x, y, z]) =>
+        [open.line[0], open.line[open.line.length - 1]].some(([u, v, h]) => x === u && y === v && Math.abs(z - h) <= OFF.height))
+    if (sharesEnd) witnesses.set(s, peer)
+    else {
+      readings.delete(s)
+      skip(r, 'no matching open neighbour')
     }
   }
-  // Reject both sides of a new step. Removing one proposal may expose
-  // another step farther along a chain of adjoining ramps.
-  if (!proposed.size) return
-  const check = neighbourhood(solved, ids, proposed)
-  while (proposed.size) {
+  const measured = new Map<Surface, number[]>()
+  for (const [s, r] of readings) measured.set(s, selected.get(s) ?? r.line.map(p => p[2]))
+  if (!measured.size) return
+  const check = neighbourhood(solved, ids, measured)
+  // If a proposal fails, refit its neighbours to the ordinary profile.
+  // Each pass either finishes or removes at least one proposal.
+  while (measured.size) {
+    proposed.clear()
+    for (const [s, raw] of measured) proposed.set(s, raw.slice())
+    joinLines(solved, proposed)
     const drop = new Map<Surface, string>()
-    for (const s of solved) for (const { deck, at } of s.on) {
+    for (const [s, z] of proposed) {
+      const result = checked(s, z, measured.get(s)!)
+      if (typeof result === 'string') drop.set(s, result)
+      else proposed.set(s, result)
+    }
+    for (const [s, peer] of witnesses) if (measured.has(s) && !measured.has(peer))
+      drop.set(s, 'open neighbour rejected')
+    if (!drop.size) for (const s of solved) for (const { deck, at } of s.on) {
       if (!proposed.has(s) && !proposed.has(deck)) continue
       const before = Math.abs(height(s, at) - height(deck, at))
       const after = Math.abs(height(s, at, proposed.get(s)) - height(deck, at, proposed.get(deck)))
@@ -238,9 +276,11 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
         drop.set(deck, 'support step from ' + ids[solved.indexOf(s)])
       }
     }
-    if (!drop.size) check(drop)
-    if (![...drop.keys()].some(s => proposed.has(s))) break
-    for (const [s, reason] of drop) if (proposed.delete(s)) skip(readings.get(s)!, reason)
+    if (!drop.size) check(drop, proposed)
+    if (![...drop.keys()].some(s => measured.has(s))) {
+      for (const [s, z] of proposed) s.z = z
+      return
+    }
+    for (const [s, reason] of drop) if (measured.delete(s)) skip(readings.get(s)!, reason)
   }
-  for (const [s, z] of proposed) s.z = z
 }

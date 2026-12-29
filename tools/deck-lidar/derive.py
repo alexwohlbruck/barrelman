@@ -289,7 +289,8 @@ def lower_surface(d, xy, distances, scale, step, reader):
         if a is None or b is None or abs(a - b) < 1e-6:
             return None
         covered |= (at >= min(a, b) * distances[-1]) & (at <= max(a, b) * distances[-1])
-    if covered.sum() < 5 or (~covered).sum() < 5:
+    controls = d.get("neighbours", []) if (~covered).sum() < 5 else []
+    if covered.sum() < 5 or ((~covered).sum() < 5 and not controls):
         return None
     tangent = np.gradient(xy, axis=0)
     side = np.column_stack((-tangent[:, 1], tangent[:, 0]))
@@ -302,7 +303,7 @@ def lower_surface(d, xy, distances, scale, step, reader):
     n = len(xy)
     tracks = [[ls for _, ls in data[i : i + n]] for i in range(0, len(data), n)]
     open_line = trace([(x, ls) for x, ls, c in zip(at, tracks[0], covered) if not c])
-    if len(open_line) < max(5, 0.7 * (~covered).sum()):
+    if not controls and len(open_line) < max(5, 0.7 * (~covered).sum()):
         return None
     witness = dict(open_line)
     for strip in tracks:
@@ -316,6 +317,11 @@ def lower_surface(d, xy, distances, scale, step, reader):
         if any(x not in z or abs(z[x] - h) > 0.3 for x, h in witness.items()):
             continue
         if reject(d, distances, line, year, bridge=True):
+            continue
+        if any(
+            abs(line[end][1] - height) > 0.5 or abs(line[end][0] - distances[end]) > 6
+            for end, _, height in controls
+        ):
             continue
         # Discard rooftops and single thin returns. Another coherent line
         # must be visible at least a vehicle height above this one.
@@ -348,6 +354,7 @@ def lower_surface(d, xy, distances, scale, step, reader):
                 ways=sorted(w for w, _, _ in d["cover"]),
                 open=len(open_line),
                 paired=len(upper),
+                **({"peer": controls[0][1]} if controls else {}),
             ),
         )
     return None
@@ -398,6 +405,23 @@ def derive(d, survey, reader):
     )
 
 
+def open_first(source, ends):
+    """Read open roads first so a split at a covered way keeps its witness."""
+    for covered in (False, True):
+        source.seek(0)
+        for row in source:
+            d = json.loads(row)
+            if bool(d.get("covered")) != covered:
+                continue
+            if covered and d.get("cover"):
+                d["neighbours"] = [
+                    [i, *matches[0]]
+                    for i in (0, -1)
+                    if len(matches := ends.get(tuple(d["c"][i]), [])) == 1
+                ]
+            yield d
+
+
 def run(args):
     root = args.work
     tiles = Tiles(root / "tiles", args.cache_mib * 1024**2)
@@ -419,7 +443,9 @@ def run(args):
             "create table if not exists results (key text primary key, result text not null)"
         )
         version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-        for i, row in enumerate(source, 1):
+        ends = collections.defaultdict(list)
+        for i, d in enumerate(open_first(source, ends), 1):
+            row = json.dumps(d, separators=(",", ":"))
             key = hashlib.sha256((version + args.survey + row).encode()).hexdigest()
             hit = db.execute(
                 "select result from results where key=?", (key,)
@@ -428,13 +454,22 @@ def run(args):
                 result = hit[0]
             else:
                 result = json.dumps(
-                    derive(json.loads(row), args.survey, reader),
+                    derive(d, args.survey, reader),
                     separators=(",", ":"),
                     allow_nan=False,
                 )
                 db.execute("insert into results values (?,?)", (key, result))
                 db.commit()
-            print(result, file=bad if "reason" in json.loads(result) else good)
+            record = json.loads(result)
+            if (
+                record.get("kind") == "road"
+                and not d.get("covered")
+                and "alternate" not in record
+            ):
+                for end in (0, -1):
+                    x, y, z = record["line"][end]
+                    ends[x, y].append((d["id"], z))
+            print(result, file=bad if "reason" in record else good)
             if i % 25 == 0:
                 print(i, "decks,", tiles.downloaded, "bytes fetched", flush=True)
     for name in ("rejected", "profiles"):

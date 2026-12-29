@@ -208,3 +208,32 @@ class Reader(unittest.TestCase):
         result = derive(deck, "test", reader)
         self.assertEqual(result["line"][0][-1], 14)
         self.assertEqual(result["alternate"], [6, 6])
+
+    def test_all_covered_needs_its_measured_neighbour(self):
+        deck = dict(
+            id="d",
+            ways=[1],
+            kind="road",
+            layer=1,
+            dates=None,
+            covered=True,
+            missing=False,
+            cover=[[1, 0, 1]],
+            edges=[4, 4],
+            c=[[0, 0], [0.001, 0]],
+            h=[8, 8],
+            g=[15, 15],
+        )
+
+        def reader(xy, scale, step):
+            return (
+                [(i * step, [(9, 12), (15, 8)]) for i in range(len(xy))],
+                2020,
+                [[] for _ in xy],
+            )
+
+        self.assertIn("reason", derive(deck, "test", reader))
+        deck["neighbours"] = [[0, "other", 9.1]]
+        self.assertEqual(derive(deck, "test", reader)["lower"]["peer"], "other")
+        deck["neighbours"] = [[0, "other", 12]]
+        self.assertIn("reason", derive(deck, "test", reader))
