@@ -15,7 +15,9 @@ Keep lidar and the progress database off the serving machine.
    for different surveys. This example covers two 0.025° cells in Brooklyn.
 2. From the checkout root, with psql configured for that copy and Python
    3.11 or newer, run the following. Use a new working directory per export
-   and survey, one reader at a time.
+   and survey, one reader at a time. Export again after upgrading the
+   reader. Older exports without `cover` ranges and `edges` cannot prove a
+   lower surface, even if the same points are still cached.
 
 ```bash
 psql -XqAt -v ON_ERROR_STOP=1 -v west=-74 -v south=40.675 \
