@@ -179,6 +179,24 @@ run('incremental bridge decks', () => {
     }, 60_000)
   })
 
+  test('believes an ele under the ground where the road goes into a tunnel, and nowhere else', async () => {
+    const end = -80.83
+    const top = async () => {
+      await buildArea(sql, flat(), [CELL], 0.02)
+      const [{ heights }] = await sql<{ heights: number[] }[]>`SELECT heights FROM bridge_decks WHERE '3' = ANY(ways::text[])`
+      return heights[heights.length - 1]
+    }
+    // The terrain lies at 200 m throughout.
+    await sql.unsafe(`INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type)
+      VALUES ('node/902', 'N', 902, '{}', '{"ele": "195"}', ST_SetSRID(ST_MakePoint(${end}, ${Y}), 4326), 'point')`)
+    expect(await top()).toBeGreaterThan(199)
+    await sql`UPDATE geo_places SET tags = tags || '{"tunnel": "yes", "layer": "-1"}' WHERE id = 'way/4'`
+    expect(Math.abs((await top()) - terrainHeight(195, end, Y))).toBeLessThan(0.1)
+    await sql`UPDATE geo_places SET tags = tags - 'tunnel' - 'layer' WHERE id = 'way/4'`
+    await sql`DELETE FROM geo_places WHERE id = 'node/902'`
+    await buildArea(sql, flat(), [CELL], 0.02)
+  }, 60_000)
+
   describe('a deck marked as kept', () => {
     const heightsOf2 = async () => (await sql<{ heights: number[]; kept: boolean }[]>`SELECT heights, kept FROM bridge_decks WHERE '2' = ANY(ways::text[])`)[0]
     const mark = () => sql`UPDATE bridge_decks SET kept = true, heights = array_fill(250::real, ARRAY[cardinality(heights)]) WHERE '2' = ANY(ways::text[])`
