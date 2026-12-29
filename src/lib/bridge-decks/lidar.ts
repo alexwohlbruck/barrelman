@@ -80,7 +80,7 @@ type Link = { next: string; length: number }
 function selectLevel(readings: Map<Surface, Reading>, tunnels: Tunnel[]) {
   const ends = new Map<string, End[]>()
   const links = new Map<string, Link[]>()
-  for (const [s] of readings) {
+  for (const s of readings.keys()) {
     const points = s.chain.points
     for (const index of [0, points.length - 1]) {
       const key = points[index].join()
@@ -184,9 +184,11 @@ function hold(s: Surface, z: number[], at: Point) {
 }
 
 function checked(s: Surface, z: number[], measured: number[]): string | number[] {
+  const matches = (h: number[]) => h.filter((v, i) => Math.abs(v - measured[i]) <= OFF.height).length
+  const required = Math.max(2, Math.min(5, z.length / 2))
   const distances = along(s.chain.points)
   const step = round(distances[distances.length - 1]) / (z.length - 1)
-  if (z.filter((h, i) => Math.abs(h - measured[i]) <= OFF.height).length < Math.max(2, Math.min(5, z.length / 2)))
+  if (matches(z) < required)
     return 'too short to meet neighbour'
   const issues = (h: number[]) => profileIssues(h.map(round), step, s.chain.kind)
   const problems = issues(z)
@@ -212,7 +214,7 @@ function checked(s: Surface, z: number[], measured: number[]): string | number[]
   for (const span of [24, 48, 72, 100, 150]) {
     const curve = fair(z, distances, { weight }, span)
     if (curve.every((v, i) => v >= Math.min(z[i], measured[i]) - OFF.height && v <= Math.max(z[i], measured[i]) + OFF.height) &&
-        curve.filter((v, i) => Math.abs(v - measured[i]) <= OFF.height).length >= Math.max(2, Math.min(5, z.length / 2)) &&
+        matches(curve) >= required &&
         !profileIssues(curve.map(round), step, s.chain.kind).length) return curve
   }
   return problems[0].kind
@@ -270,7 +272,6 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     if (reason) return skip(r, reason)
     readings.set(s, r)
   })
-  const selected = selectLevel(readings, lidar.tunnels ?? [])
   const witnesses = new Map<Surface, Surface>()
   for (const [s, r] of readings) {
     if (!r.lower?.peer) continue
@@ -285,14 +286,16 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
       skip(r, 'no matching open neighbour')
     }
   }
+  if (!readings.size) return
+  const selected = selectLevel(readings, lidar.tunnels ?? [])
   const measured = new Map<Surface, number[]>()
   for (const [s, r] of readings) measured.set(s, selected.get(s) ?? r.line.map(p => p[2]))
-  if (!measured.size) return
   const check = neighbourhood(solved, ids, measured)
   // If a proposal fails, refit its neighbours to the ordinary profile.
   // A conflict gets one local repair per surface. If that still fails,
   // remove the proposal completely and solve the remaining joins again.
   const retained = new Map<Surface, Point[]>()
+  const causes = new Map<Surface, string>()
   while (measured.size) {
     proposed.clear()
     for (const [s, raw] of measured) proposed.set(s, raw.slice())
@@ -303,11 +306,17 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     const conflict: Conflict = (s, at, reason) => {
       if (!measured.has(s)) return
       if (retained.has(s)) drop.set(s, reason)
-      else repair.set(s, [...(repair.get(s) ?? []), at])
+      else {
+        repair.set(s, [...(repair.get(s) ?? []), at])
+        causes.set(s, reason)
+      }
     }
     for (const [s, z] of proposed) {
       const result = checked(s, z, measured.get(s)!)
-      if (typeof result === 'string') drop.set(s, result)
+      if (typeof result === 'string') {
+        const cause = causes.get(s)
+        drop.set(s, cause ? result + ' after ' + cause : result)
+      }
       else proposed.set(s, result)
     }
     for (const [s, peer] of witnesses) if (measured.has(s) && !measured.has(peer))
