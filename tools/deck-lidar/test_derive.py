@@ -147,3 +147,39 @@ class Reader(unittest.TestCase):
             self.assertEqual(cache.get("b"), b"bb")
             self.assertEqual(url.call_count, 3)
             self.assertEqual(cache.used, 2)
+
+    def test_cover_needs_a_continuous_lower_surface_from_open_road(self):
+        deck = dict(
+            id="d",
+            ways=[1, 2],
+            kind="road",
+            layer=1,
+            dates=None,
+            covered=True,
+            missing=False,
+            cover=[[2, 0.25, 1]],
+            edges=[4, 4],
+            c=[[0, 0], [0.001, 0]],
+            h=[9, 14],
+            g=[4, 15],
+        )
+
+        def measure(lower, upper=15):
+            def reader(xy, scale, step):
+                n = len(xy) // 3
+                ls = []
+                for j in range(3):
+                    for i in range(n):
+                        h = 9 if i < n / 4 else lower if j == 2 else upper
+                        ls.append((len(ls) * step, [(h, 12)]))
+                return ls, 2020, [[] for _ in ls]
+
+            return derive(deck, "test", reader)
+
+        self.assertEqual(measure(9)["line"][-1][2], 9)
+        self.assertEqual(measure(9)["lower"]["ways"], [2])
+        self.assertIn("reason", measure(15))  # only the roof
+        self.assertIn("reason", measure(6))  # jumps from the open end
+        self.assertIn("reason", measure(9, 9.1))  # one surface
+        deck["cover"] = [[2, 0, 1]]
+        self.assertIn("reason", measure(9))  # no open witness

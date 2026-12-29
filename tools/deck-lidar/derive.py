@@ -275,16 +275,103 @@ def reject(d, distances, line, year, bridge=False):
     return None
 
 
+def lower_surface(d, xy, distances, scale, step, reader):
+    """Follow the open roadway under a separate, sustained upper surface.
+
+    A roof can obscure the centre. Look one lane to either side, still
+    inside the mapped carriageway, and require one continuous track.
+    """
+    if d["kind"] != "road" or not d.get("cover") or len(xy) < 10:
+        return None
+    at = np.arange(len(xy)) * step
+    covered = np.zeros(len(xy), dtype=bool)
+    for _, a, b in d["cover"]:
+        if a is None or b is None or abs(a - b) < 1e-6:
+            return None
+        covered |= (at >= min(a, b) * distances[-1]) & (at <= max(a, b) * distances[-1])
+    if covered.sum() < 5 or (~covered).sum() < 5:
+        return None
+    tangent = np.gradient(xy, axis=0)
+    side = np.column_stack((-tangent[:, 1], tangent[:, 0]))
+    side /= np.maximum(np.linalg.norm(side, axis=1), 1e-9)[:, None]
+    strips = [xy]
+    for sign, width in zip((-1, 1), reversed(d.get("edges") or [])):
+        if width >= 3:
+            strips.append(xy + side * sign * 3 * scale)
+    data, year, _ = reader(np.concatenate(strips), scale, step)
+    n = len(xy)
+    tracks = [[ls for _, ls in data[i : i + n]] for i in range(0, len(data), n)]
+    open_line = trace([(x, ls) for x, ls, c in zip(at, tracks[0], covered) if not c])
+    if len(open_line) < max(5, 0.7 * (~covered).sum()):
+        return None
+    witness = dict(open_line)
+    for strip in tracks:
+        line = trace(
+            [
+                (float(x), strip[i] if covered[i] else tracks[0][i])
+                for i, x in enumerate(at)
+            ]
+        )
+        z = dict(line)
+        if any(x not in z or abs(z[x] - h) > 0.3 for x, h in witness.items()):
+            continue
+        if reject(d, distances, line, year, bridge=True):
+            continue
+        # Discard rooftops and single thin returns. Another coherent line
+        # must be visible at least a vehicle height above this one.
+        upper = trace(
+            [
+                (
+                    x,
+                    [
+                        (h, count)
+                        for track in tracks
+                        for h, count in track[i]
+                        if 2.5 <= h - z[x] <= 15
+                    ],
+                )
+                for i, x in enumerate(at)
+                if covered[i] and x in z
+            ]
+        )
+        if len(upper) < max(5, 0.6 * covered.sum()):
+            continue
+        if any(
+            abs(b - a) > 0.12 * (y - x) + 0.25
+            for (x, a), (y, b) in itertools.pairwise(upper)
+        ):
+            continue
+        return (
+            line,
+            year,
+            dict(
+                ways=sorted(w for w, _, _ in d["cover"]),
+                open=len(open_line),
+                paired=len(upper),
+            ),
+        )
+    return None
+
+
 def derive(d, survey, reader):
     record = {"id": d["id"], "survey": survey}
-    if d["covered"] or d["missing"] or not d["ways"]:
-        return dict(record, reason="covered" if d["covered"] else "unknown way")
+    if d["missing"] or not d["ways"]:
+        return dict(record, reason="unknown way")
+    if d["covered"] and not d.get("cover"):
+        return dict(record, reason="covered")
     xy, distances, scale, step = stations(d["c"])
-    samples, year, bridges = reader(xy, scale, step)
-    line = trace(samples)
+    if d["covered"]:
+        lower = lower_surface(d, xy, distances, scale, step, reader)
+        if not lower:
+            return dict(record, reason="no continuous lower surface from open road")
+        line, year, record["lower"] = lower
+        record["classified"] = False
+    else:
+        samples, year, bridges = reader(xy, scale, step)
+        line = trace(samples)
+        record["classified"] = classified(samples, bridges, line)
     record.update(year=year, seen=len(line))
-    record["classified"] = classified(samples, bridges, line)
-    reason = reject(d, distances, line, year, record["classified"])
+    reason = reject(d, distances, line, year, record["classified"] or "lower" in record)
     if reason:
         return dict(record, reason=reason)
     at, z = np.array(line).T

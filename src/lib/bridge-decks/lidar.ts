@@ -5,7 +5,8 @@ import { profileIssues, round } from '../structure-audit/profile'
 import { along, beside, box, grow, lngLat, MAX_GRADE, meet, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
-export type Reading = Surveyed & { id: string; year: number; survey: string }
+type Lower = { ways: number[]; open: number; paired: number }
+export type Reading = Surveyed & { id: string; year: number; survey: string; lower?: Lower }
 export type Member = { id: string; covered: string | null; dates: (string | null)[] }
 export type Lidar = { profiles: Map<string, Reading>; members: Map<number, Member> }
 
@@ -20,7 +21,12 @@ export function readLidar(text: string): Map<string, Reading> {
         !r.ways.length || typeof r.survey !== 'string' || !r.survey || !Number.isInteger(r.year) ||
         r.year < 1999 || r.year > new Date().getUTCFullYear() || !Number.isInteger(r.seen) || r.seen < 5)
       throw new Error(`Invalid or duplicate lidar reading for ${r?.id}`)
-    profiles.set(r.id, { ...parsed[0], id: r.id, survey: r.survey, year: r.year })
+    const lower = r.lower
+    if (lower !== undefined && (!Array.isArray(lower?.ways) || !lower.ways.length ||
+        !lower.ways.every((w: number) => r.ways.includes(w)) || !Number.isInteger(lower.open) || lower.open < 5 ||
+        !Number.isInteger(lower.paired) || lower.paired < 5 || lower.paired + lower.open > r.seen))
+      throw new Error(`Invalid lower-surface evidence for ${r.id}`)
+    profiles.set(r.id, { ...parsed[0], id: r.id, survey: r.survey, year: r.year, lower })
   }
   if (!profiles.size) throw new Error('Empty lidar file')
   return profiles
@@ -35,26 +41,29 @@ type Surface = {
   on: { deck: Surface; at: Point }[]
 }
 
-function current(m: Member | undefined, year: number): boolean {
-  if (!m || (m.covered && m.covered !== 'no')) return false
-  return m.dates.every(date => {
-    if (date === null) return true
-    const years = date.match(/(?<!\d)\d{4}(?!\d)/g)
-    return years && years.every(y => Number(y) < year)
-  })
-}
-
-/** A lidar line was sampled on this exact chain. Never spatially match it to
- * another level or the opposite carriageway, or replace a model's survey. */
-function agrees(r: Reading, s: Surface, members: Lidar['members']): boolean {
+/** Check each assumption again on the current OSM snapshot. */
+function mismatch(r: Reading, s: Surface, members: Lidar['members']): string | null {
   const c = s.chain
-  if (s.pins.some(p => p.surveyed) || r.kind !== c.kind || r.layer !== c.layer || r.ways.join() !== c.ways.join() ||
-      r.line.length !== c.points.length || !r.ways.every(id => current(members.get(id), r.year))) return false
-  return c.points.every((p, i) => {
+  if (s.pins.some(p => p.surveyed)) return 'landmark survey'
+  if (r.kind !== c.kind || r.layer !== c.layer || r.ways.join() !== c.ways.join()) return 'changed kind, layer or ways'
+  if (r.line.length !== c.points.length || !c.points.every((p, i) => {
     const [x, y] = lngLat(p)
     const [lng, lat] = r.line[i]
     return Math.abs(x - lng) <= 5.01e-8 && Math.abs(y - lat) <= 5.01e-8
-  })
+  })) return 'changed centreline'
+  for (const id of r.ways) {
+    const m = members.get(id)
+    if (!m) return 'missing way'
+    const covered = !!m.covered && m.covered !== 'no'
+    if (covered !== (r.lower?.ways.includes(id) ?? false)) return 'changed cover'
+    for (const date of m.dates) {
+      if (date === null) continue
+      const years = date.match(/(?<!\d)\d{4}(?!\d)/g)
+      if (!years) return 'unclear bridge date'
+      if (years.some(y => Number(y) >= r.year)) return 'flight not later than bridge'
+    }
+  }
+  return null
 }
 
 function height(s: Surface, at: Point, z = s.z): number {
@@ -123,7 +132,8 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   solved.forEach((s, i) => {
     const r = lidar.profiles.get(ids[i])
     if (!r) return
-    if (!agrees(r, s, lidar.members)) return skip(r, 'changed deck, date, cover or landmark')
+    const reason = mismatch(r, s, lidar.members)
+    if (reason) return skip(r, reason)
     readings.set(s, r)
     proposed.set(s, r.line.map(p => p[2]))
   })

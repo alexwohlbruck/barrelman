@@ -4,11 +4,14 @@ BEGIN READ ONLY;
 SELECT json_build_object(
   'id', d.id, 'kind', d.kind, 'layer', d.layer, 'ways', d.ways,
   'c', ST_AsGeoJSON(d.geom,7)::json->'coordinates', 'h', d.heights, 'g', d.ground,
-  'covered', a.covered, 'dates', a.dates, 'missing', a.missing
+  'covered', a.covered, 'cover', a.cover, 'edges', d.edges, 'dates', a.dates, 'missing', a.missing
 )
 FROM bridge_decks d
 CROSS JOIN LATERAL (
   SELECT bool_or(coalesce(g.tags->>'covered','no') <> 'no') AS covered,
+         jsonb_agg(DISTINCT jsonb_build_array(w, ST_LineLocatePoint(d.geom, ST_StartPoint(g.geom)),
+               ST_LineLocatePoint(d.geom, ST_EndPoint(g.geom))))
+           FILTER (WHERE coalesce(g.tags->>'covered','no') <> 'no') AS cover,
          bool_or(g.osm_id IS NULL) AS missing,
          json_agg(DISTINCT t.value ORDER BY t.value) FILTER (WHERE t.value IS NOT NULL) AS dates
   FROM unnest(d.ways) w

@@ -80,3 +80,18 @@ test('a new overlap with a separate parallel deck cancels the reading', () => {
   pinLidar([own, under], ['d', 'under'], { profiles, members: new Map([[1, member]]) })
   expect(own.z).toEqual(ordinary)
 })
+
+test('a covered way needs a verified lower line on that exact part of the chain', () => {
+  const row = { ...JSON.parse(reading('d', way.points)), ways: [1, 2], lower: { ways: [2], open: 6, paired: 19 } }
+  const profiles = readLidar(JSON.stringify(row))
+  const members = new Map([[1, member], [2, { ...member, id: '2', covered: 'yes' }]])
+  const own = { ...context, chain: { ...way, ways: row.ways }, z: [5, 5], pins: [], on: [] }
+  pinLidar([own], ['d'], { profiles, members })
+  expect(own.z).toEqual([7, 7])
+  own.z = [5, 5]
+  members.set(1, { ...member, covered: 'yes' })
+  pinLidar([own], ['d'], { profiles, members })
+  expect(own.z).toEqual([5, 5])
+  row.lower.paired = 1
+  expect(() => readLidar(JSON.stringify(row))).toThrow()
+})
