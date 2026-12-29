@@ -275,6 +275,33 @@ def reject(d, distances, line, year, bridge=False):
     return None
 
 
+def side_strips(d, xy, scale):
+    tangent = np.gradient(xy, axis=0)
+    side = np.column_stack((-tangent[:, 1], tangent[:, 0]))
+    side /= np.maximum(np.linalg.norm(side, axis=1), 1e-9)[:, None]
+    for sign, width in zip((-1, 1), reversed(d.get("edges") or [])):
+        if width >= 3:
+            yield sign * 3, xy + side * sign * 3 * scale
+
+
+def same_level(line, other):
+    """A side track must agree with visible centre returns along the road,
+    including the shoulders of any gap. It replaces the whole trace."""
+    observations = dict(line)
+    paired = [(x, abs(h - observations[x])) for x, h in other if x in observations]
+    if len(paired) < max(5, 0.7 * len(line)):
+        return False
+    if sum(error <= 0.5 for x, error in paired) < 0.9 * len(paired):
+        return False
+    x, z = np.array(other).T
+    return all(
+        abs(h - np.interp(t, x, z)) <= 0.5
+        for a, b in itertools.pairwise(line)
+        if b[0] - a[0] > 60
+        for t, h in (a, b)
+    )
+
+
 def lower_surface(d, xy, distances, scale, step, reader):
     """Follow the open roadway under a separate, sustained upper surface.
 
@@ -292,13 +319,7 @@ def lower_surface(d, xy, distances, scale, step, reader):
     controls = d.get("neighbours", []) if (~covered).sum() < 5 else []
     if covered.sum() < 5 or ((~covered).sum() < 5 and not controls):
         return None
-    tangent = np.gradient(xy, axis=0)
-    side = np.column_stack((-tangent[:, 1], tangent[:, 0]))
-    side /= np.maximum(np.linalg.norm(side, axis=1), 1e-9)[:, None]
-    strips = [xy]
-    for sign, width in zip((-1, 1), reversed(d.get("edges") or [])):
-        if width >= 3:
-            strips.append(xy + side * sign * 3 * scale)
+    strips = [xy, *(strip for _, strip in side_strips(d, xy, scale))]
     data, year, _ = reader(np.concatenate(strips), scale, step)
     n = len(xy)
     tracks = [[ls for _, ls in data[i : i + n]] for i in range(0, len(data), n)]
@@ -392,6 +413,29 @@ def derive(d, survey, reader):
         record["classified"] = classified(samples, bridges, line)
     record.update(year=year, seen=len(line))
     reason = reject(d, distances, line, year, record["classified"] or "lower" in record)
+    if (
+        not d["covered"]
+        and d["kind"] == "road"
+        and year
+        and reason in ("gap over 60 m", "end missing", "under 70% seen", "height jump")
+    ):
+        for offset, strip in side_strips(d, xy, scale):
+            points, flight, classes = reader(strip, scale, step)
+            candidate = trace(points)
+            if not flight or not same_level(line, candidate):
+                continue
+            supported = classified(points, classes, candidate)
+            if reject(d, distances, candidate, min(year, flight), supported):
+                continue
+            samples, bridges, line = points, classes, candidate
+            record.update(
+                year=min(year, flight),
+                classified=supported,
+                seen=len(line),
+                offset=offset,
+            )
+            reason = None
+            break
     if reason:
         return dict(record, reason=reason)
     at, z = np.array(line).T

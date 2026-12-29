@@ -243,3 +243,37 @@ class Reader(unittest.TestCase):
         line = [(i * 3, 8) for i in range(31)]
         self.assertEqual(reject(d, [0, 90], line, 2021), "possible roof at both ends")
         self.assertIsNone(reject(d, [0, 90], line, 2021, bridge=True))
+
+    def test_gap_can_use_a_continuous_parallel_track_only_on_the_same_level(self):
+        d = dict(
+            id="e",
+            ways=[1],
+            kind="road",
+            layer=1,
+            dates=None,
+            covered=False,
+            missing=False,
+            c=[[0, 0], [0.003, 0]],
+            h=[10, 10],
+            g=[0, 0],
+            edges=[4, 4],
+        )
+
+        def measure(level):
+            def reader(xy, scale, step):
+                samples = []
+                for i, (x, y) in enumerate(xy):
+                    heights = (
+                        [(level, 10)]
+                        if abs(y) > 1
+                        else []
+                        if 95 < x < 176
+                        else [(10, 14)]
+                    )
+                    samples.append((i * step, heights))
+                return samples, 2020, [[] for _ in samples]
+
+            return derive(d, "test", reader)
+
+        self.assertEqual(measure(10.1)["line"][1][-1], 10.1)
+        self.assertEqual(measure(17)["reason"], "gap over 60 m")
