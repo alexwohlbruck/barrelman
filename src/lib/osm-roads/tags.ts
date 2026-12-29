@@ -17,6 +17,8 @@ const WAY_KEYS = new Set([
   'placement', 'psv', 'public_transport', 'railway', 'ramp', 'ref', 'sac_scale', 'segregated', 'service', 'shoulder',
   'sidewalk', 'smoothness', 'step_count', 'surface', 'surface:colour', 'tracktype', 'traffic_calming', 'tunnel',
   'turn', 'usage', 'verge', 'width',
+  // Whose outline a ring of a relation is (rings.ts).
+  'relation', 'ring', 'ring:of',
 ])
 
 const WAY_PREFIXES = [
