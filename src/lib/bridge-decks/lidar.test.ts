@@ -205,3 +205,13 @@ test('surveyed paths still meet the original terrain landings', () => {
   expect(path.z[35]).toBeCloseTo(7, 2)
   expect(path.z.at(-1)).toBeCloseTo(5, 2)
 })
+
+test('one existing overlap cannot excuse two separate new overlaps', () => {
+  const points = Array.from({ length: 101 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const row = JSON.parse(reading('d', points))
+  for (const [i, p] of row.line.entries()) p[2] = 9 - 0.7 * Math.cos(i * Math.PI / 100) ** 2
+  const own = { ...context, chain: { ...way, ways: [1], points }, z: points.map(() => 11.2), pins: [], on: [] }
+  const under = { ...context, chain: { ...way, ways: [2], points }, z: points.map(() => 9), pins: [], on: [] }
+  pinLidar([own, under], ['d', 'under'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
+  expect(own.z).toEqual(points.map(() => 11.2))
+})

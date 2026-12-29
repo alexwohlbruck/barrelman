@@ -243,15 +243,24 @@ function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, 
     ...deckDefects(ds).filter(q => q.kind === 'step' || q.kind === 'overlap'),
     ...clashes(ds), ...lurches(ds),
   ]
-  const before = problems(decks)
+  // Match worst first, once per occurrence. A single old overlap must
+  // not excuse several new ledges between the same pair of roads.
+  const severity = (q: { kind: string; size: number }) => q.kind === 'clash' ? -q.size : q.size
+  const worstFirst = (a: { kind: string; size: number }, b: typeof a) => severity(b) - severity(a)
+  const before = problems(decks).sort(worstFirst)
   return (conflict: Conflict, proposed: Map<Surface, number[]>) => {
     const trial = decks.map(d => {
       const z = proposed.get(nearby.get(d.id)!)
       return z ? { ...d, heights: z.map(round) } : d
     })
-    for (const q of problems(trial)) {
-      if (before.some(r => r.kind === q.kind && r.deck === q.deck && r.other === q.other &&
-        (q.kind === 'clash' ? q.size >= r.size : q.size <= r.size))) continue
+    const remaining = before.slice()
+    for (const q of problems(trial).sort(worstFirst)) {
+      const match = remaining.findIndex(r => r.kind === q.kind && r.deck === q.deck && r.other === q.other &&
+        severity(q) <= severity(r))
+      if (match >= 0) {
+        remaining.splice(match, 1)
+        continue
+      }
       const at = mercator(...q.at)
       conflict(nearby.get(q.deck)!, at, q.kind + ' with ' + q.other)
       if (q.other) conflict(nearby.get(q.other)!, at, q.kind + ' with ' + q.deck)
