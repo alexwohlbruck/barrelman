@@ -10,6 +10,11 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Security
+
+- Import and refresh scripts, and the worker's update check, no longer show the
+  database password in the server's process list.
+
 ## [0.10.102] - 2026-12-27
 
 ### Added

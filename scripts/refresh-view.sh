@@ -37,7 +37,7 @@ esac
 
 DB_PASS="${BARRELMAN_DB_PASSWORD:-barrelman}"
 DB_URL="postgresql://barrelman@localhost:5432/barrelman"
-psql_db() { docker exec -e PGPASSWORD="$DB_PASS" barrelman-db psql "$DB_URL" -v ON_ERROR_STOP=1 "$@"; }
+psql_db() { PGPASSWORD="$DB_PASS" docker exec -e PGPASSWORD barrelman-db psql "$DB_URL" -v ON_ERROR_STOP=1 "$@"; }
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
 if [ "$STORED" = "1" ]; then

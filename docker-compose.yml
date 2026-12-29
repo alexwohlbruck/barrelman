@@ -746,7 +746,7 @@ services:
     # mounts. See barrelman-db above for what the exit codes mean.
     labels:
       com.centurylinklabs.watchtower.lifecycle.pre-update: >-
-        docker exec barrelman-db psql "$$DATABASE_URL" -tAc
+        docker exec barrelman-db psql -U barrelman -d barrelman -tAc
         "SELECT count(*) FROM ops_jobs WHERE status = 'running'"
         | grep -qx 0 || exit 75
       com.centurylinklabs.watchtower.lifecycle.pre-update-timeout: "1"

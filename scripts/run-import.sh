@@ -56,9 +56,9 @@ echo ""
 
 # All three DB-container phases share this invocation; only IMPORT_PHASE varies.
 db_import_phase() {
-  docker exec \
+  PGPASSWORD="$DB_PASS" docker exec \
     -e DATABASE_URL="$DB_URL" \
-    -e PGPASSWORD="$DB_PASS" \
+    -e PGPASSWORD \
     -e IMPORT_PHASE="$1" \
     -e GEOFABRIK_URL="${GEOFABRIK_URL:-https://download.geofabrik.de/north-america/us/north-carolina-latest.osm.pbf}" \
     ${OSM_EXTRACTS:+-e OSM_EXTRACTS="$OSM_EXTRACTS"} \
