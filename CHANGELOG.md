@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* **Faster street furniture refreshes.** Run Build Map Detail Tile Indexes once after upgrading to limit bike rack clearance checks to buildings and barriers. Other objects skip the wall lookup unless they can turn toward or away from their surroundings. Tile contents are unchanged.
+
 ### Added
 
 * **How many bikes a rack holds.** `street_furniture` tiles give `capacity` for bike parking, and `form` also says `stands` and `wide_stands`. Bike lockers and sheds, left out so far, are served as the new `kind`s `bicycle_lockers` and `bicycle_shed`, so nothing changes for a client that draws a rack for `bicycle_parking`. `room` is how far a row of them may reach before a wall, and racks on a wall have their back to it. The layer is built anew once.

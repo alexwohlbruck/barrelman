@@ -627,7 +627,9 @@ LEFT JOIN LATERAL (
     SELECT p, ST_ClosestPoint(ST_Transform(s.geom, 3857), p) as closest
     FROM (SELECT ST_Transform(f.centroid, 3857) as p) q
   ) m
-  WHERE (f.kind = 'bench' OR d.form IN ('wall_loops', 'anchors') AND k.rank <= 2) AND f.direction IS NULL
+  -- Keep the outer-only test separate so other objects never probe the index.
+  WHERE f.direction IS NULL AND (f.kind = 'bench' OR d.form IN ('wall_loops', 'anchors'))
+    AND (f.kind = 'bench' OR k.rank <= 2)
     AND s.geom_type IN ('line', 'area') AND k.rank IS NOT NULL
     AND ST_DWithin(s.geom, f.centroid, 5 / 111320.0 / cos(radians(ST_Y(f.centroid))))
     -- Touching or around the bench it says nothing about a side.

@@ -207,6 +207,26 @@ run('street_furniture benches', () => {
     expect((await of(rack({ bicycle_parking: 'stands' }), way, wall)).direction).toBe('90')
   })
 
+  test('rack clearance can use the obstacle index even for a hedge', async () => {
+    await directions(bench({ amenity: 'bicycle_parking', direction: 'N' }),
+      line({ barrier: 'hedge' }, [3, -4], [3, 4]))
+    const indexes = readFileSync(join(import.meta.dir, 'create-detail-indexes.sql'), 'utf8')
+    const name = 'geo_places_rack_obstacles_geom_idx'
+    const ddl = indexes.split(';').find(statement => statement.includes(name))
+    expect(ddl).toBeDefined()
+    await sql.unsafe(ddl!)
+    await sql.begin(async tx => {
+      // A tiny fixture normally prefers a sequential scan. Check that Postgres
+      // can prove the view implies the partial index predicate.
+      await tx`SET LOCAL enable_seqscan = off`
+      await tx`SET LOCAL jit = off`
+      const plan = await tx`EXPLAIN SELECT room FROM street_furniture_live`
+      expect(plan.some(row => row['QUERY PLAN'].includes(name))).toBe(true)
+      const [rack] = await tx`SELECT room FROM street_furniture_live`
+      expect(rack.room).toBeCloseTo(3)
+    })
+  })
+
   test('fountains keep their own tags as mapped, and gain a colour', async () => {
     const tags = { amenity: 'fountain', material: 'Carrara marble', height: '12 ft', lit: 'yes', colour: 'White' }
     expect(await fields(tags)).toEqual({ kind: 'fountain', material: 'Carrara marble', height: expect.closeTo(3.66), lit: 'yes', colour: '#ffffff' })
