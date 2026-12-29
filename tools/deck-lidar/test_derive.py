@@ -100,6 +100,59 @@ class Reader(unittest.TestCase):
             self.assertEqual((work / "profiles.jsonl").read_text(), "")
             self.assertEqual(measure.call_count, 4)
 
+    @patch("derive.read_points")
+    def test_resume_rechecks_cover_when_an_open_neighbour_disappears(self, points):
+        def scan(get, xy, scale, step):
+            levels = [(9, 8)] if xy[0][0] < 0 else [(9, 8), (15, 60)]
+            return (
+                [(i * step, levels) for i in range(len(xy))],
+                2020,
+                [[] for _ in xy],
+            )
+
+        points.side_effect = scan
+        deck = {
+            "id": "d",
+            "ways": [1],
+            "kind": "road",
+            "layer": 1,
+            "dates": None,
+            "covered": True,
+            "missing": False,
+            "cover": [[1, 0, 1]],
+            "edges": [4, 4],
+            "c": [[0, 0], [0.001, 0]],
+            "h": [8, 8],
+            "g": [15, 15],
+        }
+        other = dict(
+            deck,
+            id="open",
+            ways=[2],
+            covered=False,
+            cover=None,
+            c=[[-0.001, 0], [0, 0]],
+            g=[3, 3],
+        )
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            args = SimpleNamespace(
+                input=work / "export", work=work, survey="s", cache_mib=1
+            )
+            # The covered deck is first in the file, but depends on the second.
+            args.input.write_text(json.dumps(deck) + "\n" + json.dumps(other))
+            run(args)
+            run(args)
+            self.assertEqual(points.call_count, 2)
+            rows = (work / "profiles.jsonl").read_text().splitlines()
+            self.assertEqual(json.loads(rows[1])["lower"]["peer"], "open")
+            args.input.write_text(json.dumps(deck))
+            run(args)
+            self.assertEqual((work / "profiles.jsonl").read_text(), "")
+            self.assertEqual(
+                json.loads((work / "rejected.jsonl").read_text())["id"], "d"
+            )
+
     def test_checks(self):
         d = {
             "covered": True,
@@ -149,20 +202,20 @@ class Reader(unittest.TestCase):
             self.assertEqual(cache.used, 2)
 
     def test_cover_needs_a_continuous_lower_surface_from_open_road(self):
-        deck = dict(
-            id="d",
-            ways=[1, 2],
-            kind="road",
-            layer=1,
-            dates=None,
-            covered=True,
-            missing=False,
-            cover=[[2, 0.25, 1]],
-            edges=[4, 4],
-            c=[[0, 0], [0.001, 0]],
-            h=[9, 14],
-            g=[4, 15],
-        )
+        deck = {
+            "id": "d",
+            "ways": [1, 2],
+            "kind": "road",
+            "layer": 1,
+            "dates": None,
+            "covered": True,
+            "missing": False,
+            "cover": [[2, 0.25, 1]],
+            "edges": [4, 4],
+            "c": [[0, 0], [0.001, 0]],
+            "h": [9, 14],
+            "g": [4, 15],
+        }
 
         def measure(lower, upper=15):
             def reader(xy, scale, step):
@@ -185,18 +238,18 @@ class Reader(unittest.TestCase):
         self.assertIn("reason", measure(9))  # no open witness
 
     def test_keeps_a_second_measured_level_for_a_junction(self):
-        deck = dict(
-            id="r",
-            ways=[2],
-            kind="road",
-            layer=1,
-            dates=None,
-            covered=False,
-            missing=False,
-            h=[4, 7],
-            g=[2, 2],
-            c=[[0, 0], [0.001, 0]],
-        )
+        deck = {
+            "id": "r",
+            "ways": [2],
+            "kind": "road",
+            "layer": 1,
+            "dates": None,
+            "covered": False,
+            "missing": False,
+            "h": [4, 7],
+            "g": [2, 2],
+            "c": [[0, 0], [0.001, 0]],
+        }
 
         def reader(xy, scale, step):
             return (
@@ -210,20 +263,20 @@ class Reader(unittest.TestCase):
         self.assertEqual(result["alternate"], [6, 6])
 
     def test_all_covered_needs_its_measured_neighbour(self):
-        deck = dict(
-            id="d",
-            ways=[1],
-            kind="road",
-            layer=1,
-            dates=None,
-            covered=True,
-            missing=False,
-            cover=[[1, 0, 1]],
-            edges=[4, 4],
-            c=[[0, 0], [0.001, 0]],
-            h=[8, 8],
-            g=[15, 15],
-        )
+        deck = {
+            "id": "d",
+            "ways": [1],
+            "kind": "road",
+            "layer": 1,
+            "dates": None,
+            "covered": True,
+            "missing": False,
+            "cover": [[1, 0, 1]],
+            "edges": [4, 4],
+            "c": [[0, 0], [0.001, 0]],
+            "h": [8, 8],
+            "g": [15, 15],
+        }
 
         def reader(xy, scale, step):
             return (
@@ -239,25 +292,25 @@ class Reader(unittest.TestCase):
         self.assertIn("reason", derive(deck, "test", reader))
 
     def test_classified_bridge_returns_disambiguate_high_landings(self):
-        d = dict(kind="road", h=[0, 0], g=[0, 0], dates=None)
+        d = {"kind": "road", "h": [0, 0], "g": [0, 0], "dates": None}
         line = [(i * 3, 8) for i in range(31)]
         self.assertEqual(reject(d, [0, 90], line, 2021), "possible roof at both ends")
         self.assertIsNone(reject(d, [0, 90], line, 2021, bridge=True))
 
     def test_gap_can_use_a_continuous_parallel_track_only_on_the_same_level(self):
-        d = dict(
-            id="e",
-            ways=[1],
-            kind="road",
-            layer=1,
-            dates=None,
-            covered=False,
-            missing=False,
-            c=[[0, 0], [0.003, 0]],
-            h=[10, 10],
-            g=[0, 0],
-            edges=[4, 4],
-        )
+        d = {
+            "id": "e",
+            "ways": [1],
+            "kind": "road",
+            "layer": 1,
+            "dates": None,
+            "covered": False,
+            "missing": False,
+            "c": [[0, 0], [0.003, 0]],
+            "h": [10, 10],
+            "g": [0, 0],
+            "edges": [4, 4],
+        }
 
         def measure(level):
             def reader(xy, scale, step):
