@@ -265,7 +265,7 @@ def reject(d, distances, line, year, bridge=False):
     above = z - np.interp(at, distances, d["g"])
     if not bridge and (distances[-1] < 4 * STEP or np.count_nonzero(above > 1) < 3):
         return "no clear span above ground"
-    if all(
+    if not bridge and all(
         h - g < 1 and top - g >= 3
         for h, g, top in zip(
             (d["h"][0], d["h"][-1]), (d["g"][0], d["g"][-1]), (z[0], z[-1])

@@ -1,8 +1,8 @@
 import { clashes, lurches } from '../structure-audit/decks'
 import type { Deck } from './build'
 import { deckDefects } from './continuity'
-import { profileIssues, round } from '../structure-audit/profile'
-import { along, beside, box, fair, grow, PINNED, lngLat, MAX_GRADE, meet, type Chain, type Point } from './profile'
+import { CHORD, profileIssues, round } from '../structure-audit/profile'
+import { along, beside, box, fair, grow, PINNED, lngLat, mercator, MAX_GRADE, meet, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
 type Lower = { ways: number[]; open: number; paired: number; peer?: string }
@@ -167,23 +167,57 @@ function joinLines(solved: Surface[], proposed: Map<Surface, number[]>) {
   }
 }
 
+/** Retain the ordinary profile locally at an unresolved crossing or merge.
+ * Keep a whole audit chord there and taper back into observed heights.
+ * Never adjust the other road unless it too has a survey. */
+function hold(s: Surface, z: number[], at: Point) {
+  const points = s.chain.points
+  const d = along(points)
+  const { segment: j, t } = beside(points, at)
+  const centre = d[j - 1] * (1 - t) + d[j] * t
+  const gap = Math.abs(height(s, at, z) - height(s, at))
+  const reach = Math.max(48, 1.5 * gap / (s.chain.kind === 'rail' ? 0.025 : MAX_GRADE))
+  for (let i = 0; i < z.length; i++) {
+    const u = Math.max(0, Math.min(1, (Math.abs(d[i] - centre) - CHORD - 3) / reach))
+    z[i] += (s.z[i] - z[i]) * (1 - u) ** 2 * (1 + 2 * u)
+  }
+}
+
 function checked(s: Surface, z: number[], measured: number[]): string | number[] {
   const distances = along(s.chain.points)
   const step = round(distances[distances.length - 1]) / (z.length - 1)
-  if (z.filter((h, i) => Math.abs(h - measured[i]) <= OFF.height).length < Math.max(2, z.length / 2))
+  if (z.filter((h, i) => Math.abs(h - measured[i]) <= OFF.height).length < Math.max(2, Math.min(5, z.length / 2)))
     return 'too short to meet neighbour'
-  const [issue] = profileIssues(z.map(round), step, s.chain.kind)
-  if (!issue) return z
+  const issues = (h: number[]) => profileIssues(h.map(round), step, s.chain.kind)
+  const problems = issues(z)
+  if (!problems.length) return z
+  // A steep, real railway can exceed the nominal limit even when the
+  // existing solver is steeper. Require no additional or worse warnings.
+  const baseline = issues(s.z)
+  function improved() {
+    if (problems.length > baseline.length) return false
+    const remaining = baseline.slice()
+    for (const issue of problems) {
+      const match = remaining.findIndex(b => b.kind === issue.kind &&
+        (b.kind === 'kink' ? b.size <= issue.size : Math.abs(b.size) >= Math.abs(issue.size)))
+      if (match < 0) return false
+      remaining.splice(match, 1)
+    }
+    return true
+  }
+  if (improved()) return z
   // Scattered returns can put a slight kink in a real grade. Try the
   // solver's vertical curve while holding both ends and limiting motion.
   const weight = z.map((_, i) => i === 0 || i === z.length - 1 ? PINNED : 1)
-  for (const span of [24, 48, 72]) {
+  for (const span of [24, 48, 72, 100]) {
     const curve = fair(z, distances, { weight }, span)
     if (curve.every((v, i) => Math.abs(v - z[i]) <= OFF.height) &&
         !profileIssues(curve.map(round), step, s.chain.kind).length) return curve
   }
-  return issue.kind
+  return problems[0].kind
 }
+
+type Conflict = (s: Surface, at: Point, reason: string) => void
 
 // The solver's support graph misses some side-by-side joins and crossings.
 // Compare the same nearby decks with and without the proposed heights.
@@ -207,7 +241,7 @@ function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, 
     ...clashes(ds), ...lurches(ds),
   ]
   const before = problems(decks)
-  return (drop: Map<Surface, string>, proposed: Map<Surface, number[]>) => {
+  return (conflict: Conflict, proposed: Map<Surface, number[]>) => {
     const trial = decks.map(d => {
       const z = proposed.get(nearby.get(d.id)!)
       return z ? { ...d, heights: z.map(round) } : d
@@ -215,8 +249,9 @@ function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, 
     for (const q of problems(trial)) {
       if (before.some(r => r.kind === q.kind && r.deck === q.deck && r.other === q.other &&
         (q.kind === 'clash' ? q.size >= r.size : q.size <= r.size))) continue
-      drop.set(nearby.get(q.deck)!, q.kind + " with " + q.other)
-      if (q.other) drop.set(nearby.get(q.other)!, q.kind + " with " + q.deck)
+      const at = mercator(...q.at)
+      conflict(nearby.get(q.deck)!, at, q.kind + ' with ' + q.other)
+      if (q.other) conflict(nearby.get(q.other)!, at, q.kind + ' with ' + q.deck)
     }
   }
 }
@@ -254,12 +289,21 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   if (!measured.size) return
   const check = neighbourhood(solved, ids, measured)
   // If a proposal fails, refit its neighbours to the ordinary profile.
-  // Each pass either finishes or removes at least one proposal.
+  // A conflict gets one local repair per surface. If that still fails,
+  // remove the proposal completely and solve the remaining joins again.
+  const retained = new Map<Surface, Point[]>()
   while (measured.size) {
     proposed.clear()
     for (const [s, raw] of measured) proposed.set(s, raw.slice())
     joinLines(solved, proposed)
+    for (const [s, z] of proposed) for (const at of retained.get(s) ?? []) hold(s, z, at)
     const drop = new Map<Surface, string>()
+    const repair = new Map<Surface, Point[]>()
+    const conflict: Conflict = (s, at, reason) => {
+      if (!measured.has(s)) return
+      if (retained.has(s)) drop.set(s, reason)
+      else repair.set(s, [...(repair.get(s) ?? []), at])
+    }
     for (const [s, z] of proposed) {
       const result = checked(s, z, measured.get(s)!)
       if (typeof result === 'string') drop.set(s, result)
@@ -272,12 +316,13 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
       const before = Math.abs(height(s, at) - height(deck, at))
       const after = Math.abs(height(s, at, proposed.get(s)) - height(deck, at, proposed.get(deck)))
       if (after > Math.max(0.3, before + 0.01)) {
-        drop.set(s, 'support step onto ' + ids[solved.indexOf(deck)])
-        drop.set(deck, 'support step from ' + ids[solved.indexOf(s)])
+        conflict(s, at, 'support step onto ' + ids[solved.indexOf(deck)])
+        conflict(deck, at, 'support step from ' + ids[solved.indexOf(s)])
       }
     }
-    if (!drop.size) check(drop, proposed)
-    if (![...drop.keys()].some(s => measured.has(s))) {
+    if (!drop.size && !repair.size) check(conflict, proposed)
+    for (const [s, points] of repair) retained.set(s, points)
+    if (!drop.size && !repair.size) {
       for (const [s, z] of proposed) s.z = z
       return
     }

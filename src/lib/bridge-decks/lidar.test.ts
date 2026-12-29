@@ -143,3 +143,26 @@ test('an entirely covered line loses its permission when its open witness disapp
   pinLidar([own, peer], ['d', 'open'], { profiles, members })
   expect(own.z).toEqual([7, 7])
 })
+
+test('an unresolved crossing does not cancel a distant run of good measurements', () => {
+  const points = Array.from({ length: 101 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const profiles = readLidar(reading('d', points))
+  const own = { ...context, chain: { ...way, ways: [1], points }, z: points.map(() => 10), pins: [], on: [] }
+  const cross = { ...context, chain: { ...way, ways: [2], points: [mercator(-73.997, 39.999), mercator(-73.997, 40.001)] }, z: [4, 4], pins: [], on: [] }
+  pinLidar([own, cross], ['d', 'under'], { profiles, members: new Map([[1, member]]) })
+  expect(own.z[0]).toBeCloseTo(7, 2)
+  expect(own.z[45]).toBeCloseTo(10, 2)
+  expect(own.z.at(-1)).toBeCloseTo(7, 2)
+  expect(cross.z).toEqual([4, 4])
+})
+
+test('a measured railway grade that improves every existing grade warning is kept', () => {
+  const points = Array.from({ length: 12 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const row = { ...JSON.parse(reading('track', points)), kind: 'rail' }
+  for (const [i, p] of row.line.entries()) p[2] += 0.25 * i
+  const profiles = readLidar(JSON.stringify(row))
+  const track = { ...context, chain: { ...way, kind: 'rail' as const, ways: [1], points }, z: points.map((_, i) => 4 + i * 0.35), pins: [], on: [] }
+  pinLidar([track], ['track'], { profiles, members: new Map([[1, member]]) })
+  expect(track.z[0]).toBeCloseTo(7, 2)
+  expect(track.z.at(-1)).toBeCloseTo(9.75, 2)
+})

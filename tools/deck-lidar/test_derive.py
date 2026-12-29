@@ -237,3 +237,9 @@ class Reader(unittest.TestCase):
         self.assertEqual(derive(deck, "test", reader)["lower"]["peer"], "other")
         deck["neighbours"] = [[0, "other", 12]]
         self.assertIn("reason", derive(deck, "test", reader))
+
+    def test_classified_bridge_returns_disambiguate_high_landings(self):
+        d = dict(kind="road", h=[0, 0], g=[0, 0], dates=None)
+        line = [(i * 3, 8) for i in range(31)]
+        self.assertEqual(reject(d, [0, 90], line, 2021), "possible roof at both ends")
+        self.assertIsNone(reject(d, [0, 90], line, 2021, bridge=True))
