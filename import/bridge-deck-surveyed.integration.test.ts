@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import postgres from 'postgres'
-import { readFileSync, mkdtempSync, rmSync } from 'fs'
+import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Dem } from '../src/lib/bridge-decks/dem'
@@ -118,6 +118,32 @@ run('decks of a surveyed bridge', () => {
     await buildArea(sql, flat(), [CELL], 0.02)
     expect(await off(2, road)).toBeGreaterThan(8)
     expect((await decks()).some(d => d.ways.includes('11'))).toBe(false)
+  }, 60_000)
+
+  test('a lidar profile pins an undated deck until a later rebuild date is mapped', async () => {
+    await buildArea(sql, flat(), [CELL], 0.02)
+    const [before] = await sql`
+      SELECT id, kind, layer, to_json(ways) AS ways, heights, ST_AsGeoJSON(geom, 7)::json->'coordinates' AS coords
+      FROM bridge_decks WHERE 6 = ANY(ways)`
+    const line = before.coords.map(([lng, lat]: number[], i: number) =>
+      [lng, lat, GROUND + 8 * Math.sin(Math.PI * i / (before.coords.length - 1))])
+    const path = join(meshDirectory, 'lidar.jsonl')
+    writeFileSync(path, JSON.stringify({ id: before.id, ways: before.ways, kind: before.kind, layer: before.layer,
+      datum: 'NAVD88', survey: 'test', year: 2020, seen: line.length, line }))
+    const saved = process.env.BRIDGE_DECKS_LIDAR
+    try {
+      process.env.BRIDGE_DECKS_LIDAR = path
+      await buildArea(sql, flat(), [CELL], 0.02)
+      const heights = async () => (await decks()).find(d => d.ways.includes('6'))!.heights
+      expect(await heights()).toEqual(line.map((p: number[]) => Math.round(p[2] * 100) / 100))
+      await sql`UPDATE geo_places SET tags = tags || '{"reconstruction_date":"2022"}'::jsonb WHERE osm_id = 6`
+      await buildArea(sql, flat(), [CELL], 0.02)
+      expect(await heights()).toEqual(before.heights)
+    } finally {
+      if (saved === undefined) delete process.env.BRIDGE_DECKS_LIDAR
+      else process.env.BRIDGE_DECKS_LIDAR = saved
+      await sql`UPDATE geo_places SET tags = tags - 'reconstruction_date' WHERE osm_id = 6`
+    }
   }, 60_000)
 
   test('a new survey queues the decks near it, once', async () => {
