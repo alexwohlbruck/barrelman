@@ -1,6 +1,5 @@
-import { RUN_OUT } from './runout'
-import { along, beside, lngLat, type Kind, type Point } from './profile'
-import { readSurveyed, type Surveyed } from './surveyed'
+import { along, beside, lngLat, MAX_GRADE, type Kind, type Point } from './profile'
+import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
 export type Reading = Surveyed & { id: string; year: number; survey: string }
 export type Member = { id: string; covered: string | null; dates: (string | null)[] }
@@ -58,16 +57,18 @@ function height(s: Surface, at: Point, z = s.z): number {
 }
 
 /** Where a measured deck continues onto an unmeasured one, keep their
- * shared endpoint. Ease only the measured side, at the same limiting grade
- * as a landmark survey. Never extrapolate from a crossing in mid-span. */
+ * shared endpoint. A cubic eases the correction to zero with no abrupt
+ * change of grade. Its peak slope is 1.5 times the average. */
 function meetEnd(s: Surface, at: Point, z: number[]) {
   const points = s.chain.points
   const end = points.findIndex(p => p[0] === at[0] && p[1] === at[1])
   if (end !== 0 && end !== z.length - 1) return
   const d = along(points)
+  const gap = s.z[end] - z[end]
+  const reach = Math.max(24, 1.5 * Math.abs(gap) / MAX_GRADE)
   for (let i = 0; i < z.length; i++) {
-    const rise = RUN_OUT * Math.abs(d[i] - d[end])
-    z[i] = Math.min(s.z[end] + rise, Math.max(s.z[end] - rise, z[i]))
+    const t = Math.min(1, Math.abs(d[i] - d[end]) / reach)
+    z[i] += gap * (1 - t) ** 2 * (1 + 2 * t)
   }
 }
 
@@ -94,7 +95,7 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   // A short ramp may have no room left for a trustworthy reading.
   for (const [s, z] of proposed) {
     const r = readings.get(s)!
-    if (z.filter((h, i) => h === r.line[i][2]).length < Math.max(2, z.length / 2)) {
+    if (z.filter((h, i) => Math.abs(h - r.line[i][2]) <= OFF.height).length < Math.max(2, z.length / 2)) {
       proposed.delete(s)
       skip(r, 'too short to meet neighbour')
     }

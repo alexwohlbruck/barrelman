@@ -54,6 +54,7 @@ test('keeps a shared endpoint without moving the adjacent deck or losing the far
   expect(next.z).toEqual([5, 5])
   expect(own.z[0]).toBe(5)
   expect(own.z[1]).toBeGreaterThan(5)
-  expect(own.z[1]).toBeLessThan(5.6)
+  expect(own.z[1]).toBeLessThan(5.1)
+  for (let i = 1; i < own.z.length; i++) expect(own.z[i] - own.z[i - 1]).toBeLessThan(0.35)
   expect(own.z.at(-1)).toBe(7)
 })
