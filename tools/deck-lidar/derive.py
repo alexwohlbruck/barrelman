@@ -306,7 +306,20 @@ def lower_surface(d, xy, distances, scale, step, reader):
     if not controls and len(open_line) < max(5, 0.7 * (~covered).sum()):
         return None
     witness = dict(open_line)
-    for strip in tracks:
+    # A dense roof can win the unrestricted trace even when the same
+    # stations also see the road. Try the lower returns separately too.
+    lower = [
+        [
+            [
+                (h, count)
+                for h, count in ls
+                if any(2.5 <= high - h <= 15 for high, _ in ls)
+            ]
+            for ls in strip
+        ]
+        for strip in tracks
+    ]
+    for strip in tracks + lower:
         line = trace(
             [
                 (float(x), strip[i] if covered[i] else tracks[0][i])

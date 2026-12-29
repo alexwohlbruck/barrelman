@@ -227,7 +227,7 @@ class Reader(unittest.TestCase):
 
         def reader(xy, scale, step):
             return (
-                [(i * step, [(9, 12), (15, 8)]) for i in range(len(xy))],
+                [(i * step, [(9, 8), (15, 60)]) for i in range(len(xy))],
                 2020,
                 [[] for _ in xy],
             )
