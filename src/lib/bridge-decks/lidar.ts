@@ -1,7 +1,7 @@
 import { clashes, lurches } from '../structure-audit/decks'
 import type { Deck } from './build'
 import { deckDefects } from './continuity'
-import { CHORD, profileIssues, round } from '../structure-audit/profile'
+import { CHORD, GRADE, profileIssues, round } from '../structure-audit/profile'
 import { along, beside, box, fair, grow, PINNED, lngLat, mercator, MAX_GRADE, meet, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
@@ -142,7 +142,7 @@ function join(s: Surface, at: Point, z: number[], target: number) {
   if (Math.abs(gap) < 0.01) return
   const d = along(points)
   const centre = d[j - 1] * (1 - t) + d[j] * t
-  const reach = Math.max(24, 1.5 * Math.abs(gap) / MAX_GRADE)
+  const reach = Math.max(24, 1.5 * Math.abs(gap) / Math.min(MAX_GRADE, GRADE[s.chain.kind] * 0.8))
   for (let i = 0; i < z.length; i++) {
     const u = Math.min(1, Math.abs(d[i] - centre) / reach)
     z[i] += gap * (1 - u) ** 2 * (1 + 2 * u)
@@ -176,7 +176,7 @@ function hold(s: Surface, z: number[], at: Point) {
   const { segment: j, t } = beside(points, at)
   const centre = d[j - 1] * (1 - t) + d[j] * t
   const gap = Math.abs(height(s, at, z) - height(s, at))
-  const reach = Math.max(48, 1.5 * gap / (s.chain.kind === 'rail' ? 0.025 : MAX_GRADE))
+  const reach = Math.max(48, 1.5 * gap / Math.min(MAX_GRADE, GRADE[s.chain.kind] * 0.8))
   for (let i = 0; i < z.length; i++) {
     const u = Math.max(0, Math.min(1, (Math.abs(d[i] - centre) - CHORD - 3) / reach))
     z[i] += (s.z[i] - z[i]) * (1 - u) ** 2 * (1 + 2 * u)
@@ -209,9 +209,10 @@ function checked(s: Surface, z: number[], measured: number[]): string | number[]
   // Scattered returns can put a slight kink in a real grade. Try the
   // solver's vertical curve while holding both ends and limiting motion.
   const weight = z.map((_, i) => i === 0 || i === z.length - 1 ? PINNED : 1)
-  for (const span of [24, 48, 72, 100]) {
+  for (const span of [24, 48, 72, 100, 150]) {
     const curve = fair(z, distances, { weight }, span)
-    if (curve.every((v, i) => Math.abs(v - z[i]) <= OFF.height) &&
+    if (curve.every((v, i) => v >= Math.min(z[i], measured[i]) - OFF.height && v <= Math.max(z[i], measured[i]) + OFF.height) &&
+        curve.filter((v, i) => Math.abs(v - measured[i]) <= OFF.height).length >= Math.max(2, Math.min(5, z.length / 2)) &&
         !profileIssues(curve.map(round), step, s.chain.kind).length) return curve
   }
   return problems[0].kind

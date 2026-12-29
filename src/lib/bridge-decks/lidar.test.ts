@@ -166,3 +166,15 @@ test('a measured railway grade that improves every existing grade warning is kep
   expect(track.z[0]).toBeCloseTo(7, 2)
   expect(track.z.at(-1)).toBeCloseTo(9.75, 2)
 })
+
+test('a long railway still reaches its survey after easing out of an ordinary abutment', () => {
+  const points = Array.from({ length: 100 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const row = { ...JSON.parse(reading('rail', points)), kind: 'rail' }
+  const profiles = readLidar(JSON.stringify(row))
+  const next = { ...context, chain: { ...way, kind: 'rail' as const, ways: [2], points: [mercator(-74.001, 40), a] }, z: [3, 3], pins: [], on: [] }
+  const own = { ...context, chain: { ...way, kind: 'rail' as const, ways: [1], points }, z: points.map(() => 3), pins: [], on: [{ deck: next, at: a }] }
+  pinLidar([own, next], ['rail', 'next'], { profiles, members: new Map([[1, member]]) })
+  expect(own.z[0]).toBeCloseTo(3, 2)
+  expect(own.z.at(-1)).toBeCloseTo(7, 2)
+  for (let i = 1; i < own.z.length; i++) expect(own.z[i] - own.z[i - 1]).toBeLessThan(0.23)
+})
