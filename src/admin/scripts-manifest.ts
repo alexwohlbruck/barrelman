@@ -1463,7 +1463,7 @@ export const SCRIPTS: ScriptDef[] = [
     ],
     source: 'import/generate-bridge-decks.ts',
     notes:
-      'Rebuilds the decks anchored in each cell in place, so tiles keep serving meanwhile and a run can be stopped and resumed. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, since the planet takes days, so give an area. Fetches Mapterhorn terrain tiles (about 90 KB each, one per 1.5 km² that has bridges) from tiles.mapterhorn.com unless BRIDGE_DECKS_DEM_TILES points elsewhere. Downtown Charlotte, 166 decks, took 7 s; the whole US is estimated at 4–10 hours. Each cell built is recorded, and OSM Update keeps the decks there current (see Update Bridge Decks). Restart Martin afterwards on an instance that caches tiles.',
+      'Rebuilds the decks anchored in each cell in place, so tiles keep serving meanwhile and a run can be stopped and resumed. With BRIDGE_DECKS_LIDAR set in ops, matching decks use the offline survey file. A blank area covers each area of the regions REGIONS selects; with REGIONS=global it refuses to start, since the planet takes days, so give an area. Fetches Mapterhorn terrain tiles (about 90 KB each, one per 1.5 km² that has bridges) from tiles.mapterhorn.com unless BRIDGE_DECKS_DEM_TILES points elsewhere. Downtown Charlotte, 166 decks, took 7 s; the whole US is estimated at 4–10 hours. Each cell built is recorded, and OSM Update keeps the decks there current (see Update Bridge Decks). Restart Martin afterwards on an instance that caches tiles.',
   },
   {
     id: 'osm-bridge-decks-update',
