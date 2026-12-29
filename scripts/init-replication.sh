@@ -50,7 +50,7 @@ fi
 
 # Same guard as update-osm.sh: replication needs the --slim middle tables, and
 # osm2pgsql's own error for their absence does not say how to recover.
-HAS_MIDDLE=$(docker exec -e PGPASSWORD="$DB_PASS" barrelman-db \
+HAS_MIDDLE=$(PGPASSWORD="$DB_PASS" docker exec -e PGPASSWORD barrelman-db \
   psql "$DB_URL" -tAc "SELECT to_regclass('planet_osm_ways') IS NOT NULL;")
 if [ "$HAS_MIDDLE" != "t" ]; then
   echo "ERROR: this database has no osm2pgsql middle tables (planet_osm_ways)." >&2
@@ -59,7 +59,7 @@ if [ "$HAS_MIDDLE" != "t" ]; then
   exit 1
 fi
 
-docker exec -e PGPASSWORD="$DB_PASS" barrelman-db \
+PGPASSWORD="$DB_PASS" docker exec -e PGPASSWORD barrelman-db \
   osm2pgsql-replication init \
     -d "$DB_URL" \
     --server "$REPLICATION_URL"

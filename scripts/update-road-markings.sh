@@ -49,7 +49,7 @@ fi
 
 # SQL on stdin. docker exec -i reads stdin whether psql wants it or not, so
 # every call is given its own.
-psql_db() { docker exec -i -e PGPASSWORD="$DB_PASS" barrelman-db psql "$DB_URL" -v ON_ERROR_STOP=1 -qAt "$@"; }
+psql_db() { PGPASSWORD="$DB_PASS" docker exec -i -e PGPASSWORD barrelman-db psql "$DB_URL" -v ON_ERROR_STOP=1 -qAt "$@"; }
 q() { psql_db -c "$1" < /dev/null; }
 
 if [ "$(q "SELECT to_regclass('detail_dirty') IS NOT NULL OR to_regclass('road_markings_dirty') IS NOT NULL")" != "t" ]; then

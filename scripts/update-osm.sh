@@ -97,7 +97,9 @@ DB_URL="postgresql://barrelman@localhost:5432/barrelman"
 
 # docker exec into barrelman-db with the password set. Takes the same arguments
 # as `docker exec`, container name included.
-db_exec() { docker exec -e PGPASSWORD="$DB_PASS" "$@"; }
+# Docker takes the password from its environment: written out after `-e` it would
+# stand in the process list for as long as the command runs.
+db_exec() { PGPASSWORD="$DB_PASS" docker exec -e PGPASSWORD "$@"; }
 
 # shellcheck source=bounded-jobs-lib.sh
 . "$SCRIPT_DIR/bounded-jobs-lib.sh"
