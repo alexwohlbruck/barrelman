@@ -1,3 +1,4 @@
+import { profileIssues, round } from '../structure-audit/profile'
 import { along, beside, lngLat, MAX_GRADE, type Kind, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
@@ -98,6 +99,16 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     if (z.filter((h, i) => Math.abs(h - r.line[i][2]) <= OFF.height).length < Math.max(2, z.length / 2)) {
       proposed.delete(s)
       skip(r, 'too short to meet neighbour')
+      continue
+    }
+    // Individually plausible returns can still form a sharp crest or dip.
+    // Audit the actual, rounded deck, including both transitions.
+    const distances = along(s.chain.points)
+    const step = round(distances[distances.length - 1]) / (z.length - 1)
+    const [issue] = profileIssues(z.map(round), step, s.chain.kind)
+    if (issue) {
+      proposed.delete(s)
+      skip(r, issue.kind)
     }
   }
   // Reject both sides of a new step. Removing one proposal may expose

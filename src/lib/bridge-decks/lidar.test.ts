@@ -58,3 +58,14 @@ test('keeps a shared endpoint without moving the adjacent deck or losing the far
   for (let i = 1; i < own.z.length; i++) expect(own.z[i] - own.z[i - 1]).toBeLessThan(0.35)
   expect(own.z.at(-1)).toBe(7)
 })
+
+test('keeps the ordinary profile when a measured line has a sharp vertical bend', () => {
+  const points = Array.from({ length: 11 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const profiles = readLidar(reading('d', points))
+  // A 5% climb and descent both look plausible station by station.
+  profiles.get('d')!.line.forEach((p, i) => { p[2] -= 0.28 * Math.abs(i - 5) })
+  const ordinary = points.map(() => 5)
+  const own = { chain: { ...way, ways: [1], points }, z: ordinary, pins: [], on: [] }
+  pinLidar([own], ['d'], { profiles, members: new Map([[1, member]]) })
+  expect(own.z).toEqual(ordinary)
+})

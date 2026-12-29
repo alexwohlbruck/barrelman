@@ -110,7 +110,8 @@ docker compose exec -T -e BRIDGE_DECKS_LIDAR=/data/decks-20261229.jsonl barrelma
 
 Each cell commits separately. Exact membership, sampled centreline, kind,
 layer and dates are checked again. Existing model surveys win. The measured
-side eases into an unmeasured shared end. A new step can reject both proposed
+side eases into an unmeasured shared end. A steep grade, sharp bend or spike
+in the final line keeps the original deck. A new step can reject both proposed
 lines. A removed or renumbered deck may simply have no match. Compare
 accepted IDs to stored rows. A previously kept deck can remain protected by
 the ordinary build.
