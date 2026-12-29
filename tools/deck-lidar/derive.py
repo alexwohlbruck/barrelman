@@ -13,6 +13,8 @@ import sqlite3
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
+from http.client import IncompleteRead
 from pathlib import Path
 
 import laspy
@@ -58,14 +60,19 @@ class Tiles:
                 with urllib.request.urlopen(req, timeout=60) as response:
                     data = response.read()
                 break
-            except OSError as err:
+            except (OSError, IncompleteRead) as err:
                 delay = 2 ** (attempt + 1)
                 if isinstance(err, urllib.error.HTTPError):
                     if err.code not in (408, 429, 500, 502, 503, 504):
                         raise
                     retry = err.headers.get("Retry-After")
                     if retry:
-                        delay = max(delay, int(retry))
+                        seconds = (
+                            int(retry)
+                            if retry.isdecimal()
+                            else parsedate_to_datetime(retry).timestamp() - time.time()
+                        )
+                        delay = max(delay, seconds)
                 if attempt == 4:
                     raise
                 time.sleep(delay)
@@ -106,6 +113,11 @@ def tile_keys(get, samples, r):
     ept = json.loads(get("ept.json"))
     if str(ept["srs"]["horizontal"]) != "3857" or ept["dataType"] != "laszip":
         raise ValueError("expected USGS Web Mercator LAZ")
+    # Older EPT projects omit the vertical CRS. Operators must verify
+    # NAVD88 metres in the project metadata before choosing such a survey.
+    vertical = ept["srs"].get("vertical")
+    if vertical and str(vertical) != "5703":
+        raise ValueError("survey does not declare NAVD88 metres")
     b = ept["bounds"]
     hierarchy = json.loads(get("ept-hierarchy/0-0-0-0.json"))
 
