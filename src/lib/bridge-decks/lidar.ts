@@ -2,7 +2,7 @@ import { clashes, lurches } from '../structure-audit/decks'
 import type { Deck } from './build'
 import { deckDefects } from './continuity'
 import { CHORD, GRADE, profileIssues, round } from '../structure-audit/profile'
-import { along, beside, box, fair, grow, PINNED, lngLat, mercator, MAX_GRADE, meet, type Chain, type Point } from './profile'
+import { along, beside, box, fair, grow, PINNED, lngLat, mercator, metresPerUnit, MAX_GRADE, meet, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
 type Lower = { ways: number[]; open: number; paired: number; peer?: string }
@@ -292,8 +292,8 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   for (const [s, r] of readings) measured.set(s, selected.get(s) ?? r.line.map(p => p[2]))
   const check = neighbourhood(solved, ids, measured)
   // If a proposal fails, refit its neighbours to the ordinary profile.
-  // A conflict gets one local repair per surface. If that still fails,
-  // remove the proposal completely and solve the remaining joins again.
+  // Repair distinct conflicts locally. If a joint still fails, remove the
+  // proposal completely and solve the remaining joins again.
   const retained = new Map<Surface, Point[]>()
   const causes = new Map<Surface, string>()
   while (measured.size) {
@@ -305,7 +305,9 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     const repair = new Map<Surface, Point[]>()
     const conflict: Conflict = (s, at, reason) => {
       if (!measured.has(s)) return
-      if (retained.has(s)) drop.set(s, reason)
+      const previous = retained.get(s) ?? []
+      if (previous.length >= 3 || previous.some(p => Math.hypot(p[0] - at[0], p[1] - at[1]) * metresPerUnit(at[1]) < CHORD))
+        drop.set(s, reason)
       else {
         repair.set(s, [...(repair.get(s) ?? []), at])
         causes.set(s, reason)
@@ -331,7 +333,7 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
       }
     }
     if (!drop.size && !repair.size) check(conflict, proposed)
-    for (const [s, points] of repair) retained.set(s, points)
+    for (const [s, points] of repair) retained.set(s, [...(retained.get(s) ?? []), ...points])
     if (!drop.size && !repair.size) {
       for (const [s, z] of proposed) s.z = z
       return

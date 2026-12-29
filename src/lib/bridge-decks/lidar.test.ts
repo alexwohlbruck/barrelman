@@ -178,3 +178,20 @@ test('a long railway still reaches its survey after easing out of an ordinary ab
   expect(own.z.at(-1)).toBeCloseTo(7, 2)
   for (let i = 1; i < own.z.length; i++) expect(own.z[i] - own.z[i - 1]).toBeLessThan(0.23)
 })
+
+test('a second conflict far from a repaired joint keeps the measured road between them', () => {
+  const points = Array.from({ length: 151 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const earlier = Array.from({ length: 60 }, (_, i) => mercator(-74 + (i - 59) / 15000, 40))
+  const other = { ...JSON.parse(reading('earlier', earlier)), ways: [2] }
+  for (const p of other.line) p[2] = 9
+  const profiles = readLidar(reading('d', points) + '\n' + JSON.stringify(other))
+  const members = new Map([[1, member], [2, { ...member, id: '2' }]])
+  const prev = { ...context, chain: { ...way, ways: [2], points: earlier }, z: earlier.map(() => 10), pins: [], on: [] }
+  const own = { ...context, chain: { ...way, ways: [1], points }, z: points.map(() => 10), pins: [], on: [{ deck: prev, at: a }] }
+  const cross = { ...context, chain: { ...way, ways: [3], points: [mercator(-73.994, 39.999), mercator(-73.994, 40.001)] }, z: [4, 4], pins: [], on: [] }
+  pinLidar([prev, own, cross], ['earlier', 'd', 'under'], { profiles, members })
+  expect(own.z[0]).toBeCloseTo(10, 2)
+  expect(own.z[45]).toBeCloseTo(7, 2)
+  expect(own.z[90]).toBeCloseTo(10, 2)
+  expect(own.z.at(-1)).toBeCloseTo(7, 2)
+})
