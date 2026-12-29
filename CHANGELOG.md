@@ -12,7 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Heights measured on a bridge's nodes.** The table `bridge_node_heights` holds deck heights for nodes that have no `ele` in OSM: 123 from public lidar, on bridges in New York, Chicago, Philadelphia, Portland and Nashville (`config/bridge-node-heights/`). Decks stand on them as on `ele`, which comes first where OSM has it; a node moved in OSM loses its height. Run **Load Bridge Node Heights**, then rebuild the decks there; without it nothing changes.
+* **Heights measured on a bridge's nodes.** The table `bridge_node_heights` holds deck heights for nodes that have no `ele` in OSM: 122 from public lidar, on bridges in New York, Chicago, Philadelphia, Portland and Nashville (`config/bridge-node-heights/`). Decks stand on them as on `ele`, which comes first where OSM has it; a node moved in OSM loses its height. Run **Load Bridge Node Heights**, then rebuild the decks there; without it nothing changes.
 
 ### Fixed
 
