@@ -493,6 +493,9 @@ damaged file only turns the endpoint back to `501`; the reason is in the API log
 The file is as current as the extract it came from. Build it again after a
 refresh; monthly is enough for most uses.
 
+Parking lots and platforms mapped as multipolygon relations are only in a road
+file. An instance that reads its database serves those mapped as closed ways.
+
 **Building elsewhere.** The script needs Bun, `osmium-tool` and an extract, and no
 database, so a large region need not be built on the serving machine. Copy the
 result next to the live file under another name, check its `sha256sum`, then move

@@ -17,6 +17,8 @@ const WAY_KEYS = new Set([
   'placement', 'psv', 'public_transport', 'railway', 'ramp', 'ref', 'sac_scale', 'segregated', 'service', 'shoulder',
   'sidewalk', 'smoothness', 'step_count', 'surface', 'surface:colour', 'tracktype', 'traffic_calming', 'tunnel',
   'turn', 'usage', 'verge', 'width',
+  // Whose outline a ring of a relation is (rings.ts).
+  'relation', 'ring', 'ring:of',
 ])
 
 const WAY_PREFIXES = [
@@ -57,7 +59,9 @@ const PLATFORM_KEYS = new Set([
   ...WAY_KEYS, 'light_rail', 'network', 'shelter', 'subway', 'tactile_paving', 'train', 'tram', 'wheelchair',
 ])
 
-const isPlatform = (tags: RawTags) => tags?.railway === 'platform' || tags?.public_transport === 'platform'
+/** Also the outline of one that is a relation (rings.ts). */
+const isPlatform = (tags: RawTags) =>
+  tags?.railway === 'platform' || tags?.public_transport === 'platform' || tags?.['ring:of'] === 'platform'
 
 function wayKeys(tags: RawTags): ReadonlySet<string> {
   if (isPaintedArea(tags)) return PAINTED_KEYS
