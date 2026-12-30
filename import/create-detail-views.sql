@@ -1100,7 +1100,10 @@ SELECT ensure_stored_layer('sport_tracks', 'v2');
 --  - `kind` is `line` for a course, along its middle and the way it is driven,
 --    and `area` for tarmac mapped as a surface (`area=yes`, multipolygons).
 --    The import makes an area of every closed way, so a lap comes as its ring.
---  - `sport` is the first value of the tag.
+--    `tyres` is a mapped wall of tyres (`barrier=tyres`), which has nothing else.
+--  - `sport` is the first value of the tag, or `karting` where that is another one
+--    and the name says kart.
+--  - `pit` marks the lane past the pits, by its tag or a name that is just that.
 --  - `width` in metres is the tag, else what is usual for the sport. A kart
 --    track is wide or narrow by its length, all of its ways together, and no
 --    wider than its bends leave room for: two stretches side by side stay two.
@@ -1113,14 +1116,16 @@ WITH course AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, id,
          g.geom, ST_Transform(g.geom, 3857) as merc, cos(radians(ST_Y(centroid))) as k,
          CASE WHEN g.surface THEN 'area' ELSE 'line' END as kind,
-         NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') as sport,
+         CASE WHEN lower(tags->>'sport') ~ '(^|;)\s*karting\s*(;|$)' AND tags->>'name' ~* 'kart' THEN 'karting'
+              ELSE NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') END as sport,
          NULLIF(tags->>'surface', '') as surface,
          substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::float8 as tagged,
          -- A pit lane can double as a short circuit. Do not classify an
          -- alternating or multi-use stretch from a name fragment.
-         CASE WHEN COALESCE(tags->>'oneway','') <> 'alternating' AND COALESCE(name,'') NOT LIKE '%;%' AND
-             (tags->>'raceway' IN ('pit_lane','pit_entry','pit_exit') OR tags->>'service' = 'pit_lane'
-              OR lower(btrim(name)) ~ '(^| )pit (lane|entry|exit)$')
+         CASE WHEN COALESCE(tags->>'oneway','') <> 'alternating' AND COALESCE(name, tags->>'name', '') NOT LIKE '%;%' AND
+             (tags->>'raceway' IN ('pit_lane','pit_entry','pit_exit','pitlane','pit') OR tags->>'service' IN ('pit_lane','pitlane','pit')
+              OR lower(btrim(COALESCE(name, tags->>'name'))) ~ '(^| )pit (lane|entry|exit)$'
+              OR lower(btrim(COALESCE(name, tags->>'name'))) ~ '^pit ?(lane|road)$')
            THEN true END AS pit,
          COALESCE(tags->>'bridge', 'no') <> 'no' as bridge,
          COALESCE(substring(tags->>'layer' from '^\s*([+-]?[0-9]{1,2})\s*$')::smallint,
@@ -1172,6 +1177,7 @@ room AS MATERIALIZED (
 SELECT t.fid, t.id, t.geom, t.kind, t.sport, t.surface,
        round(CASE
          WHEN t.tagged BETWEEN 1.5 AND 40 THEN t.tagged
+         WHEN t.pit AND t.sport IS DISTINCT FROM 'karting' THEN 8
          WHEN t.sport = 'karting' THEN
            greatest(3, least(CASE WHEN s.len < 400 THEN 5 WHEN s.len < 800 THEN 6.5 ELSE 8 END, 0.8 * r.apart))
          WHEN t.sport IN ('rc_car', 'model_racing') THEN 3
@@ -1185,13 +1191,19 @@ FROM track t
 JOIN size s ON s.sport IS NOT DISTINCT FROM t.sport AND s.track = t.track
 LEFT JOIN room r ON r.track = t.track AND t.sport = 'karting'
 UNION ALL
-SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer, NULL
+SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer, pit
 FROM course WHERE kind = 'area'
+UNION ALL
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), id,
+       CASE WHEN geom_type = 'area' THEN ST_Boundary(geom) ELSE geom END, 'tyres',
+       NULL, NULL, NULL, false, 0::smallint, NULL
+FROM geo_places
+WHERE geom_type IN ('line', 'area') AND tags @> '{"barrier": "tyres"}'
 UNION ALL
 SELECT osm_id * 4, id, geom, 'start_finish', NULL, NULL, NULL, NULL, NULL, NULL
 FROM geo_places WHERE osm_type = 'N' AND geom_type = 'point'
   AND (tags @> '{"raceway":"start-finish"}' OR tags @> '{"raceway":"start_finish"}');
-SELECT ensure_stored_layer('raceways', 'v2');
+SELECT ensure_stored_layer('raceways', 'v3');
 
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.
