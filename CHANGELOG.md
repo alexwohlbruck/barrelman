@@ -16,6 +16,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
 
+* **Nets, goals and tables for more sports.** `sport_pitches` places `padel-net`, `badminton-net`, `handball-goal`, `hockey-goal`, `ice-hockey-goal` and `table-tennis` where a pitch's outline is that of one court or field; futsal gets handball's goals. A block of courts, or a wall for American handball, gets none. They show after the next refresh of the view; nothing else changes for these sports.
+
+### Fixed
+
+* **Tennis courts mapped as one block lie the right way round.** Courts were laid along the long side of the outline, so a row of four beside each other became two, turned by 90 degrees, with their nets. The layout now takes the number and direction that come nearest to a court's usual room. About 3 % of tennis outlines change. Blocks of seven and more courts, whatever the sport, no longer lose nets or hoops. For the higher prop limit on existing installations, recreate the `sport_pitches` materialized view from the updated SQL and refresh it. A refresh alone retains the old numbering.
+
 ## [0.10.104] - 2026-12-29
 
 ### Added
