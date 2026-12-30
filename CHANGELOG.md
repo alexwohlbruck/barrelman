@@ -12,15 +12,23 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Walls of tyres and pit lanes of racing circuits.** The `raceways` source also carries `barrier=tyres` as lines (`kind=tyres`), marks pit lanes with `pit` and gives them 8 m where no width is mapped, and takes a track mapped as `motor;karting` whose name says kart for a kart track. Run `scripts/refresh-view.sh raceways` once after upgrading, or let the next OSM Update do it.
-
 * **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
 
-* **Nets, goals and tables for more sports.** `sport_pitches` places `padel-net`, `badminton-net`, `handball-goal`, `hockey-goal`, `ice-hockey-goal` and `table-tennis` where a pitch's outline is that of one court or field; futsal gets handball's goals. A block of courts, or a wall for American handball, gets none. They show after the next refresh of the view; nothing else changes for these sports.
+## [0.10.106] - 2026-12-30
+
+### Added
+
+* **Nets, goals and tables.** Single pitches now place padel and badminton nets, handball and futsal goals, field and ice hockey goals, and table tennis tables.
 
 ### Fixed
 
-* **Tennis courts mapped as one block lie the right way round.** Courts were laid along the long side of the outline, so a row of four beside each other became two, turned by 90 degrees, with their nets. The layout now takes the number and direction that come nearest to a court's usual room. About 3 % of tennis outlines change. Blocks of seven and more courts, whatever the sport, no longer lose nets or hoops. For the higher prop limit on existing installations, recreate the `sport_pitches` materialized view from the updated SQL and refresh it. A refresh alone retains the old numbering.
+* **Tennis blocks.** Courts follow the orientation and count that best fit the mapped outline. Large blocks no longer lose nets or hoops to the old numbering limit. Existing installations need to recreate the `sport_pitches` materialized view and its indexes from the new SQL for that fix. Refreshing the old view only updates placement.
+
+## [0.10.105] - 2026-12-30
+
+### Added
+
+* **Tyre walls and pit lanes.** The `raceways` layer now includes mapped tyre barriers as `kind=tyres`. Renderers should draw only `kind=line` and `kind=area` as track. Dedicated pit lanes default to 8 m where no width is mapped. Named kart tracks tagged for multiple sports use karting widths. Startup refreshes the stored layer to v3.
 
 ## [0.10.104] - 2026-12-29
 
