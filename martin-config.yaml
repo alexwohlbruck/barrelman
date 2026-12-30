@@ -677,7 +677,7 @@ postgres:
       buffer: 0
       clip_geom: true
 
-    # Hydrants, post boxes, flagpoles and bike docks, from `street_objects` (see
+    # Hydrants, post boxes, flagpoles, bike docks, bus shelters, sign gantries and bleachers, from `street_objects` (see
     # import/create-detail-views.sql).
     street_objects:
       schema: public
@@ -694,6 +694,10 @@ postgres:
         direction: direction
         height: height
         capacity: capacity
+        width: width
+        depth: depth
+        colour: colour
+        cap: cap
       buffer: 0
       clip_geom: true
 
@@ -778,7 +782,7 @@ postgres:
       buffer: 64
       clip_geom: true
 
-    # Running tracks, from `sport_tracks` (see import/create-detail-views.sql).
+    # Sports courses, from `sport_tracks` (see import/create-detail-views.sql).
     sport_tracks:
       schema: public
       table: sport_tracks
@@ -792,6 +796,14 @@ postgres:
         kind: kind
         lanes: lanes
         scale: scale
+        name: name
+        sport: sport
+        surface: surface
+        width: width
+        obstacle: obstacle
+        mtb_scale: mtb_scale
+        imba: imba
+        oneway: oneway
       buffer: 64
       clip_geom: true
 
@@ -1030,6 +1042,22 @@ postgres:
       properties:
         kind: kind
         direction: direction
+        outline: outline
+        part: part
+        tier: tier
+        fountain: fountain
+        lit: lit
+        height: height
+        material: material
+        colour: colour
+        form: form
+        backrest: backrest
+        armrest: armrest
+        covered: covered
+        seats: seats
+        lights: lights
+        capacity: capacity
+        room: room
       buffer: 64
       clip_geom: true
 

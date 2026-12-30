@@ -14,6 +14,38 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Walls of tyres and pit lanes of racing circuits.** The `raceways` source also carries `barrier=tyres` as lines (`kind=tyres`), marks pit lanes with `pit` and gives them 8 m where no width is mapped, and takes a track mapped as `motor;karting` whose name says kart for a kart track. Run `scripts/refresh-view.sh raceways` once after upgrading, or let the next OSM Update do it.
 
+* **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
+
+## [0.10.104] - 2026-12-29
+
+### Added
+
+* **Outdoor courses and trails.** Rebuild `sport_tracks` once to include mapped equestrian and cycling tracks, mountain bike trails with their original grading systems, and skatepark obstacles. The running track kinds remain unchanged. Rebuild `raceways` to include mapped start/finish points and flag dedicated pit lanes.
+
+## [0.10.103] - 2026-12-29
+
+### Added
+
+* **How many bikes a rack holds.** `street_furniture` tiles give `capacity` for bike parking, and `form` also says `stands` and `wide_stands`. Bike lockers and sheds, left out so far, are served as the new `kind`s `bicycle_lockers` and `bicycle_shed`, so nothing changes for a client that draws a rack for `bicycle_parking`. `room` is how far a row of them may reach before a wall, and racks on a wall have their back to it. The layer is built anew once.
+
+## [0.10.102] - 2026-12-27
+
+### Added
+
+* **What street furniture looks like.** `street_furniture` tiles say more of a bench, bin, lamp, bollard or bike rack where OpenStreetMap does: `material`, `colour`, `form`, `backrest`, `armrest`, `covered`, `seats`, `lights` and `height`. `street_objects` gains `colour`, and `cap` for the top of a hydrant. Colours come as `#rrggbb` and materials from a short list. `kind` and `direction` are unchanged, and the new fields are empty until each layer's next rebuild.
+
+## [0.10.101] - 2026-12-27
+
+### Added
+
+* **Fountains with their outline.** Fountains mapped as an area were not served; `street_furniture` now has them as `kind` `fountain_basin`, a point that carries the outline. All fountains carry their tags `fountain`, `lit`, `height` and `material`. No other object changes. Run **Map Detail Indexes** once, then rebuild `street_furniture`.
+* **Bus shelters, sign gantries and bleachers.** The tile source `street_objects` has a new `kind`, `bus_shelter`, for shelters mapped by themselves and for bus stops tagged `shelter=yes`, turned to the nearest road. Another new `kind`, `gantry`, has the sign gantries over roads with their `width`, facing the traffic, and `bleachers` has those beside a pitch or track with `width` and `depth`, facing it. Nothing else in the layer changes. Run **Map Detail Indexes** once, then rebuild `street_objects`.
+* **Bridge decks that a rebuild leaves alone.** Where stored heights are known to be better than what the rules make, `UPDATE bridge_decks SET kept = true WHERE id = ANY(...)` marks the rows. Build Bridge Decks and Update Bridge Decks keep a marked row while its ways, their layer and their line are the same in OSM and give it no height; else they replace it, unmarked.
+
+### Fixed
+
+* **A long bridge is one deck from whichever area it is built.** Decks are built area by area, and a road was followed past an area's edge only from an end that stood alone. Where a ramp joined it just outside, the area built the near stretch as a deck of its own, beside the whole one of the next area: the Pulaski Skyway in New Jersey was served twice, 25 m apart in height. Every way at every joint of a deck that reaches into the area is read now.
+
 ## [0.10.100] - 2026-12-27
 
 ### Added
