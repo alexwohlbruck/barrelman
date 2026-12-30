@@ -30,3 +30,27 @@ test('a graph without bridges asks nothing', async () => {
   const never = async () => { throw new Error('asked') }
   expect(await edgeStructures([], { tags: never, decks: never, tunnels: never })).toEqual([])
 })
+
+test('slow decks and tunnels share a deadline and keep their mapped extents without a height', async () => {
+  const edges = [
+    { edge: 3, way: 10, tags: { bridge: 'yes', layer: '2' }, coords: [at(0), at(100)] },
+    { edge: 5, way: 11, tags: { tunnel: 'yes', layer: '-1' }, coords: [at(100), at(200)] },
+  ]
+  let decks = 0, tunnels = 0
+  const source = {
+    tags: async () => new Map(),
+    decks: (ids: number[]) => { decks++; expect(ids).toEqual([10]); return new Promise<never>(() => {}) },
+    tunnels: () => { tunnels++; return new Promise<never>(() => {}) },
+  }
+  const expected = [
+    { edge: 3, kind: 'bridge', layer: 2, ways: [10], startDistance: 0, endDistance: 100 },
+    { edge: 5, kind: 'tunnel', layer: -1, ways: [11], startDistance: 0, endDistance: 100 },
+  ]
+  expect(await edgeStructures(edges, source, 0)).toEqual(expected)
+  expect([decks, tunnels]).toEqual([0, 0])
+  expect(await edgeStructures(edges, source, 100)).toEqual(expected)
+  expect(await edgeStructures(edges, source, 40)).toEqual(expected)
+  expect([decks, tunnels]).toEqual([1, 1])
+  const failed = async () => { throw new Error('height store unavailable') }
+  expect(await edgeStructures(edges, { ...source, decks: failed, tunnels: failed })).toEqual(expected)
+}, 1000)
