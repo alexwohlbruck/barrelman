@@ -135,6 +135,13 @@ const features: Feature[] = [
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
 
+  ring(-71.6, 42.42, 0.001, { leisure: 'track', sport: 'cycling', surface: 'wood', width: '7.5 m' }),
+  line(-71.7, 42.43, { highway: 'path', 'mtb:scale': '2+', 'mtb:scale:imba': '3', oneway: '-1', width: 'narrow' }, 'Rocky'),
+  line(-71.8, 42.44, { highway: 'path', 'mtb:scale': '1', bicycle: 'no' }),
+  line(-71.9, 42.45, { highway: 'cycleway', bicycle: 'yes' }),
+  line(-72.0, 42.46, { 'skatepark:feature': 'rail', surface: 'metal' }),
+  area(-72.1, 42.47, 0.001, { sport: 'skateboard', man_made: 'bowl', surface: 'concrete' }),
+
   // Racing circuits on the equator, where 0.00001 is 1.1 m: a kart track whose
   // two straights lie 5.6 m apart, one with room, closed by a bridge, and others.
   path('20 0, 20.0006 0, 20.0006 0.00005, 20 0.00005', { highway: 'raceway', sport: 'karting', name: 'tight' }),
@@ -145,6 +152,12 @@ const features: Feature[] = [
   path('24 0, 24.01 0', { highway: 'raceway', sport: 'motor', name: 'tagged', width: '15.5 m', layer: '-1', oneway: '-1' }),
   path('25 0, 25.01 0', { highway: 'raceway', name: 'below', tunnel: 'yes' }),
   area(26, 0, 0.001, { highway: 'raceway', name: 'tarmac', area: 'yes' }),
+
+  point(24, 0, { raceway: 'start-finish' }),
+  line(27, 0, { highway: 'raceway' }, 'Pit Lane'),
+  line(28, 0, { highway: 'raceway' }, 'Pit Lane;1/4 Mile track'),
+  line(29, 0, { highway: 'raceway', oneway: 'alternating' }, 'Pit Lane'),
+  line(30, 0, { highway: 'raceway', raceway: 'pit_entry' }),
 
   point(-73.95, 40.7, { amenity: 'bench' }),
   point(2.3, 48.87, { highway: 'street_lamp', direction: '90' }),
@@ -369,9 +382,22 @@ run('stored tile layers', () => {
     })
   }
 
+  test('sport tracks preserve the mapped surface, trail direction and grading system', async () => {
+    const rows = await sql`SELECT kind, sport, name, width, obstacle, surface, imba, mtb_scale, oneway,
+      GeometryType(geom) AS shape, ST_NRings(geom) AS rings FROM sport_tracks_live`
+    expect(rows.filter(r => ['line', 'surface', 'oval'].includes(r.kind))).toHaveLength(4)
+    expect(rows.filter(r => r.kind === 'mtb')).toMatchObject([
+      { name: 'Rocky', width: null, imba: '3', mtb_scale: '2+', oneway: -1, shape: 'LINESTRING' },
+    ])
+    expect(rows.find(r => r.sport === 'horse_racing')).toMatchObject({ kind: 'course', shape: 'LINESTRING' })
+    expect(rows.find(r => r.sport === 'cycling')).toMatchObject({ kind: 'course_area', rings: 2, width: 7.5 })
+    expect(rows.find(r => r.obstacle === 'rail')).toMatchObject({ kind: 'skate_feature', shape: 'LINESTRING' })
+    expect(rows.find(r => r.obstacle === 'bowl')).toMatchObject({ kind: 'skate_feature', shape: 'POLYGON' })
+  })
+
   test('racing circuits are as wide as their sport and their room', async () => {
     const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, ST_AsText(l.geom) AS wkt
-      FROM raceways_live l JOIN geo_places p USING (id)`
+      FROM raceways_live l JOIN geo_places p USING (id) WHERE p.tags ? 'name'`
     const all = Object.fromEntries(rows.map(r => [r.name, r]))
     expect(Object.keys(all).sort()).toEqual(['long', 'motor', 'over', 'short', 'tagged', 'tarmac', 'tight'])
     expect(all.tight).toMatchObject({ kind: 'line', sport: 'karting', width: 4.5, bridge: false, layer: 0 })
@@ -383,6 +409,13 @@ run('stored tile layers', () => {
     expect(all.motor).toMatchObject({ sport: 'motor', width: 11 })
     expect(all.tagged).toMatchObject({ width: 15.5, layer: -1, wkt: 'LINESTRING(24.01 0,24 0)' })
     expect(all.tarmac).toMatchObject({ kind: 'area', width: null })
+  })
+
+  test('raceways carry marked starts and dedicated pit lanes only', async () => {
+    const rows = await sql`SELECT kind, pit, ST_X(ST_StartPoint(geom)) AS x, GeometryType(geom) AS shape FROM raceways_live`
+    expect(rows.find(r => r.kind === 'start_finish')).toMatchObject({ shape: 'POINT', pit: null })
+    expect(rows.filter(r => r.pit).map(r => r.x).sort()).toEqual([27, 30])
+    for (const x of [28, 29]) expect(rows.find(r => r.x === x)).toMatchObject({ kind: 'line', pit: null })
   })
 
   test('airfields are laid out from their thresholds', async () => {
@@ -400,7 +433,9 @@ run('stored tile layers', () => {
     expect(of('displaced')).toMatchObject([{ width: 46, wkt: 'LINESTRING(-73.78 40.598,-73.78 40.6)' }])
     expect(of('stopway')).toHaveLength(1)
 
-    const area = of('runway', '18/36')[0]
+    // Two fixtures share this ref. Adding courses changes generated ids
+    // and may put the 45 m crossing runway first in an unordered query.
+    const area = of('runway', '18/36').find(r => r.wkt.includes('-79.6 '))!
     expect(area.width).toBeGreaterThan(38)
     expect(area.width).toBeLessThan(42)
     expect([of('runway', '09/27')[0].a_ref, of('runway', '09/27')[0].b_ref].sort()).toEqual(['09', '27'])
