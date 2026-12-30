@@ -2,14 +2,14 @@
  * Which raw OSM tags an `osm_roads` tile carries.
  *
  * The tile is for drawing the street itself (carriageway, lanes, kerbs, paint)
- * and the paths, rails, platforms and piers beside it,
+ * the paths, rails, platforms and piers beside it, and the runways it crosses,
  * so tags that say nothing about its shape are left out: names in other
  * languages, TIGER and import bookkeeping, addresses. Values are never changed.
  * Adding a key is not a format change; a reader looks keys up by name.
  */
 
 const WAY_KEYS = new Set([
-  'access', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
+  'access', 'aeroway', 'amenity', 'area', 'area:highway', 'barrier', 'bicycle', 'bridge', 'bridge:structure', 'bus', 'bus_bay',
   'busway', 'capacity', 'change', 'covered', 'crossing', 'cutting', 'cycleway', 'direction', 'divider', 'electrified',
   'embankment', 'embedded_rails', 'est_width', 'foot', 'footway', 'gauge', 'handrail', 'height', 'highway', 'incline',
   'indoor', 'junction', 'kerb', 'lane_markings', 'lanes', 'layer', 'level', 'location', 'man_made', 'maxspeed',
@@ -17,6 +17,8 @@ const WAY_KEYS = new Set([
   'placement', 'psv', 'public_transport', 'railway', 'ramp', 'ref', 'sac_scale', 'segregated', 'service', 'shoulder',
   'sidewalk', 'smoothness', 'step_count', 'surface', 'surface:colour', 'tracktype', 'traffic_calming', 'tunnel',
   'turn', 'usage', 'verge', 'width',
+  // Whose outline a ring of a relation is (rings.ts).
+  'relation', 'ring', 'ring:of',
 ])
 
 const WAY_PREFIXES = [
@@ -45,8 +47,29 @@ function kept(tags: RawTags, keys: ReadonlySet<string>, prefixes: readonly strin
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
+/** Whether an outline is a hatched area painted on the road. */
+export const isPaintedArea = (tags: RawTags) =>
+  tags?.road_marking === 'restriction' || tags?.traffic_calming === 'painted_island'
+
+/** How a painted area looks. Only painted areas carry these; a path's `colour` says nothing about the street. */
+const PAINTED_KEYS = new Set([...WAY_KEYS, 'colour', 'pattern', 'road_marking', 'stroke'])
+
+/** What stops at a platform, whose it is, and what stands on it. On a road these say nothing about the street. */
+const PLATFORM_KEYS = new Set([
+  ...WAY_KEYS, 'light_rail', 'network', 'shelter', 'subway', 'tactile_paving', 'train', 'tram', 'wheelchair',
+])
+
+/** Also the outline of one that is a relation (rings.ts). */
+const isPlatform = (tags: RawTags) =>
+  tags?.railway === 'platform' || tags?.public_transport === 'platform' || tags?.['ring:of'] === 'platform'
+
+function wayKeys(tags: RawTags): ReadonlySet<string> {
+  if (isPaintedArea(tags)) return PAINTED_KEYS
+  return isPlatform(tags) ? PLATFORM_KEYS : WAY_KEYS
+}
+
 /** The tags of a way that shape a street, sorted by key. */
-export const roadWayTags = (tags: RawTags) => kept(tags, WAY_KEYS, WAY_PREFIXES)
+export const roadWayTags = (tags: RawTags) => kept(tags, wayKeys(tags), WAY_PREFIXES)
 
 /** The tags of a node that mark something on a road (signals, crossings, signs, kerbs), sorted by key. */
 export function roadNodeTags(tags: RawTags): [string, string][] {

@@ -65,6 +65,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_furniture_centroid_idx
          OR tags->>'barrier' = 'bollard'
          OR tags->>'advertising' = 'billboard');
 
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_fountain_areas_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type = 'area' AND tags->>'amenity' = 'fountain';
+
 -- The ways street_furniture turns each object to face. Its nearest-neighbour
 -- search otherwise walks the full geom index past every building and landuse
 -- polygon around a bench before it reaches a road.
@@ -93,6 +97,48 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_object_areas_geom_idx
                OR tags->>'landuse' = 'flowerbed'
                OR tags->>'natural' IN ('scrub', 'shrubbery')))
          OR (geom_type = 'point' AND tags->>'natural' = 'shrub'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_play_seating_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type IN ('point', 'line', 'area')
+  AND (tags->>'leisure' IN ('playground', 'outdoor_seating') OR tags ? 'playground' OR tags ? 'outdoor_seating');
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_wind_turbines_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type IN ('point', 'area')
+  AND ((tags->>'power' = 'generator' AND tags->>'generator:source' = 'wind')
+       OR tags->>'man_made' IN ('windmill', 'windpump'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_street_objects_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type = 'point'
+  AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
+       OR tags->>'man_made' = 'flagpole');
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_bleachers_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type = 'area' AND tags->>'leisure' = 'bleachers';
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_gantries_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type = 'line' AND tags->>'man_made' = 'gantry';
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_bus_shelters_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type IN ('point', 'area')
+  AND ((tags->>'highway' = 'bus_stop' AND tags->>'shelter' = 'yes')
+       OR (tags->>'amenity' = 'shelter' AND tags->>'shelter_type' = 'public_transport'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_tall_structures_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type IN ('point', 'area')
+  AND (tags->>'man_made' IN ('mast', 'chimney', 'water_tower', 'communications_tower')
+       OR (tags->>'man_made' = 'tower' AND tags->>'tower:type' = 'communication'));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_substations_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type IN ('point', 'line', 'area')
+  AND tags->>'power' IN ('substation', 'transformer', 'portal', 'switch', 'compensator');
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_golf_geom_idx
   ON geo_places USING gist (geom)
@@ -132,6 +178,11 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_track_oval_idx
   ON geo_places USING gist (ST_Boundary(ST_ForcePolygonCCW(geom)))
   WHERE geom_type = 'area' AND tags->>'leisure' = 'track'
     AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom);
+
+-- airfields: a few hundred thousand shapes, read whole at a refresh.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_airfield_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE tags->>'aeroway' IN ('runway', 'taxiway', 'taxilane', 'apron', 'helipad', 'stopway', 'holding_position', 'parking_position');
 
 -- indoor_features (create-indoor-views.sql) starts from these: a few hundred
 -- thousand shapes of tens of millions, so its refresh is not a full scan.

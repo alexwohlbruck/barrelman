@@ -14,6 +14,123 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` and `/route/graph` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
+* **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
+
+## [0.10.104] - 2026-12-29
+
+### Added
+
+* **Outdoor courses and trails.** Rebuild `sport_tracks` once to include mapped equestrian and cycling tracks, mountain bike trails with their original grading systems, and skatepark obstacles. The running track kinds remain unchanged. Rebuild `raceways` to include mapped start/finish points and flag dedicated pit lanes.
+
+## [0.10.103] - 2026-12-29
+
+### Added
+
+* **How many bikes a rack holds.** `street_furniture` tiles give `capacity` for bike parking, and `form` also says `stands` and `wide_stands`. Bike lockers and sheds, left out so far, are served as the new `kind`s `bicycle_lockers` and `bicycle_shed`, so nothing changes for a client that draws a rack for `bicycle_parking`. `room` is how far a row of them may reach before a wall, and racks on a wall have their back to it. The layer is built anew once.
+
+## [0.10.102] - 2026-12-27
+
+### Added
+
+* **What street furniture looks like.** `street_furniture` tiles say more of a bench, bin, lamp, bollard or bike rack where OpenStreetMap does: `material`, `colour`, `form`, `backrest`, `armrest`, `covered`, `seats`, `lights` and `height`. `street_objects` gains `colour`, and `cap` for the top of a hydrant. Colours come as `#rrggbb` and materials from a short list. `kind` and `direction` are unchanged, and the new fields are empty until each layer's next rebuild.
+
+## [0.10.101] - 2026-12-27
+
+### Added
+
+* **Fountains with their outline.** Fountains mapped as an area were not served; `street_furniture` now has them as `kind` `fountain_basin`, a point that carries the outline. All fountains carry their tags `fountain`, `lit`, `height` and `material`. No other object changes. Run **Map Detail Indexes** once, then rebuild `street_furniture`.
+* **Bus shelters, sign gantries and bleachers.** The tile source `street_objects` has a new `kind`, `bus_shelter`, for shelters mapped by themselves and for bus stops tagged `shelter=yes`, turned to the nearest road. Another new `kind`, `gantry`, has the sign gantries over roads with their `width`, facing the traffic, and `bleachers` has those beside a pitch or track with `width` and `depth`, facing it. Nothing else in the layer changes. Run **Map Detail Indexes** once, then rebuild `street_objects`.
+* **Bridge decks that a rebuild leaves alone.** Where stored heights are known to be better than what the rules make, `UPDATE bridge_decks SET kept = true WHERE id = ANY(...)` marks the rows. Build Bridge Decks and Update Bridge Decks keep a marked row while its ways, their layer and their line are the same in OSM and give it no height; else they replace it, unmarked.
+
+### Fixed
+
+* **A long bridge is one deck from whichever area it is built.** Decks are built area by area, and a road was followed past an area's edge only from an end that stood alone. Where a ramp joined it just outside, the area built the near stretch as a deck of its own, beside the whole one of the next area: the Pulaski Skyway in New Jersey was served twice, 25 m apart in height. Every way at every joint of a deck that reaches into the area is read now.
+
+## [0.10.100] - 2026-12-27
+
+### Added
+
+* **Racing circuits.** A new `raceways` detail source, in the `detail` bundle: `highway=raceway` from kart tracks to speedways, with sport, surface, bridge, layer and a width in metres, from the tag or from what is usual for the sport and fits between the bends. Built like the other stored layers, on the first refresh after the upgrade.
+
+### Fixed
+
+* **A long viaduct comes down again past the high span over a canal.** A deck over any open water ran straight from its highest point to its ends. In New Orleans 100 m of the Harvey Canal, which ships need 29 m of room over, held kilometres of the Westbank Expressway up to 17 m too high, with the ramps beside it. Now only a deck with more than 2 % of its length over open water runs so; the others follow their ground.
+* **A station's passage no longer lifts the railway.** A passage between flights of steps stands on their guess, 6 m for each of their layers, and the line over it was bent up to clear that: by 16 m at Adams/Wabash in Chicago's Loop, and 8 m on Van Buren Street. A railway now keeps its height over a walkway that other walkways alone carry. Where the steps on both sides of a passage are mapped above the track, it runs over the track, whatever its own `layer` says. And a walkway comes down from its layers' height to what it must clear, where nobody could climb that high.
+* **The Golden Gate Bridge runs through its north anchorage.** 108 m of its roadways and sidewalks there are mapped without a `bridge`, and dropped to the ground. A piece between two bridges of the same road, up to 300 m long, is now the bridge's where the map marks it so: on the layer of both, and with a `bridge:structure` or within a bridge's outline. Between two surveyed places up to 150 m apart a deck runs straight from one to the other.
+* **A railway's bridge ends at the railway's height.** An end put on the street under the track, too low for a train to climb from, now stands level with the other end, and with the next track of its bridge. Not on trams, funiculars, rack railways and others that climb steeper than a train, nor on a street with a former railway in it. Elevated lines tagged `layer=2` that meet no track of a lower layer stand one level over the street, not two: the junctions of Chicago's Loop were 5 m too high.
+* **A bridge mapped in pieces no longer comes down to the river between them.** Bridges that open are often mapped as their spans, with 13 to 25 m of road over the piers left without a `bridge`. Each span landed there, on what the terrain has: the Eisenhower Expressway, 18th Street, Halsted Street and Ohio Street in Chicago lay up to 12 m too low. Such a piece now belongs to its bridge, unless the terrain has a bank or an island for it.
+* **Streets and plazas on a structure the terrain keeps as ground stay on it.** Where such a deck crossed a road or path below, the terrain was taken for that road's ground and the deck was lifted 4 to 7 m over itself, with every deck that rests on it: North Columbus Drive and Cityfront Plaza in Chicago. Terrain that runs level along a deck across a road that lies well below on both sides is now read as the deck. A bridge's end is also no longer put on the terrain of a street over it, where its own street goes on underground.
+* **The road between two bridges comes up to the second as it comes down from the first.** Where the terrain has lost the bank before the next bridge, the road dropped into the gap there, by up to 6 m, if the bridges are over 90 m apart. A road could also rise off its bank, the farther the higher, where its bridge was found to land a little under the ground; it stays on the bank. And where the terrain is low only right at a bridge's end, for up to 24 m, the road has a short row of heights that carries it from the deck onto its bank.
+* **A surveyed ramp keeps its survey to its very end where the terrain has lost the bank there.** The last 12 m before an end on the ground were left to the terrain, and where that lay metres too low the ramp fell to it. The survey now holds there when, carried on at its own slope, it comes down to the terrain within 60 m past the end; the road runs on down from it. A surveyed ramp is also no longer pulled level with one it runs beside.
+* **Bridges no longer end on the water where the terrain has lost their abutments.** Bare-earth terrain can lose the ground at a bridge's end with the bridge, down to the river or a shelf of its bank, and the deck came down to that, metres under the street and under the bridge beside it. The end now lands on the street past the bank, where the deck's other end or a deck beside it stands at about that height. The change reaches existing decks as they are rebuilt.
+
+## [0.10.99] - 2026-12-26
+
+### Added
+
+* **Bridge heights from the National Bridge Inventory.** Where OSM has no height for a US road bridge over navigable water, its deck now stands at the clearance the federal inventory records for it (3,850 bridges, in `config/bridge-clearances/`), rather than at a guess by the width of the water. Heights in OSM and surveyed heights still come first. The change reaches existing decks as they are rebuilt.
+* Raw road tiles (`osm_roads`) carry the hatched areas painted on roads: `road_marking=restriction` and `traffic_calming=painted_island`, with their `pattern`, `colour` and `stroke`.
+* **Airfields.** A new `airfields` detail source, in the `detail` bundle: runways, taxiways, aprons and helipads with their surface and width, whole runways with both thresholds and the numbers painted there, which others cross it and which of them gives way, displaced thresholds, blast pads, stands, and holding positions turned across their taxiway. The basemap has only a class and a ref for these
+* **Runways in raw road tiles.** `osm_roads` also carries `aeroway=runway` ways near a tile, with their surface and width, so a renderer can leave a runway free of the service roads that cross it. The format is unchanged. An instance that serves these tiles from a file has them after the file is built again.
+* **Landmarks that go below the ground.** Landmark tiles carry `opening`, the outline of the ground a client may leave out, and `below`, the model to draw while it does. Only landmarks whose dataset gives them have either, and a client that keeps its ground closed can ignore both.
+
+### Fixed
+
+* **Road files hold painted areas, and several extracts keep all their positions.** `build-osm-roads.ts` left the hatched areas out before it looked at them. With `--index sparse_file_array,<path>` and several `--pbf`, it now clears the store between extracts; what the one before left in it lost positions.
+* **Benches turn their back to what is behind them.** `street_furniture` turned every bench without a mapped `direction` to its nearest path. One right in front of a building, wall, fence, lawn or garden now faces away from that, and one beside water or a playground faces it. Benches standing on the same path face the same side of it. Of 1,544 benches with a mapped direction in New York, Charlotte and San Francisco, with that direction hidden, 74% come out within 30 degrees of it (66% before). A mapped `direction` still wins.
+* Benches mapped as lines or areas are in `street_furniture`, at their middle and facing across their length.
+* `street_furniture` is a stored layer: a changed definition serves the old rows until the new ones are built, where before the layer went empty. The API does not replace an existing materialized view by itself; run `scripts/refresh-view.sh street_furniture` once, or let the next OSM Update do it.
+* Closed `highway` ways that are a square (`place`), a station platform, an `area:highway` or an `aeroway` stay areas in the import and in "Backfill Highway Loops", without needing `area=yes`.
+* **One failed download no longer ends a landmark import.** A single HTTP 503 from the host among thousands of files stopped the import and left the old release in place. Each file is now tried up to 6 times with growing pauses, or after the wait the server asks for in `Retry-After`, up to two minutes. Dropped connections and timeouts are tried again as well; a refusal such as a 404 is not.
+
+## [0.10.98] - 2026-12-26
+
+### Added
+
+* **Wind turbines.** A new tile source `wind_turbines` (zooms 10 to 14) carries wind turbines, windmills and wind pumps as points, with their height, hub height, rotor diameter and output where those are mapped. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
+* **Masts, chimneys and water towers.** A new tile source `tall_structures` (zooms 10 to 14) carries those that are not mapped as buildings as points, with height, width and construction where they are mapped.
+* **Electrical substations.** A new tile source `substations` (zooms 13 to 15) carries substations in the open as whole outlines with their type, voltage and barrier, the transformers, portals and switches mapped inside them, and the point where a service road reaches the outline. No existing layer changes. Run **Map Detail Indexes** once after updating.
+* **Hydrants, post boxes, flagpoles and bike docks.** A new tile source `street_objects` (zooms 15 and 16) carries them as points, post boxes and docks turned to the road.
+* **Playgrounds and outdoor seating.** A new tile source `play_seating` (zooms 14 to 16) carries playground and seating outlines, each mapped piece of play equipment, and the cafés and restaurants that say they have outdoor seating. No existing layer changes. Run **Map Detail Indexes** once after upgrading; the layer fills itself in the background.
+
+### Fixed
+
+* **Bridges over lakes and quiet rivers stand low again.** Release 0.10.97 left room for ships beneath any road bridge over water wider than 100 m whose height nothing records. That put the Harvard Bridge in Boston 20 m over the Charles, where it stands about 6 m. The room is now left only where OpenStreetMap says ships pass beneath: a waterway tagged `ship=yes` or `designated`, a `waterway=fairway`, or a channel or route among its seamarks. A `maxheight` on a bridge's outline rules it out. Recorded clearances and `ele` on a bridge's nodes set the height as before. Decks already built keep their height until they are built again.
+* **A ramp no longer starts high in the air beside a hill.** A deck may start from an embankment the terrain has lost, now of at most 12 m. A road that crosses a hill in OpenStreetMap, because the cut for it is still to be dug, had lifted a ramp's end in Asheville 20 m off the ground.
+
+## [0.10.97] - 2026-12-26
+
+### Fixed
+
+* **Bridges nobody has surveyed stand nearer their real height.** The rules, checked against lidar:
+  * Where the terrain has lost the walled fill of an approach together with its bridge, the deck starts from that fill: at the road's level past the step in the ground, or as high as it must to clear the road or track it crosses, unless the bank still stands over one close by. It no longer climbs from the bottom of the hole.
+  * A survey close to a deck's end counts for more than what the terrain has beyond it. A short link that lies on a raised deck rises with it, and a deck is not raised where a short road bridge joins it to low ground.
+  * A way mapped as a road's sidewalk ends level with that road's deck where the terrain at its own end lies over 2 m lower. It no longer comes down into the river its bridge crosses.
+  * A long viaduct that would stand more than 6 m too high on a straight line between its ends comes down over the ground it crosses, as real ones do, unless it is over open water. A bend is no sharper than a road's, and it does not rise and fall more often than decks of its length do.
+  * Over water wider than 100 m with no recorded height, a road stands higher, by up to 20 m, as ships need, unless one of its spans opens for them. Tidal rivers mapped only by their coast count as water.
+* **The road between a bridge and the ground runs evenly.** Where the terrain has lost the approach together with the bridge, the deck ended metres over a hole, and a map drew the road down into it and up again. The road on from such a deck now has heights of its own, for up to 150 m, to where the ground is the road's again. `/tiles/osm_roads` sends them as kind `3`, a road on the ground whose height is not the terrain's; readers pass over kinds they do not know. They appear once a bridge's deck is built again.
+
+## [0.10.96] - 2026-12-26
+
+### Added
+
+* **Whole buildings.** The tile source `buildings_3d_whole` serves the buildings of `buildings_3d` with their whole outline in every tile they reach into, so a client can stand a building that a tile edge cuts at one height. It reads the same table, so nothing is rebuilt. To serve it, add its entry to your `martin-config.yaml` and restart Martin.
+
+### Changed
+
+* "Update Bridge Decks" takes the newest changes first. It took the oldest, so behind a backlog a bridge changed in OpenStreetMap, or given a height with `ele`, kept its old deck for weeks; now it shows after the next night's update. Older entries whose cells are rebuilt anyway are cleared along with it, so a backlog shrinks without more work. Cells per run stay as they are.
+
+### Fixed
+
+* **`ele` on a bridge's nodes holds past its survey.** A way with a surveyed height lost every `ele` tagged on it, also where the survey does not reach, such as at an end that meets the ground. Two decks of the Williamsburg Bridge would have come down 6 m there.
+* **A bridge's surveyed height runs out along the ramps and viaducts joined to it.** They keep the heights they have without the survey, and its correction fades along them, at most 10% steep. Before, a survey made walls of short ramps, pulled long viaducts straight, and let a deck drop to the terrain within a few metres of its end. Where a survey stands high over the road a deck ends at, the deck now leaves it and comes down to that road by itself, at most 10% steep; a railway bridge keeps its survey to its end. Where the terrain is at the surveyed height within 60 m past the end, as on a hillside, the survey is kept and the end is no longer `grounded`. No deck gets a sharp bend from a survey: it leaves the last surveyed point in a curve, and where the points of a survey disagree it runs between them.
+* A road or track without a bridge tag between two bridges, up to 200 m long, is part of the deck where a landmark's survey names it. Before, the bridges at either end of it each came down to the ground there, up to 7 m below the survey.
+
+## [0.10.95] - 2026-12-25
+
+### Fixed
+
+* `POST /match` no longer takes the long way round in a plaza. A recorded point a few metres off could snap to a neighbouring path with no link to the right one, and the route went there and back: a 376 m walk beside the Brooklyn Bridge came back as 1,468 m, now 385 m. Such a stretch is routed again without the points to blame, and the shorter route is taken if it follows the trace no worse.
 
 ## [0.10.94] - 2026-12-25
 
@@ -24,7 +141,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 ### Fixed
 
 * `POST /match` on foot or by bike also routes across spaces that 26 to 100 paths cross, such as the one at Grand Central, instead of matching in them. A 160 m walk there kept the matcher busy past its ten seconds and answered only after that; it now takes under half a second and gives the same route.
-* `POST /match` no longer takes the long way round in a plaza. A recorded point a few metres off could snap to a neighbouring path with no link to the right one, and the route went there and back: a 376 m walk beside the Brooklyn Bridge came back as 1,468 m, now 385 m. Such a stretch is routed again without the points to blame, and the shorter route is taken if it follows the trace no worse.
 
 ## [0.10.93] - 2026-12-25
 
