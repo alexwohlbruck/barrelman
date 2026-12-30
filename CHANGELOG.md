@@ -12,6 +12,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* **Outdoor courses and trails.** Rebuild `sport_tracks` once to include mapped equestrian and cycling tracks, mountain bike trails with their original grading systems, and skatepark obstacles. The running track kinds remain unchanged.
+
 * **How many bikes a rack holds.** `street_furniture` tiles give `capacity` for bike parking, and `form` also says `stands` and `wide_stands`. Bike lockers and sheds, left out so far, are served as the new `kind`s `bicycle_lockers` and `bicycle_shed`, so nothing changes for a client that draws a rack for `bicycle_parking`. `room` is how far a row of them may reach before a wall, and racks on a wall have their back to it. The layer is built anew once.
 * **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
 

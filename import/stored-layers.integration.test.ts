@@ -135,6 +135,13 @@ const features: Feature[] = [
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
 
+  ring(-71.6, 42.42, 0.001, { leisure: 'track', sport: 'cycling', surface: 'wood', width: '7.5 m' }),
+  line(-71.7, 42.43, { highway: 'path', 'mtb:scale': '2+', 'mtb:scale:imba': '3', oneway: '-1', width: 'narrow' }, 'Rocky'),
+  line(-71.8, 42.44, { highway: 'path', 'mtb:scale': '1', bicycle: 'no' }),
+  line(-71.9, 42.45, { highway: 'cycleway', bicycle: 'yes' }),
+  line(-72.0, 42.46, { 'skatepark:feature': 'rail', surface: 'metal' }),
+  area(-72.1, 42.47, 0.001, { sport: 'skateboard', man_made: 'bowl', surface: 'concrete' }),
+
   // Racing circuits on the equator, where 0.00001 is 1.1 m: a kart track whose
   // two straights lie 5.6 m apart, one with room, closed by a bridge, and others.
   path('20 0, 20.0006 0, 20.0006 0.00005, 20 0.00005', { highway: 'raceway', sport: 'karting', name: 'tight' }),
@@ -368,6 +375,19 @@ run('stored tile layers', () => {
       expect(indexes.map(i => i.indexdef)).toEqual([expect.stringContaining(`USING gist (${key})`)])
     })
   }
+
+  test('sport tracks preserve the mapped surface, trail direction and grading system', async () => {
+    const rows = await sql`SELECT kind, sport, name, width, obstacle, surface, imba, mtb_scale, oneway,
+      GeometryType(geom) AS shape, ST_NRings(geom) AS rings FROM sport_tracks_live`
+    expect(rows.filter(r => ['line', 'surface', 'oval'].includes(r.kind))).toHaveLength(4)
+    expect(rows.filter(r => r.kind === 'mtb')).toMatchObject([
+      { name: 'Rocky', width: null, imba: '3', mtb_scale: '2+', oneway: -1, shape: 'LINESTRING' },
+    ])
+    expect(rows.find(r => r.sport === 'horse_racing')).toMatchObject({ kind: 'course', shape: 'LINESTRING' })
+    expect(rows.find(r => r.sport === 'cycling')).toMatchObject({ kind: 'course_area', rings: 2, width: 7.5 })
+    expect(rows.find(r => r.obstacle === 'rail')).toMatchObject({ kind: 'skate_feature', shape: 'LINESTRING' })
+    expect(rows.find(r => r.obstacle === 'bowl')).toMatchObject({ kind: 'skate_feature', shape: 'POLYGON' })
+  })
 
   test('racing circuits are as wide as their sport and their room', async () => {
     const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, ST_AsText(l.geom) AS wkt
