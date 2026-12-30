@@ -14,7 +14,7 @@ const SHORTEST = 12
  */
 export function riddenStructures(path: PathLine, sources: HeightSource[], kinds: SourceKind[]): PathStructure[] {
   const length = path.distances[path.distances.length - 1]
-  const samples = sampleLine(path.points, new SourceIndex(sources, FEED_SLACK), { kinds, slack: FEED_SLACK })
+  const samples = sampleLine(path.points, new SourceIndex(sources, FEED_SLACK, path.points), { kinds, slack: FEED_SLACK })
   const scale = length / (samples[samples.length - 1]?.d || 1)
   const found: PathStructure[] = []
   for (let from = 0; from < samples.length; ) {

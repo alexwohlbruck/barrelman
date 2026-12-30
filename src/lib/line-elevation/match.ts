@@ -36,11 +36,20 @@ export class SourceIndex {
   private size: number
 
   /** `slack`: metres past a source's edge its segments are found from. */
-  constructor(sources: HeightSource[], slack = SLACK) {
+  constructor(sources: HeightSource[], slack = SLACK, line?: Point[]) {
     const y = sources[0]?.points[0]?.[1] ?? 0.5
     this.size = 32 / metresPerUnit(y)
+    // A vehicle route reads only cells along its own line. Use the same sampling as
+    // sampleLine so no source that can carry a sample is cut off at the cell boundary.
+    const cells = line && new Map<number, Set<number>>()
+    if (cells && line) for (const point of densify(line, SAMPLE_STEP)) {
+      const x = Math.floor(point[0] / this.size)
+      const column = cells.get(x) ?? new Set<number>()
+      column.add(Math.floor(point[1] / this.size))
+      cells.set(x, column)
+    }
     for (const source of sources) {
-      for (const way of source.ways) this.byWay.set(way, [...(this.byWay.get(way) ?? []), source])
+      if (!cells) for (const way of source.ways) this.byWay.set(way, [...(this.byWay.get(way) ?? []), source])
       const pad = (source.half + slack) / metresPerUnit(source.points[0][1])
       for (let i = 1; i < source.points.length; i++) {
         const [a, b] = [source.points[i - 1], source.points[i]]
@@ -48,6 +57,7 @@ export class SourceIndex {
         const [y0, y1] = [Math.floor((Math.min(a[1], b[1]) - pad) / this.size), Math.floor((Math.max(a[1], b[1]) + pad) / this.size)]
         for (let x = x0; x <= x1; x++)
           for (let yy = y0; yy <= y1; yy++) {
+            if (cells && !cells.get(x)?.has(yy)) continue
             const k = `${source.kind}:${x},${yy}`
             const list = this.cells.get(k)
             if (list) list.push({ source, i })
