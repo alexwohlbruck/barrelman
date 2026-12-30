@@ -3,7 +3,7 @@ import type { Carrier, PathStructure } from '../lib/route-structures/profile'
 import { structureOf, type StructureTags } from '../lib/route-structures/tagged'
 import type { StreetWay } from '../lib/offline/street-graph'
 import { haversine } from '../lib/route-hazards/route-path'
-import { dbRouteStructureSource, getRouteStructures, type Box, type RouteStructureSource } from './route-structures.service'
+import { dbRouteStructureSource, getRouteStructures, within, type Box, type RouteStructureSource } from './route-structures.service'
 
 /** An edge of the graph whose way is tagged as a structure. */
 export interface StructureEdge {
@@ -16,10 +16,12 @@ export interface StructureEdge {
 /** Edges whose decks one query asks for. */
 const BATCH = 200
 /** Edges worked out at a time: a tunnel's may wait for terrain. */
-const CONCURRENCY = 8
+const CONCURRENCY = 4
+const PACKAGE_HEIGHT_MS = 180
+// Late reads may still be warming the source cache after an earlier package returned.
+// Bound those jobs across builds, not just the number each individual request starts.
+const pending = new WeakMap<RouteStructureSource, { decks: boolean; tunnels: Map<string, Promise<Carrier[]>> }>()
 const PAD = 0.0002
-/** Milliseconds tunnels are looked up for in all. A region may have thousands, and past this the rest are listed without a height. */
-const TUNNELS_MS = 15_000
 
 /** Notes the edges on a structure as `buildStreetGraph` makes them. */
 export function structureEdges(): { found: StructureEdge[]; onEdge: (edge: number, way: StreetWay, coords: [number, number][]) => void } {
@@ -33,30 +35,68 @@ function boxOf(coords: [number, number][]): Box {
 }
 
 /** The structures of each edge, in the edges' order, distances from the start of its line. */
-export async function edgeStructures(edges: StructureEdge[], source: RouteStructureSource = dbRouteStructureSource, tunnelsMs = TUNNELS_MS): Promise<Array<PathStructure & { edge: number }>> {
+export async function edgeStructures(
+  edges: StructureEdge[], source: RouteStructureSource = dbRouteStructureSource, budget = PACKAGE_HEIGHT_MS,
+): Promise<Array<PathStructure & { edge: number }>> {
+  const start = performance.now()
+  const deadline = start + budget
+  const deckDeadline = start + budget * 0.75
+  const busy = pending.get(source) ?? { decks: false, tunnels: new Map<string, Promise<Carrier[]>>() }
+  pending.set(source, busy)
   const decks = new Map<string, Carrier>()
-  for (let i = 0; i < edges.length; i += BATCH) {
-    const batch = edges.slice(i, i + BATCH)
+  const bridges = edges.filter(e => structureOf(e.tags) === 'bridge')
+  for (let i = 0; i < bridges.length && !busy.decks; i += BATCH) {
+    const remaining = deckDeadline - performance.now()
+    if (remaining <= 0) break
+    const batch = bridges.slice(i, i + BATCH)
     const ways = [...new Set(batch.map(e => e.way))]
     const boxes = batch.map(e => boxOf(e.coords))
-    for (const deck of await source.decks(ways, boxes)) decks.set(deck.id ?? '', deck)
+    busy.decks = true
+    const job = Promise.resolve().then(() => source.decks(ways, boxes)).finally(() => { busy.decks = false })
+    const rows = await within<Carrier[] | null>(job, null, remaining)
+    if (!rows) break
+    for (const deck of rows) decks.set(deck.id ?? '', deck)
   }
   const byWay = new Map<number, Carrier[]>()
   for (const deck of decks.values()) for (const way of deck.ways) byWay.set(way, [...(byWay.get(way) ?? []), deck])
 
-  const until = performance.now() + tunnelsMs
+  const tunnels: RouteStructureSource['tunnels'] = async tile => {
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) return []
+    const key = tile.join()
+    let read = busy.tunnels.get(key)
+    if (!read) {
+      if (busy.tunnels.size >= CONCURRENCY) return []
+      read = Promise.resolve().then(() => source.tunnels(tile)).finally(() => busy.tunnels.delete(key))
+      busy.tunnels.set(key, read)
+    }
+    return within(read, [], remaining)
+  }
   const out: Array<PathStructure[]> = new Array(edges.length)
+  // Complete ready deck profiles before cold tunnel reads can use the remaining time.
+  const order = edges.map((_, i) => i).sort((a, b) => Number(byWay.has(edges[b].way)) - Number(byWay.has(edges[a].way)))
   let next = 0
   const worker = async () => {
-    for (let i = next++; i < edges.length; i = next++) {
+    for (let j = next++; j < order.length; j = next++) {
+      const i = order[j]
       const { way, tags, coords } = edges[i]
       const distances = [0]
       for (let k = 1; k < coords.length; k++) distances.push(distances[k - 1] + haversine(coords[k - 1], coords[k]))
+      const kind = structureOf(tags)
+      const endDistance = Math.round(distances[distances.length - 1] * 10) / 10
+      const layer = Number.parseInt(tags.layer ?? '')
+      // Preserve the mapped extent even when no deck was available. Never fabricate a height.
+      const plain = kind && endDistance > 0 ? [{
+        kind, startDistance: 0, endDistance, ways: [way], ...(Number.isFinite(layer) && { layer }),
+      }] : []
+      out[i] = plain
+      if (kind !== 'tunnel' && !byWay.has(way)) continue
+      if (performance.now() >= deadline) continue
       out[i] = await getRouteStructures({ coordinates: coords, distances, details: { osm_way_id: [[0, coords.length - 1, way]] } }, {
         tags: async () => new Map([[way, tags]]),
         decks: async () => byWay.get(way) ?? [],
-        tunnels: async tile => (performance.now() < until ? source.tunnels(tile) : []),
-      }) ?? []
+        tunnels,
+      }) ?? plain
     }
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, worker))

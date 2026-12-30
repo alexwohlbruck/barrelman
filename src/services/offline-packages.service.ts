@@ -38,6 +38,8 @@ import { eachZipCsvRow, listZipEntries } from '../lib/offline/zip-stream'
 
 /** About 2 km: each cell's query stays far inside the API's statement timeout. */
 const CELL_DEGREES = 0.02
+/** Larger saved areas may include thousands of bridges. Bound all enrichment together. */
+const REGION_HEIGHT_MS = 500
 const gtfsDir = () => process.env.GTFS_DATA_DIR || '/gtfs-zips'
 
 const rows = async <T>(query: ReturnType<typeof sql>): Promise<T[]> => Array.from((await db.execute(query)) as unknown as T[])
@@ -145,7 +147,7 @@ export function buildStreetsPackage(bounds: PackageBounds): Promise<StreetsPacka
     }
     const { found, onEdge } = structureEdges()
     const graph = buildStreetGraph([...ways.values()], { bounds, onEdge })
-    return { ...graph, structures: await edgeStructures(found) }
+    return { ...graph, structures: await edgeStructures(found, undefined, REGION_HEIGHT_MS) }
   })
 }
 

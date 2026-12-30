@@ -53,3 +53,28 @@ describe('addLegStructures', () => {
     expect(late.structures).toBeUndefined()
   })
 })
+
+test('a stalled source label cannot extend the shared deadline or discard the bridge', async () => {
+  const ride = leg('SUBWAY', north(0, 300))
+  await addLegStructures([{ legs: [ride] }], source([track(0, 300, 9)], { heightSources: () => new Promise(() => {}) }), 40)
+  expect(ride.structures?.[0].kind).toBe('bridge')
+  expect(ride.structures?.[0].source).toBeUndefined()
+}, 1000)
+
+test('past the deadline, no new tiles start and the response cannot change in the background', async () => {
+  let reads = 0
+  const ride = leg('SUBWAY', north(0, 30_000))
+  let finish!: (sources: HeightSource[]) => void
+  const wait = new Promise<HeightSource[]>(resolve => { finish = resolve })
+  const slow = source([], { tile: async () => { reads++; return wait } })
+  await addLegStructures([{ legs: [ride] }], slow, 0)
+  expect(reads).toBe(0)
+  await addLegStructures([{ legs: [ride] }], slow, 30)
+  const started = reads
+  expect(started).toBeGreaterThan(0)
+  expect(started).toBeLessThanOrEqual(3)
+  finish([])
+  await Bun.sleep(1)
+  expect(reads).toBe(started)
+  expect(ride.structures).toBeUndefined()
+})
