@@ -152,12 +152,20 @@ const features: Feature[] = [
   path('24 0, 24.01 0', { highway: 'raceway', sport: 'motor', name: 'tagged', width: '15.5 m', layer: '-1', oneway: '-1' }),
   path('25 0, 25.01 0', { highway: 'raceway', name: 'below', tunnel: 'yes' }),
   area(26, 0, 0.001, { highway: 'raceway', name: 'tarmac', area: 'yes' }),
+  path('37 0, 37.001 0', { highway: 'raceway', sport: 'motor;karting', name: 'Speedway Karting Track' }),
+  path('38 0, 38.01 0', { highway: 'raceway', sport: 'motor', name: 'Pit Lane' }),
+  path('39 0, 39.01 0', { highway: 'raceway', sport: 'motor', name: 'lane by its tag', raceway: 'pit_lane', width: '12' }),
+  path('40 0, 40.001 0', { barrier: 'tyres', name: 'wall' }),
+  area(31, 0, 0.001, { barrier: 'tyres', name: 'round wall' }),
 
   point(24, 0, { raceway: 'start-finish' }),
   line(27, 0, { highway: 'raceway' }, 'Pit Lane'),
   line(28, 0, { highway: 'raceway' }, 'Pit Lane;1/4 Mile track'),
   line(29, 0, { highway: 'raceway', oneway: 'alternating' }, 'Pit Lane'),
   line(30, 0, { highway: 'raceway', raceway: 'pit_entry' }),
+  line(32, 0, { highway: 'raceway', service: 'pit' }),
+  line(33, 0, { highway: 'raceway', raceway: 'pitlane' }),
+  line(34, 0, { highway: 'raceway' }, 'Pit Road'),
 
   point(-73.95, 40.7, { amenity: 'bench' }),
   point(2.3, 48.87, { highway: 'street_lamp', direction: '90' }),
@@ -396,10 +404,10 @@ run('stored tile layers', () => {
   })
 
   test('racing circuits are as wide as their sport and their room', async () => {
-    const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, ST_AsText(l.geom) AS wkt
+    const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, l.pit, ST_AsText(l.geom) AS wkt
       FROM raceways_live l JOIN geo_places p USING (id) WHERE p.tags ? 'name'`
     const all = Object.fromEntries(rows.map(r => [r.name, r]))
-    expect(Object.keys(all).sort()).toEqual(['long', 'motor', 'over', 'short', 'tagged', 'tarmac', 'tight'])
+    expect(Object.keys(all).sort()).toEqual(['Pit Lane', 'Speedway Karting Track', 'lane by its tag', 'long', 'motor', 'over', 'round wall', 'short', 'tagged', 'tarmac', 'tight', 'wall'])
     expect(all.tight).toMatchObject({ kind: 'line', sport: 'karting', width: 4.5, bridge: false, layer: 0 })
     // Its bridge is a part of it.
     expect(all.short.width).toBe(5)
@@ -409,12 +417,17 @@ run('stored tile layers', () => {
     expect(all.motor).toMatchObject({ sport: 'motor', width: 11 })
     expect(all.tagged).toMatchObject({ width: 15.5, layer: -1, wkt: 'LINESTRING(24.01 0,24 0)' })
     expect(all.tarmac).toMatchObject({ kind: 'area', width: null })
+    expect(all['Speedway Karting Track']).toMatchObject({ sport: 'karting', width: 5, pit: null })
+    expect(all['Pit Lane']).toMatchObject({ sport: 'motor', width: 8, pit: true })
+    expect(all['lane by its tag']).toMatchObject({ width: 12, pit: true })
+    expect(all.wall).toMatchObject({ kind: 'tyres', sport: null, width: null, pit: null })
+    expect(all['round wall'].wkt).toStartWith('LINESTRING')
   })
 
   test('raceways carry marked starts and dedicated pit lanes only', async () => {
     const rows = await sql`SELECT kind, pit, ST_X(ST_StartPoint(geom)) AS x, GeometryType(geom) AS shape FROM raceways_live`
     expect(rows.find(r => r.kind === 'start_finish')).toMatchObject({ shape: 'POINT', pit: null })
-    expect(rows.filter(r => r.pit).map(r => r.x).sort()).toEqual([27, 30])
+    expect(rows.filter(r => r.pit).map(r => r.x).sort()).toEqual([27, 30, 32, 33, 34, 38, 39])
     for (const x of [28, 29]) expect(rows.find(r => r.x === x)).toMatchObject({ kind: 'line', pit: null })
   })
 

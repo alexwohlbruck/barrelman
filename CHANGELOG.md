@@ -12,6 +12,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* **Walls of tyres and pit lanes of racing circuits.** The `raceways` source also carries `barrier=tyres` as lines (`kind=tyres`), marks pit lanes with `pit` and gives them 8 m where no width is mapped, and takes a track mapped as `motor;karting` whose name says kart for a kart track. Run `scripts/refresh-view.sh raceways` once after upgrading, or let the next OSM Update do it.
+
 * **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
 
 ## [0.10.104] - 2026-12-29
