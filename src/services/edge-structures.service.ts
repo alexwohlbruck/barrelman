@@ -16,7 +16,10 @@ export interface StructureEdge {
 const BATCH = 200
 /** Edges worked out at a time: a tunnel's may wait for terrain. */
 const CONCURRENCY = 4
-const PACKAGE_HEIGHT_MS = 180
+const PACKAGE_HEIGHT_MS = 380
+// A stalled first batch or a cold terrain source should not consume the whole package budget.
+const DECK_BATCH_MS = 150
+const TERRAIN_MS = 60
 // Late reads may still be warming the source cache after an earlier package returned.
 // Bound those jobs across builds, not just the number each individual request starts.
 const pending = new WeakMap<RouteStructureSource, { decks: boolean; tunnels: Map<string, Promise<Carrier[]>> }>()
@@ -46,15 +49,17 @@ export async function edgeStructures(
     const boxes = batch.map(e => boxOf(e.coords))
     busy.decks = true
     const job = Promise.resolve().then(() => source.decks(ways, boxes)).finally(() => { busy.decks = false })
-    const rows = await within<Carrier[] | null>(job, null, remaining)
+    const rows = await within<Carrier[] | null>(job, null, Math.min(remaining, DECK_BATCH_MS))
     if (!rows) break
     for (const deck of rows) decks.set(deck.id ?? '', deck)
   }
   const byWay = new Map<number, Carrier[]>()
   for (const deck of decks.values()) for (const way of deck.ways) byWay.set(way, [...(byWay.get(way) ?? []), deck])
 
+  let tunnelDeadline: number | undefined
   const tunnels: RouteStructureSource['tunnels'] = async tile => {
-    const remaining = deadline - performance.now()
+    tunnelDeadline ??= Math.min(deadline, performance.now() + TERRAIN_MS)
+    const remaining = tunnelDeadline - performance.now()
     if (remaining <= 0) return []
     const key = tile.join()
     let read = busy.tunnels.get(key)
@@ -84,7 +89,7 @@ export async function edgeStructures(
       }] : []
       out[i] = plain
       if (kind !== 'tunnel' && !byWay.has(way)) continue
-      if (performance.now() >= deadline) continue
+      if (performance.now() >= (kind === 'tunnel' ? tunnelDeadline ?? deadline : deadline)) continue
       out[i] = await getRouteStructures({ coordinates: coords, distances, details: { osm_way_id: [[0, coords.length - 1, way]] } }, {
         tags: async () => new Map([[way, tags]]),
         decks: async () => byWay.get(way) ?? [],
