@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* **Waste disposal points in raw road tiles.** Clients laying out parking bays can avoid mapped dumpsters, including nodes outside any way. Rebuild existing road files to include them.
+
 ### Added
 
 * **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.

@@ -307,7 +307,7 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
   const filter = Bun.spawn(
     [
       'osmium', 'tags-filter', '--no-progress', '-f', 'pbf,pbf_compression=none', '-o', '-', pbf,
-      ...ROAD_FILTERS, ...RING_FILTERS,
+      'n/amenity=waste_disposal', ...ROAD_FILTERS, ...RING_FILTERS,
     ],
     { stdout: 'pipe', stderr: 'inherit' },
   )
@@ -337,7 +337,15 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
       const tags = parseTags(fields.find((field) => field[0] === 'T')?.slice(1) ?? '')
       if (line[0] === 'n') {
         const kept = roadNodeTags(tags)
-        if (kept.length) tagged.add(id, sets.add(kept))
+        if (!kept.length) continue
+        const mark = sets.add(kept)
+        tagged.add(id, mark)
+        if (tags.amenity === 'waste_disposal') {
+          const x = fields.find((field) => field.startsWith('x'))?.slice(1)
+          const y = fields.find((field) => field.startsWith('y'))?.slice(1)
+          // One reference identifies a standalone node in the temporary buckets.
+          if (x && y) store({ id, area: false, refs: [id], lng: [e7(x)], lat: [e7(y)], marks: [mark], tags: [] })
+        }
       } else if (line[0] === 'w') {
         const list = fields.find((field) => field[0] === 'N')?.slice(1)
         if (!list) continue
@@ -447,8 +455,10 @@ function* cutBucket(bucket: number, buckets: Buckets, sets: TagSets): Generator<
   const seen = new Set<number>()
   for (const bytes of buckets.records(bucket)) {
     const way = unpack(bytes)
-    if (seen.has(way.id)) continue
-    seen.add(way.id)
+    // OSM nodes and ways have independent id spaces.
+    const keyId = way.refs.length === 1 ? -way.id : way.id
+    if (seen.has(keyId)) continue
+    seen.add(keyId)
     const { x0, y0, x1, y1 } = span(way.lng, way.lat)
     const one = x0 === x1 && y0 === y1
     for (let x = x0; x <= x1; x++) {
@@ -463,13 +473,14 @@ function* cutBucket(bucket: number, buckets: Buckets, sets: TagSets): Generator<
   }
   for (const [key, records] of cells) {
     const nodes = new Map<number, RoadNode>()
-    const ways: RoadWay[] = records.map((bytes) => {
+    const ways: RoadWay[] = []
+    for (const bytes of records) {
       const way = unpack(bytes)
       way.refs.forEach((id, i) => {
         if (!nodes.has(id)) nodes.set(id, { id, lat: way.lat[i], lng: way.lng[i], tags: sets.lists[way.marks[i]] ?? [] })
       })
-      return { id: way.id, nodes: way.refs, tags: way.tags() }
-    })
+      if (way.refs.length > 1) ways.push({ id: way.id, nodes: way.refs, tags: way.tags() })
+    }
     const [x, y] = [Math.floor(key / SIDE), key % SIDE]
     yield { key, tile: encodeRoadTile({ z: ROAD_FILE_ZOOM, x, y, margin: 0, fastMargin: 0, nodes: [...nodes.values()], ways }) }
   }
