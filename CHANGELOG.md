@@ -10,6 +10,16 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.106] - 2026-12-30
+
+### Added
+
+* **Nets, goals and tables.** Single pitches now place padel and badminton nets, handball and futsal goals, field and ice hockey goals, and table tennis tables.
+
+### Fixed
+
+* **Tennis blocks.** Courts follow the orientation and count that best fit the mapped outline. Large blocks no longer lose nets or hoops to the old numbering limit. Existing installations need to recreate the `sport_pitches` materialized view and its indexes from the new SQL for that fix. Refreshing the old view only updates placement.
+
 ## [0.10.105] - 2026-12-30
 
 ### Added
