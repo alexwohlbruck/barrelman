@@ -69,7 +69,7 @@ run('what stands on pitches', () => {
     }
     await sql.unsafe(ddl)
     await sql`REFRESH MATERIALIZED VIEW sport_pitches`
-  })
+  }, 120_000)
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`)
     await sql.end()

@@ -93,8 +93,11 @@ run('buildings_3d part overlaps', () => {
     }
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE; CREATE SCHEMA ${SCHEMA};
       CREATE TABLE geo_places (id text, osm_type char(1), osm_id bigint, tags jsonb,
-        geom geometry(Geometry, 4326), geom_type text);
+        geom geometry(Geometry, 4326), geom_type text,
+        centroid geometry(Point, 4326) GENERATED ALWAYS AS (ST_Centroid(geom)) STORED,
+        area_m2 real GENERATED ALWAYS AS (ST_Area(geom::geography)) STORED);
       ${section('Stored layers')}
+      ${section('Tag values')}
       -- A table from before the roof columns, as an updated database has.
       CREATE TABLE buildings_3d (fid bigint, id text, geom geometry(MultiPolygon, 4326), render_height real,
         render_min_height real, colour text, roof_colour text, hide_3d boolean, group_id bigint, kind text);
