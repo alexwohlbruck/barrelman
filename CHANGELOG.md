@@ -10,6 +10,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.105] - 2026-12-30
+
+### Added
+
+* **Tyre walls and pit lanes.** The `raceways` layer now includes mapped tyre barriers as `kind=tyres`. Renderers should draw only `kind=line` and `kind=area` as track. Dedicated pit lanes default to 8 m where no width is mapped. Named kart tracks tagged for multiple sports use karting widths. Startup refreshes the stored layer to v3.
+
 ## [0.10.104] - 2026-12-29
 
 ### Added
