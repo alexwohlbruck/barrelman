@@ -38,20 +38,27 @@ const surveyed = (kind: Surveyed['kind'], layer: number, ways: number[], north: 
   ({ kind, layer, ways, line: Array.from({ length: 46 }, (_, i) => [x(i * 20), Y + north * M, height(i * 20)]) })
 const street = { highway: 'primary', oneway: 'yes', lanes: '3' }
 const bridge = { bridge: 'yes', layer: '2' }
+const promenade = { highway: 'footway', name: 'Promenade', width: '4' }
 const ways: [number, string, Record<string, string>][] = [
   [1, line([x(-200), Y], [x(0), Y]), street],
   [2, line([x(0), Y], [x(300), Y]), { ...street, ...bridge }],
-  [3, line([x(300), Y], [x(900), Y]), { ...street, ...bridge }],
+  [3, line([x(300), Y], [x(700), Y]), { ...street, ...bridge }],
+  // Mapped without its bridge tag, though the bridge carries on past it.
+  [11, line([x(700), Y], [x(780), Y]), street],
+  [12, line([x(780), Y], [x(900), Y]), { ...street, ...bridge }],
   [4, line([x(900), Y], [x(1100), Y]), street],
   [5, line([x(1100), Y + 18 * M], [x(900), Y + 18 * M]), street],
   // Renumbered since the survey, which knows it as 60.
   [6, line([x(900), Y + 18 * M], [x(0), Y + 18 * M]), { ...street, ...bridge }],
   [7, line([x(0), Y + 18 * M], [x(-200), Y + 18 * M]), street],
   [8, line([x(-100), Y + 9 * M], [x(0), Y + 9 * M]), { highway: 'footway' }],
-  [9, line([x(0), Y + 9 * M], [x(900), Y + 9 * M]), { highway: 'footway', bridge: 'yes', layer: '3', width: '4' }],
+  [9, line([x(0), Y + 9 * M], [x(500), Y + 9 * M]), { ...promenade, bridge: 'yes', layer: '3' }],
+  // Another, on a named walkway: found as its gap and as a surveyed one, and still built once.
+  [13, line([x(500), Y + 9 * M], [x(560), Y + 9 * M]), promenade],
+  [14, line([x(560), Y + 9 * M], [x(900), Y + 9 * M]), { ...promenade, bridge: 'yes', layer: '3' }],
   [10, line([x(900), Y + 9 * M], [x(1000), Y + 9 * M]), { highway: 'footway' }],
 ]
-const roadways = [surveyed('road', 2, [2, 3], 0, road), surveyed('road', 2, [60], 18, road), surveyed('path', 3, [9], 9, walk)]
+const roadways = [surveyed('road', 2, [2, 3, 11, 12], 0, road), surveyed('road', 2, [60], 18, road), surveyed('path', 3, [9, 13, 14], 9, walk)]
 
 const flat = () => new Dem(async () => ({ size: 4, data: new Float32Array(16).fill(GROUND) }))
 const run = DATABASE_URL ? describe : describe.skip
@@ -110,6 +117,7 @@ run('decks of a surveyed bridge', () => {
   test('without a survey the decks are guessed, and far too low', async () => {
     await buildArea(sql, flat(), [CELL], 0.02)
     expect(await off(2, road)).toBeGreaterThan(8)
+    expect((await decks()).some(d => d.ways.includes('11'))).toBe(false)
   }, 60_000)
 
   test('a new survey queues the decks near it, once', async () => {
@@ -126,6 +134,13 @@ run('decks of a surveyed bridge', () => {
     expect(await off(6, road, 15)).toBeLessThan(0.05)
     expect(await off(9, walk, 15)).toBeLessThan(0.05)
   }, 60_000)
+
+  test('a surveyed stretch without a bridge tag is part of the deck that carries on past it', async () => {
+    const [deck] = (await decks()).filter(d => d.ways.includes('11'))
+    expect([...deck.ways].sort()).toEqual(['11', '12', '2', '3'])
+    const walks = (await decks()).filter(d => d.kind === 'path')
+    expect(walks.map(d => [...d.ways].sort())).toEqual([['13', '14', '9']])
+  })
 
   test('the check over the stored decks finds them on their survey, and one that is not', async () => {
     expect(await checkSurveyed(sql)).toMatchObject({ missing: [], off: [] })
@@ -149,5 +164,11 @@ run('decks of a surveyed bridge', () => {
     await sql`DELETE FROM detail_dirty`
     expect(await store([])).toBeGreaterThan(0)
     expect((await sql`SELECT 1 FROM landmark_roadways`).length).toBe(0)
+  })
+
+  test('decks still waiting when their survey changes count as queued now', async () => {
+    await sql`UPDATE detail_dirty SET queued_at = now() - interval '40 days'`
+    expect(await store(roadways)).toBe(0)
+    expect((await sql`SELECT bool_and(queued_at > now() - interval '1 hour') AS fresh FROM detail_dirty`)[0].fresh).toBe(true)
   })
 })

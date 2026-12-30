@@ -20,6 +20,17 @@ test('a way is pinned to its surveyed roadway every 20 m, between its own vertic
   expect(heights(back)[Math.floor(back.points.length / 2)]).toBe(20)
 })
 
+test('`ele` past the survey, or at an end left to the terrain, still holds', () => {
+  const plain = way(7, [-80.835, Y], [-80.8325, Y], [-80.829, Y], [-80.828, Y])
+  const tagged = { ...plain, pins: [{ vertex: 0, height: 9 }, { vertex: 1, height: 3 }, { vertex: 2, height: 7 }] }
+  const [w] = surveyedWays([tagged], [roadway], new Set([plain.points[0].join(',')]))
+  const own = w.pins!.filter(p => !p.surveyed)
+  expect(own.map(p => p.height)).toEqual([9, 7])
+  expect(own.map(p => w.points[p.vertex])).toEqual([plain.points[0], plain.points[2]])
+  // Where the survey has the node, it goes before the tag.
+  expect(Math.max(...heights(w))).toBeCloseTo(20, 0)
+})
+
 test('an end on the ground meets the terrain, not the survey', () => {
   const plain = way(7, [-80.835, Y], [-80.83, Y])
   const [w] = surveyedWays([plain], [roadway], new Set([plain.points[0].join(',')]))
