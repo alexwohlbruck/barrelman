@@ -77,6 +77,24 @@ describe('tag selection', () => {
     expect(roadWayTags(path)).toEqual(Object.entries(path))
   })
 
+  test('keeps how a hatched area is painted', () => {
+    const area = { colour: 'yellow', pattern: 'chevron', road_marking: 'restriction', stroke: 'solid' }
+    expect(roadWayTags(area)).toEqual(Object.entries(area))
+    expect(roadWayTags({ colour: 'red', highway: 'footway' })).toEqual([['highway', 'footway']])
+  })
+
+  test('keeps what stops at a platform and what stands on it', () => {
+    const platform = {
+      height: "4'", network: 'Metro', public_transport: 'platform', railway: 'platform', shelter: 'yes',
+      tactile_paving: 'no', train: 'yes', wheelchair: 'yes',
+    }
+    expect(roadWayTags(platform)).toEqual(Object.entries(platform))
+    const bus = { bus: 'yes', public_transport: 'platform', shelter: 'no' }
+    expect(roadWayTags(bus)).toEqual(Object.entries(bus))
+    // On a road they would only make the tile larger.
+    expect(roadWayTags({ highway: 'primary', network: 'US:NC', wheelchair: 'yes' })).toEqual([['highway', 'primary']])
+  })
+
   test('leaves a node with only qualifiers untagged', () => {
     expect(roadNodeTags({ direction: 'forward', source: 'survey' })).toEqual([])
     expect(roadNodeTags({ direction: 'forward', highway: 'stop' })).toEqual([['direction', 'forward'], ['highway', 'stop']])

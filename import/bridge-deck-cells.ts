@@ -18,9 +18,10 @@ import type { Dem } from '../src/lib/bridge-decks/dem'
 import { clip, contains, degreeBox, toDegrees, toUnits, UNITS_PER_DEGREE, type UnitBox, type UnitPoint } from '../src/lib/bridge-decks/grid'
 import type { Built } from '../src/lib/bridge-decks/queue'
 import { clearance, deckLevel, metres, TOWER, type Seamark, type Support } from '../src/lib/bridge-decks/elevation'
+import { chartedIn } from '../src/lib/bridge-decks/charted'
 import { geoidGap, terrainHeight } from '../src/lib/bridge-decks/datum'
 import { surveyedWays, type Surveyed } from '../src/lib/bridge-decks/surveyed'
-import { inside, lngLat, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
+import { box, chains, inside, lngLat, meet, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
 
 type Sql = postgres.Sql
 
@@ -37,6 +38,9 @@ const UNDER: Array<[string, string]> = [
 ]
 /** Water areas, by tag. */
 const WATER: Array<[string, string]> = [['natural', 'water'], ['waterway', 'riverbank'], ['landuse', 'reservoir']]
+
+/** Seamarks laid out for ships to follow: channels and routes, not the buoys and marks that small harbours and rowing waters have too. */
+const SHIP_ROUTES = ['fairway', 'recommended_track', 'navigation_line', 'dredged_area', 'two-way_route', 'deep_water_route', 'separation_lane']
 
 /**
  * Any of the tags, tested by value so the planner reads the box's geometry
@@ -61,14 +65,14 @@ const INSERT_BATCH = 500
 
 
 type Row = { id: string; kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
-  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; coords: number[][] }
+  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; movable: boolean; rack: boolean; pier?: boolean; coords: number[][] }
 
 const bridgeWays = (sql: Sql) => sql`
   SELECT osm_id::text AS id, bridge_deck_class(tags) AS kind, bridge_deck_highway(tags) AS highway,
          COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') AS road, tags->>'layer' AS layer,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'oneway' AS oneway,
          COALESCE(tags->>'bridge:wikidata', tags->>'wikidata') AS wikidata, tags->>'ele' AS ele, tags->>'covered' AS covered,
-         tags->>'footway' AS footway, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
+         tags->>'footway' AS footway, tags->>'bridge' = 'movable' OR tags ? 'bridge:movable' AS movable, COALESCE(tags->>'rack', 'no') <> 'no' AS rack, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
   FROM geo_places`
 // Which ways make decks is bridge_deck_class() in create-detail-views.sql,
 // which queue-bridge-decks.sql reads too.
@@ -95,7 +99,7 @@ function toWay(r: Row, pins: Map<string, number>): Way {
   const ele = taggedEle === null ? null : terrainHeight(taggedEle, middle[0], middle[1])
   return {
     id: Number(r.id), points: r.coords.map(([lng, lat]) => mercator(lng, lat)), kind, layer: Math.max(1, layer || 1), untagged: Number.isNaN(layer), width, road: r.road ?? undefined,
-    ...(vertices.length ? { pins: vertices } : {}), ...(ele !== null ? { ele } : {}), ...(r.footway === 'sidewalk' ? { sidewalk: true } : {}),
+    ...(vertices.length ? { pins: vertices } : {}), ...(ele !== null ? { ele } : {}), ...(r.footway === 'sidewalk' ? { sidewalk: true } : {}), ...(r.movable ? { movable: true } : {}), ...(r.rack ? { rack: true } : {}), ...(r.pier ? { pier: true } : {}),
   }
 }
 
@@ -119,13 +123,50 @@ export async function nodeHeights(sql: Sql, ids: string[]): Promise<Map<string, 
   }))
 }
 
-/** Longest untagged stretch of a walkway between two of its footbridges carried on as one deck: shorter than coming down and climbing back. */
+/** Longest untagged stretch between two bridges carried on as one deck: shorter than coming down and climbing back. */
 const GAP_MAX = 200
-const isGap = (sql: Sql) => sql`
+const untagged = (sql: Sql) => sql`
   osm_type = 'W' AND geom_type = 'line' AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'
-  AND COALESCE(tags->>'layer', '0') = '0' AND bridge_deck_class(tags) = 'path' AND GeometryType(geom) = 'LINESTRING'
-  AND COALESCE(tags->>'footway', '') NOT IN ('sidewalk', 'crossing')
-  AND ST_Length(geom::geography) < ${GAP_MAX}`
+  AND GeometryType(geom) = 'LINESTRING' AND ST_Length(geom::geography) < ${GAP_MAX}`
+const isGap = (sql: Sql) => sql`
+  ${untagged(sql)} AND COALESCE(tags->>'layer', '0') = '0' AND bridge_deck_class(tags) = 'path'
+  AND COALESCE(tags->>'footway', '') NOT IN ('sidewalk', 'crossing')`
+/** Longest piece of a road or its sidewalk between two of its bridges, with no street meeting it, that is the bridge's: over the piers of one that opens, mostly. */
+const PIER_MAX = 30
+const isPier = (sql: Sql) => sql`
+  ${untagged(sql)} AND ST_Length(geom::geography) < ${PIER_MAX} AND COALESCE(tags->>'layer', '0') !~ '^-' AND COALESCE(tags->>'embankment', 'no') = 'no'
+  AND (bridge_deck_class(tags) = 'road' OR tags->>'footway' = 'sidewalk')`
+/**
+ * Longest piece without a `bridge` that is one by the map's other word: on the layer of the bridges at both its ends, and with a
+ * `bridge:structure` or within a bridge's outline. Neither alone will do: a toll plaza keeps the structure of its bridge on the
+ * ground, and a motorway on a bank keeps the layer of the bridges it links.
+ */
+const MARKED_MAX = 300
+// The type is compared as an expression, so that no index on it is used: with a whole country in the table the
+// planner else reads all of its ways from that index, for each end of each bridge.
+const isMarked = (sql: Sql) => sql`
+  osm_type || '' = 'W' AND geom_type = 'line' AND COALESCE(tags->>'bridge', 'no') = 'no' AND COALESCE(tags->>'tunnel', 'no') = 'no'
+  AND GeometryType(geom) = 'LINESTRING' AND ST_Length(geom::geography) < ${MARKED_MAX}
+  AND COALESCE(tags->>'layer', '0') ~ '^[1-9]' AND COALESCE(tags->>'embankment', 'no') = 'no' AND bridge_deck_class(tags) IS NOT NULL
+  AND (tags ? 'bridge:structure' OR EXISTS (SELECT 1 FROM geo_places o WHERE o.geom_type = 'area' AND o.tags @> '{"man_made": "bridge"}'
+    AND o.geom && geo_places.geom AND ST_Covers(ST_Buffer(o.geom, 2e-5), geo_places.geom)))`
+/** One a landmark's survey names: it was measured as part of the bridge, whatever its tags leave out. */
+const isSurveyedGap = (sql: Sql) => sql`
+  ${untagged(sql)} AND bridge_deck_class(tags) IS NOT NULL
+  AND EXISTS (SELECT 1 FROM landmark_roadways r WHERE r.geom && geo_places.geom AND geo_places.osm_id = ANY(r.ways))`
+
+/**
+ * The joints of the decks that reach into a box. Where a ramp meets a road
+ * just outside what was read, the road's end there looks taken, though the
+ * road itself goes on: every way at these must be known, or the box beside
+ * this one, which knows them, makes another deck of the same road.
+ */
+function jointsIn(rows: Row[], [w, s, e, n]: Bbox): number[][] {
+  const at = new Map(rows.flatMap(r => [r.coords[0], r.coords[r.coords.length - 1]].map(c => [mercator(c[0], c[1]).join(','), c] as const)))
+  const [x0, y0] = mercator(w, n)
+  const [x1, y1] = mercator(e, s)
+  return chains(rows.map(r => toWay(r, new Map()))).filter(c => meet(box(c.points), [x0, y0, x1, y1])).flatMap(c => c.points.flatMap(p => { const c = at.get(p.join(',')); return c ? [c] : [] }))
+}
 
 /** Bridge ways around a box, followed beyond it for as long as a deck carries on. */
 export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
@@ -135,14 +176,16 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
   // Ends already looked beyond: each round asks only about the ends the last one opened.
   const asked = new Set<string>()
   const gapIds = new Set<string>()
+  const [{ surveys }] = await sql`SELECT to_regclass('landmark_roadways') IS NOT NULL AS surveys`
   for (let round = 0; round < 100; round++) {
     const degree = new Map<string, number>()
     for (const r of rows) for (const c of [r.coords[0], r.coords[r.coords.length - 1]]) degree.set(c.join(','), (degree.get(c.join(',')) ?? 0) + 1)
     const open = [...degree].filter(([k, d]) => d === 1 && !asked.has(k)).map(([k]) => k.split(',').map(Number))
-    if (!open.length) break
-    for (const c of open) asked.add(c.join(','))
+    const ends = [...new Map([...open, ...jointsIn(rows, [w, s, e, n]).filter(c => !asked.has(c.join(',')))].map(c => [c.join(','), c])).values()]
+    if (!ends.length) break
+    for (const c of ends) asked.add(c.join(','))
     const found: Row[] = await sql`
-      SELECT DISTINCT ON (b.id) b.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      SELECT DISTINCT ON (b.id) b.* FROM unnest(${ends.map(c => c[0])}::float8[], ${ends.map(c => c[1])}::float8[]) AS o(lng, lat)
       CROSS JOIN LATERAL (${bridgeWays(sql)}
         WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isBridge(sql)}) b`
     // A named walkway mapped as footbridges over each street with untagged stretches between is one deck across them.
@@ -162,9 +205,40 @@ export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
       WHERE g.road = o.road AND EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(f.far, 1e-7) AND ST_DWithin(b.geom, f.far, 1e-7)
         AND b.geom_type = 'line' AND ${isBridge(sql)} AND b.osm_id::text <> o.id
         AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = o.road)` : []
+    // So is a road in pieces with a few metres between them left untagged: each piece would come down to the river there.
+    // Where the terrain has a bank for it, buildDecks leaves it on the ground.
+    const piers = await sql<Row[]>`
+      SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      CROSS JOIN LATERAL (${bridgeWays(sql)}
+        WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isPier(sql)}) g
+      WHERE (SELECT count(*) FROM (VALUES (g.coords->0), (g.coords->-1)) AS e(c)
+        CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint((e.c->>0)::float8, (e.c->>1)::float8), 4326) AS p) q
+        WHERE EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(b.geom, q.p, 1e-7) AND b.geom_type = 'line' AND ${isBridge(sql)}
+            AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = g.road)
+          AND NOT EXISTS (SELECT 1 FROM geo_places x WHERE x.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(x.geom, q.p, 1e-7) AND x.geom_type = 'line' AND x.osm_type = 'W'
+            AND x.osm_id::text <> g.id AND bridge_deck_class(x.tags) IS NOT NULL AND COALESCE(x.tags->>'bridge', 'no') = 'no')) = 2`
+    gaps.push(...piers.map(r => ({ ...r, pier: true })))
+    // So is a piece the map marks as the bridge's without the tag, whatever its length: through an anchorage, as at the Golden Gate.
+    gaps.push(...await sql<Row[]>`
+      SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      CROSS JOIN LATERAL (${bridgeWays(sql)}
+        WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isMarked(sql)}) g
+      WHERE (SELECT count(*) FROM (VALUES (g.coords->0), (g.coords->-1)) AS e(c)
+        CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint((e.c->>0)::float8, (e.c->>1)::float8), 4326) AS p) q
+        WHERE EXISTS (SELECT 1 FROM geo_places b WHERE b.geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(b.geom, q.p, 1e-7) AND b.geom_type = 'line' AND ${isBridge(sql)}
+            AND b.tags->>'layer' = g.layer AND COALESCE(b.tags->>'highway', b.tags->>'railway') || '/' || COALESCE(b.tags->>'ref', b.tags->>'name', '') = g.road)) = 2`)
+    // So is a surveyed road or track with an untagged stretch between two bridges, which would else come down to the ground at each end of it.
+    if (surveys) gaps.push(...await sql<Row[]>`
+      SELECT DISTINCT ON (g.id) g.* FROM unnest(${open.map(c => c[0])}::float8[], ${open.map(c => c[1])}::float8[]) AS o(lng, lat)
+      CROSS JOIN LATERAL (${bridgeWays(sql)}
+        WHERE geom && ST_Expand(ST_SetSRID(ST_MakePoint(o.lng, o.lat), 4326), 1e-7) AND ${isSurveyedGap(sql)}) g
+      WHERE (SELECT count(*) FROM (VALUES (g.coords->0), (g.coords->-1)) AS e(c)
+        CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint((e.c->>0)::float8, (e.c->>1)::float8), 4326) AS p) q
+        WHERE EXISTS (SELECT 1 FROM geo_places WHERE geom && ST_Expand(q.p, 1e-7) AND ST_DWithin(geom, q.p, 1e-7) AND ${isBridge(sql)})) = 2`)
     for (const g of gaps) gapIds.add(g.id)
     found.push(...gaps)
-    const fresh = found.filter(r => !seen.has(r.id))
+    // A surveyed walkway's gap is found both ways.
+    const fresh = [...new Map(found.map(r => [r.id, r])).values()].filter(r => !seen.has(r.id))
     if (!fresh.length) break
     for (const r of fresh) seen.add(r.id)
     rows.push(...fresh)
@@ -243,7 +317,7 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const ids = rows.map(r => r.id)
   const crossable = sql`g.geom_type = 'line' AND COALESCE(g.tags->>'bridge', 'no') = 'no' AND COALESCE(g.tags->>'tunnel', 'no') = 'no'
       AND COALESCE(g.tags->>'location', '') NOT IN ('underground', 'underwater')`
-  const crossedRows: Array<{ kind: Crossed['kind']; coords: number[][][]; width: string | null; lanes: string | null; covered: boolean }> = await sql`
+  const crossedRows: Array<{ id: string; kind: Crossed['kind']; coords: number[][][]; width: string | null; lanes: string | null; covered: boolean }> = await sql`
     WITH pieces AS MATERIALIZED (
       SELECT ST_Subdivide(geom, 8) AS piece FROM geo_places WHERE osm_type = 'W' AND osm_id = ANY(${ids}::bigint[]) AND geom_type = 'line'
       -- and round each end as far as a deck reads the road beyond it, for the junctions there.
@@ -251,16 +325,17 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
       SELECT ST_Buffer(e, ${END_REACH_DEG}) FROM geo_places,
         LATERAL (VALUES (ST_StartPoint(geom)), (ST_EndPoint(geom))) v(e)
       WHERE osm_type = 'W' AND osm_id = ANY(${ids}::bigint[]) AND geom_type = 'line')
-    SELECT DISTINCT ON (g.osm_type, g.osm_id) bridge_deck_class(g.tags) AS kind, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates' AS coords,
+    SELECT DISTINCT ON (g.osm_type, g.osm_id) g.osm_id::text AS id, bridge_deck_class(g.tags) AS kind, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates' AS coords,
            g.tags->>'width' AS width, g.tags->>'lanes' AS lanes, g.tags->>'covered' = 'yes' AS covered
     FROM pieces JOIN geo_places g ON g.geom && piece AND ST_Intersects(g.geom, piece)
     WHERE g.tags ? 'highway' AND ${crossable} AND bridge_deck_class(g.tags) IS NOT NULL
     UNION ALL
-    SELECT CASE WHEN g.tags ? 'waterway' THEN 'water' ELSE bridge_deck_class(g.tags) END, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates',
+    SELECT g.osm_id::text, CASE WHEN g.tags ? 'waterway' THEN 'water' ELSE bridge_deck_class(g.tags) END, ST_AsGeoJSON(ST_Multi(g.geom))::json->'coordinates',
            g.tags->>'width', g.tags->>'lanes', g.tags->>'covered' = 'yes'
     FROM geo_places g
     WHERE (${anyTag(sql, UNDER)}) AND g.geom && ${box} AND NOT g.tags ? 'highway' AND ${crossable}`
   const crossed: Crossed[] = crossedRows.flatMap(r => r.coords.map(line => ({
+    id: Number(r.id),
     kind: r.kind,
     points: line.map(([lng, lat]) => mercator(lng, lat)),
     ...(r.kind === 'water' ? {} : { half: wayHalf(r.kind, metres(r.width), r.lanes) }),
@@ -297,8 +372,23 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
     return charted === null ? [] : [{ point: mercator(r.lng, r.lat), clearance: charted }]
   })
 
+  // Where ships pass: a waterway or a line tagged for them, and the routes seamarks lay out, an area as its rings.
+  const shippingRows: Array<{ line: number[][] | null }> = await sql`
+    SELECT ST_AsGeoJSON((d).geom)::json->'coordinates' AS line
+    FROM geo_places g, LATERAL ST_Dump(CASE WHEN g.geom_type = 'area' THEN ST_Boundary(g.geom) ELSE g.geom END) d
+    WHERE g.geom && ${box} AND g.geom_type IN ('line', 'area')
+      AND (g.tags->>'waterway' = 'fairway' OR g.tags->>'ship' IN ('yes', 'designated') OR g.tags->>'seamark:type' = ANY(${SHIP_ROUTES}))
+    ORDER BY g.osm_type, g.osm_id, (d).path`
+  const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
+
+  // The ends of roads mapped as tunnels, near the decks: a street that goes on into one is not the terrain straight on.
+  const mouthRows: Array<{ lng: number; lat: number }> = await sql`
+    SELECT DISTINCT ST_X(e) AS lng, ST_Y(e) AS lat FROM geo_places g, LATERAL (VALUES (ST_StartPoint(g.geom)), (ST_EndPoint(g.geom))) v(e)
+    WHERE g.geom_type = 'line' AND g.tags ? 'highway' AND g.geom && ${box} AND COALESCE(g.tags->>'tunnel', 'no') <> 'no' AND GeometryType(g.geom) = 'LINESTRING'`
+  const mouths = new Set(mouthRows.map(r => mercator(r.lng, r.lat).join(',')))
+
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks }
+  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
 }
 
 /**
@@ -321,6 +411,44 @@ export async function missingTables(sql: Sql): Promise<string[]> {
 const envelope = (sql: Sql, [w, s, e, n]: UnitBox) =>
   sql`ST_MakeEnvelope(${toDegrees(w - 1)}, ${toDegrees(s - 1)}, ${toDegrees(e + 1)}, ${toDegrees(n + 1)}, 4326)`
 
+/** How far a deck's line may lie from the stored one and still be the same, in metres: what rounding it to degrees moves it. */
+const SAME_LINE = 0.05
+
+/**
+ * The stored rows marked `kept` that a rebuild of `boxes` leaves alone: those
+ * it builds again under the same id, of the same ways and layer, along the
+ * same line, in either direction. One given a height in OSM since, on its ways
+ * or their nodes, or whose ways changed at all, is replaced as any other:
+ * `replaced` says which and why, for the log.
+ */
+async function keptIds(sql: Sql, boxes: UnitBox[], built: Deck[], ways: Way[]): Promise<{ kept: Set<string>; replaced: string[] }> {
+  const rows: Array<{ id: string; ways: string[]; layer: number; format: number; coords: Array<[number, number]> }> = (await Promise.all(boxes.map(box => sql`
+    SELECT id, ways::text[] AS ways, layer, format, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords FROM bridge_decks
+    WHERE kept AND anchor && ${envelope(sql, box)}
+      AND anchor_x >= ${box[0]} AND anchor_x < ${box[2]} AND anchor_y >= ${box[1]} AND anchor_y < ${box[3]}`))).flat() as any
+  const [kept, replaced]: [Set<string>, string[]] = [new Set(), []]
+  const byId = new Map(built.map(d => [d.id, d]))
+  const given = new Set(ways.filter(w => w.ele !== undefined || w.pins?.length).map(w => w.id))
+  const sorted = (ids: Array<string | number>) => ids.map(String).sort().join()
+  const changed = (r: (typeof rows)[number]): string | null => {
+    const d = byId.get(r.id)
+    if (r.format !== FORMAT) return `stored in format ${r.format}, now ${FORMAT}`
+    if (!d) return 'no longer built'
+    if (sorted(d.ways) !== sorted(r.ways)) return 'other ways'
+    if (d.layer !== r.layer) return 'another layer'
+    if (d.ways.some(w => given.has(w))) return 'given a height'
+    const line = r.coords.map(([lng, lat]) => mercator(lng, lat))
+    const near = (a: Point[]) => a.length === d.points.length && a.every((p, i) => Math.hypot(p[0] - d.points[i][0], p[1] - d.points[i][1]) * metresPerUnit(p[1]) < SAME_LINE)
+    return near(line) || near(line.reverse()) ? null : 'another line'
+  }
+  for (const r of rows) {
+    const why = changed(r)
+    if (why) replaced.push(`${r.id} (${why})`)
+    else kept.add(r.id)
+  }
+  return { kept, replaced }
+}
+
 /**
  * Rebuilds the decks anchored in `boxes`, read in one go: neighbouring boxes
  * share most of what they read, so building them together is cheaper than one
@@ -334,7 +462,8 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
   const around: Bbox = degreeBox([Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
     Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))])
   const rows = await waysAround(sql, around)
-  const decks: Deck[] = rows.length ? await buildDecks(await inputFor(sql, rows), dem) : []
+  const input = rows.length ? await inputFor(sql, rows) : null
+  const decks: Deck[] = input ? await buildDecks(input, dem) : []
   const placed = decks.map(d => {
     const lngLats = d.points.map(p => lngLat(p) as [number, number])
     const xs = lngLats.map(p => p[0])
@@ -342,7 +471,9 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
     const [lng, lat] = lngLat(d.midpoint)
     return { d, at: [toUnits(lng), toUnits(lat)] as UnitPoint, lngLats, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as Bbox }
   })
-  const mine = placed.filter(p => boxes.some(b => contains(b, p.at)))
+  const own = placed.filter(p => boxes.some(b => contains(b, p.at)))
+  const { kept, replaced } = await keptIds(sql, boxes, own.map(p => p.d), input?.ways ?? [])
+  const mine = own.filter(p => !kept.has(p.d.id))
   const meshes = await bakeDeckFiles(sql, dem, mine.map(p => p.d), decks)
   const deleted = new Set<string>()
   await sql.begin(async rawTx => {
@@ -350,7 +481,7 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
     for (const box of boxes) {
       const [w, s, e, n] = box
       const gone: Array<{ id: string }> = await tx`DELETE FROM bridge_decks WHERE anchor && ${envelope(tx, box)}
-        AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n}
+        AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n} AND id <> ALL(${[...kept]}::text[])
         RETURNING id`
       for (const { id } of gone) deleted.add(id)
     }
@@ -361,19 +492,21 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
         id: d.id, bridge: d.bridge, ways: d.ways, kind: d.kind, layer: d.layer, edges: d.edges, grounded: d.grounded,
         length: d.length, heights: d.heights, ground: d.ground, piers: d.piers, x: at[0], y: at[1],
         left_edges: d.sides?.[0] ?? null, right_edges: d.sides?.[1] ?? null, caps: d.caps,
+        // One with no way named is of no use to a map: nothing says which road it is.
+        approaches: d.approaches?.filter(a => a.ways.length).map(a => ({ ways: a.ways, line: a.points.map(q => lngLat(q)), heights: a.heights, half: a.half })) ?? null,
         line: `LINESTRING(${lngLats.map(p => p.join(' ')).join(',')})`,
       }))
       // The boxes' own decks are gone by now, so a clash is with a deck
       // another box owns, under the same id: refuse rather than take it over.
       const stored: Array<{ id: string }> = await tx`
         INSERT INTO bridge_decks (id, bridge, ways, kind, layer, edges, grounded, step, length, heights, ground, piers, anchor, anchor_x, anchor_y, geom,
-          format, left_edges, right_edges, caps)
+          format, left_edges, right_edges, caps, approaches)
         SELECT r.id, r.bridge, r.ways, r.kind, r.layer, r.edges, r.grounded, ${STEP}, r.length, r.heights, r.ground, r.piers,
                ST_SetSRID(ST_MakePoint(r.x / ${UNITS_PER_DEGREE}::float8, r.y / ${UNITS_PER_DEGREE}::float8), 4326), r.x, r.y,
-               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps
+               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.approaches
         FROM jsonb_to_recordset(${tx.json(batch)}::jsonb) AS r(id text, bridge text, ways bigint[], kind text, layer int,
           edges real[], grounded boolean[], length real, heights real[], ground real[], piers real[], x int, y int, line text,
-          left_edges real[], right_edges real[], caps real[])
+          left_edges real[], right_edges real[], caps real[], approaches jsonb)
         ON CONFLICT (id) DO NOTHING
         RETURNING id`
       if (stored.length < batch.length) {
@@ -390,11 +523,12 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
                 ST_MakeEnvelope(${toDegrees(w)}, ${toDegrees(s)}, ${toDegrees(e)}, ${toDegrees(n)}, 4326))
         ON CONFLICT (cell) DO NOTHING`
   })
-  const kept = new Set(mine.map(p => p.d.id))
+  if (replaced.length) console.log(`  marked as kept, but replaced: ${replaced.join(', ')}`)
+  const written = new Set(mine.map(p => p.d.id))
   return {
     stored: mine.length,
     built: placed.map(p => ({ id: p.d.id, anchor: p.at, box: p.box })),
-    moved: placed.filter(p => deleted.has(p.d.id) && !kept.has(p.d.id)).map(p => p.at),
+    moved: placed.filter(p => deleted.has(p.d.id) && !written.has(p.d.id)).map(p => p.at),
   }
 }
 
