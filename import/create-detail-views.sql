@@ -1042,26 +1042,57 @@ SELECT ensure_stored_layer('ski_features', 'v1');
 -- longer a metre is on screen here than at 36°N, where clients size in metres.
 DROP VIEW IF EXISTS sport_tracks_live;
 CREATE VIEW sport_tracks_live AS
-SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
-       id, ST_Boundary(ST_ForcePolygonCCW(geom)) as geom,
-       'oval' as kind,
-       CASE WHEN tags->>'lanes' ~ '^[1-9][0-9]?$' THEN (tags->>'lanes')::int END as lanes,
-       round((cos(radians(36)) / cos(radians(ST_Y(centroid))))::numeric, 2)::real as scale
-FROM geo_places
-WHERE geom_type = 'area' AND tags->>'leisure' = 'track'
-  AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom)
-  AND COALESCE(split_part(tags->>'sport', ';', 1), 'running') IN ('running', 'athletics')
-UNION ALL
-SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
-       id, geom,
-       CASE WHEN geom_type = 'line' THEN 'line' ELSE 'surface' END as kind,
-       CASE WHEN tags->>'lanes' ~ '^[1-9][0-9]?$' THEN (tags->>'lanes')::int END as lanes,
-       round((cos(radians(36)) / cos(radians(ST_Y(centroid))))::numeric, 2)::real as scale
-FROM geo_places
-WHERE geom_type IN ('area', 'line') AND tags->>'leisure' = 'track'
-  AND NOT (geom_type = 'area' AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom))
-  AND COALESCE(split_part(tags->>'sport', ';', 1), 'running') IN ('running', 'athletics');
-SELECT ensure_stored_layer('sport_tracks', 'v1');
+-- Preserve the three running kinds and keep other sports out of them. A
+-- closed way is generally imported as an area even when it traces a lap.
+-- A ring with a cutout, or explicit area=yes, maps the surface itself.
+WITH candidates AS (
+  SELECT *, lower(trim(split_part(tags->>'sport', ';', 1))) AS sport_tag,
+         lower(coalesce(tags->>'skatepark:feature', tags->>'skateboard:feature',
+             CASE WHEN tags->>'sport' = 'skateboard' THEN tags->>'man_made' END)) AS obstacle_tag
+  FROM geo_places
+  WHERE geom_type IN ('area', 'line')
+    AND (tags @> '{"leisure":"track"}' OR tags ? 'mtb:scale' OR tags ? 'mtb:scale:imba'
+         OR tags @> '{"sport":"mtb"}' OR tags @> '{"sport":"mountain_biking"}'
+         OR tags ? 'skatepark:feature' OR tags ? 'skateboard:feature' OR tags @> '{"sport":"skateboard"}')
+), classified AS (
+  SELECT *, CASE
+    WHEN obstacle_tag IN ('bowl','ramp','halfpipe','quarterpipe','funbox','ledge','rail','bank','stairs')
+      THEN 'skate_feature'
+    WHEN tags->>'leisure' = 'track' AND coalesce(sport_tag, 'running') IN ('running','athletics') THEN
+      CASE WHEN geom_type = 'line' THEN 'line'
+           WHEN area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom) THEN 'oval'
+           ELSE 'surface' END
+    WHEN tags->>'highway' = 'raceway' OR tags->>'indoor' = 'yes' OR coalesce(tags->>'tunnel', 'no') <> 'no' THEN NULL
+    WHEN tags->>'leisure' = 'track'
+      AND sport_tag IN ('horse_racing','equestrian','cycling','bmx','motocross','motor','motorcycle_trial','karting') THEN
+      CASE WHEN geom_type = 'area' AND (tags->>'area' = 'yes' OR ST_NRings(geom) > ST_NumGeometries(geom))
+           THEN 'course_area' ELSE 'course' END
+    WHEN (tags->>'highway' IN ('path','cycleway','track','bridleway') OR tags->>'leisure' = 'track')
+      AND (tags ? 'mtb:scale' OR tags ? 'mtb:scale:imba' OR sport_tag IN ('mtb','mountain_biking'))
+      AND coalesce(tags->>'area','no') <> 'yes' AND coalesce(tags->>'bicycle','') NOT IN ('no','private','dismount')
+      AND coalesce(tags->>'access','') NOT IN ('no','private') THEN 'mtb'
+    END AS kind,
+    substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::real AS metres
+  FROM candidates
+)
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS fid, id,
+       CASE WHEN kind = 'oval' THEN ST_Boundary(ST_ForcePolygonCCW(geom))
+            WHEN kind IN ('course','mtb') AND geom_type = 'area' THEN ST_Boundary(geom)
+            ELSE geom END AS geom, kind,
+       CASE WHEN tags->>'lanes' ~ '^[1-9][0-9]?$' THEN (tags->>'lanes')::int END AS lanes,
+       round((cos(radians(36)) / cos(radians(ST_Y(centroid))))::numeric, 2)::real AS scale,
+       name, sport_tag AS sport, tags->>'surface' AS surface,
+       CASE WHEN metres BETWEEN 0.2 AND 60 THEN metres END AS width,
+       CASE WHEN kind = 'skate_feature' THEN obstacle_tag END AS obstacle,
+       CASE WHEN kind = 'mtb' THEN nullif(tags->>'mtb:scale','') END AS mtb_scale,
+       CASE WHEN kind = 'mtb' THEN nullif(tags->>'mtb:scale:imba','') END AS imba,
+       -- Polygon winding is not a direction of travel.
+       CASE WHEN geom_type = 'line' THEN
+         CASE coalesce(tags->>'oneway:bicycle',tags->>'oneway')
+           WHEN 'yes' THEN 1 WHEN '1' THEN 1 WHEN 'true' THEN 1 WHEN '-1' THEN -1 END
+       END AS oneway
+FROM classified WHERE kind IS NOT NULL;
+SELECT ensure_stored_layer('sport_tracks', 'v2');
 
 -- Racing circuits: `highway=raceway`, from kart tracks to speedways. The basemap
 -- has their lines, but neither what is raced on them nor how wide they are.
@@ -1085,6 +1116,12 @@ WITH course AS MATERIALIZED (
          NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') as sport,
          NULLIF(tags->>'surface', '') as surface,
          substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::float8 as tagged,
+         -- A pit lane can double as a short circuit. Do not classify an
+         -- alternating or multi-use stretch from a name fragment.
+         CASE WHEN COALESCE(tags->>'oneway','') <> 'alternating' AND COALESCE(name,'') NOT LIKE '%;%' AND
+             (tags->>'raceway' IN ('pit_lane','pit_entry','pit_exit') OR tags->>'service' = 'pit_lane'
+              OR lower(btrim(name)) ~ '(^| )pit (lane|entry|exit)$')
+           THEN true END AS pit,
          COALESCE(tags->>'bridge', 'no') <> 'no' as bridge,
          COALESCE(substring(tags->>'layer' from '^\s*([+-]?[0-9]{1,2})\s*$')::smallint,
                   CASE WHEN COALESCE(tags->>'bridge', 'no') <> 'no' THEN 1 ELSE 0 END)::smallint as layer
@@ -1143,14 +1180,18 @@ SELECT t.fid, t.id, t.geom, t.kind, t.sport, t.surface,
          WHEN t.sport IS NULL AND s.len < 500 THEN 6
          ELSE 11
        END::numeric, 1)::real as width,
-       t.bridge, t.layer
+       t.bridge, t.layer, t.pit
 FROM track t
 JOIN size s ON s.sport IS NOT DISTINCT FROM t.sport AND s.track = t.track
 LEFT JOIN room r ON r.track = t.track AND t.sport = 'karting'
 UNION ALL
-SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer
-FROM course WHERE kind = 'area';
-SELECT ensure_stored_layer('raceways', 'v1');
+SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer, NULL
+FROM course WHERE kind = 'area'
+UNION ALL
+SELECT osm_id * 4, id, geom, 'start_finish', NULL, NULL, NULL, NULL, NULL, NULL
+FROM geo_places WHERE osm_type = 'N' AND geom_type = 'point'
+  AND (tags @> '{"raceway":"start-finish"}' OR tags @> '{"raceway":"start_finish"}');
+SELECT ensure_stored_layer('raceways', 'v2');
 
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.

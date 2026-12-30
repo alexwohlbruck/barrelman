@@ -782,7 +782,7 @@ postgres:
       buffer: 64
       clip_geom: true
 
-    # Running tracks, from `sport_tracks` (see import/create-detail-views.sql).
+    # Sports courses, from `sport_tracks` (see import/create-detail-views.sql).
     sport_tracks:
       schema: public
       table: sport_tracks
@@ -796,6 +796,14 @@ postgres:
         kind: kind
         lanes: lanes
         scale: scale
+        name: name
+        sport: sport
+        surface: surface
+        width: width
+        obstacle: obstacle
+        mtb_scale: mtb_scale
+        imba: imba
+        oneway: oneway
       buffer: 64
       clip_geom: true
 
@@ -844,6 +852,7 @@ postgres:
         width: width
         bridge: bridge
         layer: layer
+        pit: pit
       buffer: 64
       clip_geom: true
 

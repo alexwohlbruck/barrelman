@@ -10,6 +10,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.104] - 2026-12-29
+
+### Added
+
+* **Outdoor courses and trails.** Rebuild `sport_tracks` once to include mapped equestrian and cycling tracks, mountain bike trails with their original grading systems, and skatepark obstacles. The running track kinds remain unchanged. Rebuild `raceways` to include mapped start/finish points and flag dedicated pit lanes.
+
 ## [0.10.103] - 2026-12-29
 
 ### Added
