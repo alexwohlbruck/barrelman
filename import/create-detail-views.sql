@@ -1116,6 +1116,12 @@ WITH course AS MATERIALIZED (
          NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') as sport,
          NULLIF(tags->>'surface', '') as surface,
          substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::float8 as tagged,
+         -- A pit lane can double as a short circuit. Do not classify an
+         -- alternating or multi-use stretch from a name fragment.
+         CASE WHEN COALESCE(tags->>'oneway','') <> 'alternating' AND COALESCE(name,'') NOT LIKE '%;%' AND
+             (tags->>'raceway' IN ('pit_lane','pit_entry','pit_exit') OR tags->>'service' = 'pit_lane'
+              OR lower(btrim(name)) ~ '(^| )pit (lane|entry|exit)$')
+           THEN true END AS pit,
          COALESCE(tags->>'bridge', 'no') <> 'no' as bridge,
          COALESCE(substring(tags->>'layer' from '^\s*([+-]?[0-9]{1,2})\s*$')::smallint,
                   CASE WHEN COALESCE(tags->>'bridge', 'no') <> 'no' THEN 1 ELSE 0 END)::smallint as layer
@@ -1174,14 +1180,18 @@ SELECT t.fid, t.id, t.geom, t.kind, t.sport, t.surface,
          WHEN t.sport IS NULL AND s.len < 500 THEN 6
          ELSE 11
        END::numeric, 1)::real as width,
-       t.bridge, t.layer
+       t.bridge, t.layer, t.pit
 FROM track t
 JOIN size s ON s.sport IS NOT DISTINCT FROM t.sport AND s.track = t.track
 LEFT JOIN room r ON r.track = t.track AND t.sport = 'karting'
 UNION ALL
-SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer
-FROM course WHERE kind = 'area';
-SELECT ensure_stored_layer('raceways', 'v1');
+SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer, NULL
+FROM course WHERE kind = 'area'
+UNION ALL
+SELECT osm_id * 4, id, geom, 'start_finish', NULL, NULL, NULL, NULL, NULL, NULL
+FROM geo_places WHERE osm_type = 'N' AND geom_type = 'point'
+  AND (tags @> '{"raceway":"start-finish"}' OR tags @> '{"raceway":"start_finish"}');
+SELECT ensure_stored_layer('raceways', 'v2');
 
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.

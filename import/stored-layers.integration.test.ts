@@ -153,6 +153,12 @@ const features: Feature[] = [
   path('25 0, 25.01 0', { highway: 'raceway', name: 'below', tunnel: 'yes' }),
   area(26, 0, 0.001, { highway: 'raceway', name: 'tarmac', area: 'yes' }),
 
+  point(24, 0, { raceway: 'start-finish' }),
+  line(27, 0, { highway: 'raceway' }, 'Pit Lane'),
+  line(28, 0, { highway: 'raceway' }, 'Pit Lane;1/4 Mile track'),
+  line(29, 0, { highway: 'raceway', oneway: 'alternating' }, 'Pit Lane'),
+  line(30, 0, { highway: 'raceway', raceway: 'pit_entry' }),
+
   point(-73.95, 40.7, { amenity: 'bench' }),
   point(2.3, 48.87, { highway: 'street_lamp', direction: '90' }),
   point(139.71, 35.61, { amenity: 'waste_basket' }),
@@ -391,7 +397,7 @@ run('stored tile layers', () => {
 
   test('racing circuits are as wide as their sport and their room', async () => {
     const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, ST_AsText(l.geom) AS wkt
-      FROM raceways_live l JOIN geo_places p USING (id)`
+      FROM raceways_live l JOIN geo_places p USING (id) WHERE p.tags ? 'name'`
     const all = Object.fromEntries(rows.map(r => [r.name, r]))
     expect(Object.keys(all).sort()).toEqual(['long', 'motor', 'over', 'short', 'tagged', 'tarmac', 'tight'])
     expect(all.tight).toMatchObject({ kind: 'line', sport: 'karting', width: 4.5, bridge: false, layer: 0 })
@@ -403,6 +409,13 @@ run('stored tile layers', () => {
     expect(all.motor).toMatchObject({ sport: 'motor', width: 11 })
     expect(all.tagged).toMatchObject({ width: 15.5, layer: -1, wkt: 'LINESTRING(24.01 0,24 0)' })
     expect(all.tarmac).toMatchObject({ kind: 'area', width: null })
+  })
+
+  test('raceways carry marked starts and dedicated pit lanes only', async () => {
+    const rows = await sql`SELECT kind, pit, ST_X(ST_StartPoint(geom)) AS x, GeometryType(geom) AS shape FROM raceways_live`
+    expect(rows.find(r => r.kind === 'start_finish')).toMatchObject({ shape: 'POINT', pit: null })
+    expect(rows.filter(r => r.pit).map(r => r.x).sort()).toEqual([27, 30])
+    for (const x of [28, 29]) expect(rows.find(r => r.x === x)).toMatchObject({ kind: 'line', pit: null })
   })
 
   test('airfields are laid out from their thresholds', async () => {

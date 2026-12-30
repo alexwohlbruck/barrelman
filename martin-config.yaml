@@ -852,6 +852,7 @@ postgres:
         width: width
         bridge: bridge
         layer: layer
+        pit: pit
       buffer: 64
       clip_geom: true
 
