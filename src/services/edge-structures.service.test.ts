@@ -55,12 +55,13 @@ test('slow decks and tunnels share a deadline and keep their mapped extents with
     { edge: 5, way: 11, tags: { tunnel: 'yes', layer: '-1' }, coords: [at(100), at(200)] },
   ]
   let decks = 0, tunnels = 0
+  let requested: number[] = []
   const source = {
     tags: async () => new Map(),
-    decks: (ids: number[]) => { decks++; expect(ids).toEqual([10]); return new Promise<never>(() => {}) },
+    decks: (ids: number[]) => { decks++; requested = ids; return new Promise<never>(() => {}) },
     tunnels: () => { tunnels++; return new Promise<never>(() => {}) },
   }
-  const expected = [
+  const expected: Awaited<ReturnType<typeof edgeStructures>> = [
     { edge: 3, kind: 'bridge', layer: 2, ways: [10], startDistance: 0, endDistance: 100 },
     { edge: 5, kind: 'tunnel', layer: -1, ways: [11], startDistance: 0, endDistance: 100 },
   ]
@@ -69,6 +70,7 @@ test('slow decks and tunnels share a deadline and keep their mapped extents with
   expect(await edgeStructures(edges, source, 100)).toEqual(expected)
   expect(await edgeStructures(edges, source, 40)).toEqual(expected)
   expect([decks, tunnels]).toEqual([1, 1])
+  expect(requested).toEqual([10])
   const failed = async () => { throw new Error('height store unavailable') }
   expect(await edgeStructures(edges, { ...source, decks: failed, tunnels: failed })).toEqual(expected)
 }, 1000)
