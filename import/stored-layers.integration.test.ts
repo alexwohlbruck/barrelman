@@ -433,7 +433,9 @@ run('stored tile layers', () => {
     expect(of('displaced')).toMatchObject([{ width: 46, wkt: 'LINESTRING(-73.78 40.598,-73.78 40.6)' }])
     expect(of('stopway')).toHaveLength(1)
 
-    const area = of('runway', '18/36')[0]
+    // Two fixtures share this ref. Adding courses changes generated ids
+    // and may put the 45 m crossing runway first in an unordered query.
+    const area = of('runway', '18/36').find(r => r.wkt.includes('-79.6 '))!
     expect(area.width).toBeGreaterThan(38)
     expect(area.width).toBeLessThan(42)
     expect([of('runway', '09/27')[0].a_ref, of('runway', '09/27')[0].b_ref].sort()).toEqual(['09', '27'])
