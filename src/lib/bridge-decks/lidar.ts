@@ -210,8 +210,8 @@ function besideTwin(s: Surface, measured: Map<Surface, number[]>): boolean {
   return false
 }
 
-/** The roadway, walkway or track beside a deck that the deck would leave by a storey, though it stays where the ordinary
- * solve has it: that one was not read, or its reading was refused there. One corrected alone looks worse than neither. */
+/** The roadway, walkway or track beside a deck that the deck would leave by a storey, though it stays about where the
+ * ordinary solve has it: that one was not read, or its reading was refused there. One corrected alone looks worse than neither. */
 function leavesTwin(s: Surface, solved: Surface[], proposed: Map<Surface, number[]>): Surface | undefined {
   const { points, kind, layer, edges } = s.chain
   const track = kind === 'rail'
@@ -220,8 +220,8 @@ function leavesTwin(s: Surface, solved: Surface[], proposed: Map<Surface, number
   return solved.find(o => {
     if (o === s || (o.chain.kind === 'rail') !== track || o.chain.layer !== layer || !meet(grow(box(o.chain.points), own + Math.max(...o.chain.edges)), box(points))) return false
     const left = points.filter((p, i) => (outside(o, p) ?? Infinity) <= own && Math.abs(height(o, p) - s.z[i]) <= TWINS.level &&
-      Math.abs(height(o, p, proposed.get(o)) - height(o, p)) <= TWINS.level && Math.abs(height(o, p) - z[i]) >= LEVELS)
-    return left.length >= SEEN_ABOVE.least && left.length >= SEEN_ABOVE.share * points.length
+      2 * Math.abs(height(o, p, proposed.get(o)) - height(o, p)) < Math.abs(z[i] - s.z[i]) && Math.abs(height(o, p, proposed.get(o)) - z[i]) >= LEVELS)
+    return left.length >= SEEN_ABOVE.least && left.length >= SEEN_ABOVE.share * Math.min(points.length, o.chain.points.length)
   })
 }
 

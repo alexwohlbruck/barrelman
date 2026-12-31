@@ -480,4 +480,9 @@ test('one roadway of two side by side is not taken a storey away from the other 
   const under = { under: (s: any) => (s.chain.ways[0] === 2 ? [80, 170, 260].map(at => ({ at, level: 7, kind: 'road' as const })) : []) }
   const [left, right] = pin(pair(), [one, two], under)
   expect(Math.max(...left.map((z: number, i: number) => Math.abs(z - right[i])))).toBeLessThan(2.5)
+  // Of a long roadway and a short one beside a part of it, each held elsewhere, neither goes alone.
+  const [long, short] = [line(0), line(0.0001).slice(20, 45)]
+  const held = { under: (s: any) => (s.chain.ways[0] === 2 ? [40, 100].map(at => ({ at, level: 7, kind: 'road' as const })) : []) }
+  const [far, near] = pin([flatDeck(1, long, 13), flatDeck(2, short, 13)], [readAt(1, long, 3.4), readAt(2, short, 3.4)], held)
+  expect(Math.max(...near.map((z: number, i: number) => Math.abs(z - far[i + 20])))).toBeLessThan(2.5)
 })
