@@ -78,3 +78,11 @@ test('past the deadline, no new tiles start and the response cannot change in th
   expect(reads).toBe(started)
   expect(ride.structures).toBeUndefined()
 })
+
+test('a gap in a deep subway bore does not bring the ride to the surface', async () => {
+  const ride = leg('SUBWAY', north(0, 1000))
+  const bores = [track(0, 400, -9, { deck: undefined }), track(700, 1000, -9, { deck: undefined, ways: [8] })]
+  await addLegStructures([{ legs: [ride] }], source(bores))
+  expect(ride.structures?.map(s => s.kind)).toEqual(['tunnel', 'ground', 'tunnel'])
+  expect(ride.structures!.flatMap(s => s.profile!.map(p => p[2]))).toEqual([-9, -9, -9, -9, -9, -9])
+})
