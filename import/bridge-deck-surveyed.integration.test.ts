@@ -126,8 +126,9 @@ run('decks of a surveyed bridge', () => {
     const [before] = await sql`
       SELECT id, kind, layer, to_json(ways) AS ways, heights, ST_AsGeoJSON(geom, 7)::json->'coordinates' AS coords
       FROM bridge_decks WHERE 6 = ANY(ways)`
+    // Less than a storey, as the roadway beside it has no reading and stays.
     const line = before.coords.map(([lng, lat]: number[], i: number) =>
-      [lng, lat, GROUND + 8 * Math.sin(Math.PI * i / (before.coords.length - 1))])
+      [lng, lat, Math.round((before.heights[i] + 2 * Math.sin(Math.PI * i / (before.coords.length - 1))) * 100) / 100])
     const path = join(meshDirectory, 'lidar.jsonl')
     writeFileSync(path, sealLidar(JSON.stringify({ id: before.id, ways: before.ways, kind: before.kind, layer: before.layer,
       datum: 'NAVD88', survey: 'test', year: 2020, seen: line.length, line })))
@@ -136,7 +137,7 @@ run('decks of a surveyed bridge', () => {
       process.env.BRIDGE_DECKS_LIDAR = path
       await buildArea(sql, flat(), [CELL], 0.02)
       const heights = async () => (await decks()).find(d => d.ways.includes('6'))!.heights
-      expect(await heights()).toEqual(line.map((p: number[]) => Math.round(p[2] * 100) / 100))
+      expect(await heights()).toEqual(line.map((p: number[]) => p[2]))
       await sql`UPDATE geo_places SET tags = tags || '{"reconstruction_date":"2022"}'::jsonb WHERE osm_id = 6`
       await buildArea(sql, flat(), [CELL], 0.02)
       expect(await heights()).toEqual(before.heights)
