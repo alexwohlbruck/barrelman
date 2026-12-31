@@ -1,7 +1,7 @@
 # Vendored map assets
 
 Served by `/fonts` and `/sprites` (`src/routes/map-assets.ts`) for the styles
-in `src/styles/`, and by `/tiles/objects/models` (`src/routes/object-models.ts`). Baked into the image by the Dockerfile's `COPY . .`.
+in `src/styles/`, and by `/tiles/objects/models` (`src/routes/object-models.ts`) and `/tiles/objects/flags` (`src/routes/object-flags.ts`). Baked into the image by the Dockerfile's `COPY . .`.
 
 ## Fonts
 
@@ -40,3 +40,14 @@ fences and other small objects from [Parchment](https://github.com/alexwohlbruck
 (`web/public/models`), unchanged, under Parchment's licence, which is this
 repository's too. The hash is the first 12 hex digits of its SHA-256. To
 update it, replace the file with the newer one; there must be only one.
+
+## Flags
+
+`objects/flags/<key>.png` are flags drawn small by `tools/flags/build.py`.
+Which flags there are comes from the
+[name-suggestion-index](https://github.com/osmlab/name-suggestion-index)
+(BSD-3-Clause) and [Wikidata](https://www.wikidata.org) (CC0). The drawings are
+from Wikimedia Commons, only those marked public domain, CC0 or free for any use.
+A country whose drawing there asks for more has that of
+[country-flags](https://github.com/hampusborgos/country-flags) (public domain).
+`objects/flags/index.json` gives the file, its SHA-1 and its licence for each.

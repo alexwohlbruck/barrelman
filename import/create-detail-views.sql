@@ -1711,6 +1711,319 @@ WHERE geom_type IN ('point', 'area')
   AND COALESCE(tags->>'generator:place', '') <> 'roof';
 SELECT ensure_stored_layer('wind_turbines', 'v1');
 
+-- The name of a flag without the words that only say it is one: `Flag of the
+-- Netherlands` and `Netherlands` are the same. As `plain` in tools/flags/build.py.
+CREATE OR REPLACE FUNCTION flag_word(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT trim(regexp_replace(regexp_replace(regexp_replace(
+    trim(replace(lower(value), '_', ' ')), '^(the )?flag of ', ''), '^the ', ''), '( state| national)? flag$', ''))
+$$;
+
+-- Names, codes and Wikidata ids of flags, and the key of the picture of each: an
+-- id as it is, `of` and the id of whose flag it is, `=` and an ISO code, or a name
+-- as `flag_word` makes it.
+CREATE TABLE IF NOT EXISTS flag_names (name text PRIMARY KEY, key text NOT NULL);
+WITH listed AS (SELECT name, key FROM jsonb_each_text(
+-- <flags: written by tools/flags/build.py>
+'{
+"''s-gravenhage":"Q17493086","=AD":"AD","=AE":"AE","=AF":"AF","=AG":"AG","=AI":"AI","=AL":"AL","=AM":"AM","=AN":"AN","=AO":"AO","=AQ":"AQ","=AR":"AR",
+"=AS":"AS","=AT":"AT","=AU":"AU","=AU-ACT":"AU-ACT","=AU-NSW":"AU-NSW","=AU-NT":"AU-NT","=AU-QLD":"AU-QLD","=AU-SA":"AU-SA","=AU-TAS":"AU-TAS",
+"=AU-VIC":"AU-VIC","=AU-WA":"AU-WA","=AW":"AW","=AX":"AX","=AZ":"AZ","=BA":"BA","=BB":"BB","=BD":"BD","=BE":"BE","=BE-BRU":"BE-BRU",
+"=BE-VAN":"BE-VAN","=BE-VLG":"BE-VLG","=BE-VLI":"BE-VLI","=BE-VOV":"BE-VOV","=BE-VWV":"BE-VWV","=BE-WAL":"BE-WAL","=BE-WBR":"BE-WBR",
+"=BE-WHT":"BE-WHT","=BE-WLX":"BE-WLX","=BE-WNA":"BE-WNA","=BF":"BF","=BG":"BG","=BH":"BH","=BI":"BI","=BJ":"BJ","=BM":"BM","=BN":"BN","=BO":"BO",
+"=BR":"BR","=BS":"BS","=BT":"BT","=BW":"BW","=BY":"BY","=BZ":"BZ","=CA":"CA","=CA-AB":"CA-AB","=CA-BC":"CA-BC","=CA-NB":"CA-NB","=CA-NL":"CA-NL",
+"=CA-NS":"CA-NS","=CA-NT":"CA-NT","=CA-NU":"CA-NU","=CA-ON":"CA-ON","=CA-PE":"CA-PE","=CA-QC":"CA-QC","=CA-SK":"CA-SK","=CA-YT":"CA-YT","=CC":"CC",
+"=CD":"CD","=CF":"CF","=CG":"CG","=CH":"CH","=CI":"CI","=CK":"CK","=CL":"CL","=CM":"CM","=CN":"CN","=CO":"CO","=CR":"CR","=CU":"CU","=CV":"CV",
+"=CX":"CX","=CY":"CY","=CZ":"CZ","=DE":"DE","=DE-BB":"DE-BB","=DE-BE":"DE-BE","=DE-BW":"DE-BW","=DE-BY":"DE-BY","=DE-HB":"DE-HB","=DE-MV":"DE-MV",
+"=DE-NI":"DE-NI","=DE-NW":"DE-NW","=DE-RP":"DE-RP","=DE-SH":"DE-SH","=DE-SL":"DE-SL","=DE-SN":"DE-SN","=DE-ST":"DE-ST","=DE-TH":"DE-TH","=DJ":"DJ",
+"=DK":"DK","=DM":"DM","=DO":"DO","=DZ":"DZ","=EC":"EC","=EE":"EE","=EG":"EG","=ER":"ER","=ES":"ES","=ES-AS":"ES-AS","=ES-CM":"ES-CM","=ES-CN":"ES-CN",
+"=ES-CT":"ES-CT","=ES-EX":"ES-EX","=ES-GA":"ES-GA","=ES-IB":"ES-IB","=ES-MC":"ES-MC","=ES-MD":"ES-MD","=ES-NC":"ES-NC","=ES-RI":"ES-RI",
+"=ES-VC":"ES-VC","=ET":"ET","=EU":"EU","=FI":"FI","=FJ":"FJ","=FK":"FK","=FM":"FM","=FO":"FO","=FR":"FR","=FR-ARA":"FR-ARA","=FR-BFC":"FR-BFC",
+"=FR-COR":"FR-COR","=FR-CVL":"FR-CVL","=FR-GF":"FR-GF","=FR-GP":"FR-GP","=FR-IDF":"FR-IDF","=FR-MQ":"FR-MQ","=FR-NAQ":"FR-NAQ","=FR-NOR":"FR-NOR",
+"=FR-RE":"FR-RE","=FR-YT":"FR-YT","=GA":"GA","=GB":"GB","=GB-ENG":"GB-ENG","=GB-NIR":"GB-NIR","=GB-SCT":"GB-SCT","=GB-WLS":"GB-WLS","=GD":"GD",
+"=GE":"GE","=GG":"GG","=GH":"GH","=GI":"GI","=GL":"GL","=GM":"GM","=GN":"GN","=GQ":"GQ","=GR":"GR","=GS":"GS","=GT":"GT","=GU":"GU","=GW":"GW",
+"=GY":"GY","=HK":"HK","=HN":"HN","=HR":"HR","=HT":"HT","=HU":"HU","=ID":"ID","=IE":"IE","=IL":"IL","=IM":"IM","=IN":"IN","=IO":"IO","=IQ":"IQ",
+"=IR":"IR","=IS":"IS","=IT":"IT","=JE":"JE","=JM":"JM","=JO":"JO","=JP":"JP","=JP-01":"JP-01","=JP-02":"JP-02","=JP-03":"JP-03","=JP-04":"JP-04",
+"=JP-05":"JP-05","=JP-06":"JP-06","=JP-07":"JP-07","=JP-08":"JP-08","=JP-09":"JP-09","=JP-10":"JP-10","=JP-11":"JP-11","=JP-12":"JP-12",
+"=JP-13":"JP-13","=JP-14":"JP-14","=JP-15":"JP-15","=JP-16":"JP-16","=JP-17":"JP-17","=JP-18":"JP-18","=JP-19":"JP-19","=JP-20":"JP-20",
+"=JP-21":"JP-21","=JP-22":"JP-22","=JP-23":"JP-23","=JP-24":"JP-24","=JP-25":"JP-25","=JP-26":"JP-26","=JP-27":"JP-27","=JP-28":"JP-28",
+"=JP-29":"JP-29","=JP-30":"JP-30","=JP-31":"JP-31","=JP-32":"JP-32","=JP-33":"JP-33","=JP-35":"JP-35","=JP-36":"JP-36","=JP-38":"JP-38",
+"=JP-39":"JP-39","=JP-40":"JP-40","=JP-41":"JP-41","=JP-42":"JP-42","=JP-43":"JP-43","=JP-44":"JP-44","=JP-45":"JP-45","=JP-46":"JP-46",
+"=JP-47":"JP-47","=KE":"KE","=KG":"KG","=KH":"KH","=KI":"KI","=KM":"KM","=KN":"KN","=KP":"KP","=KR":"KR","=KW":"KW","=KY":"KY","=KZ":"KZ","=LA":"LA",
+"=LB":"LB","=LC":"LC","=LI":"LI","=LK":"LK","=LR":"LR","=LS":"LS","=LT":"LT","=LU":"LU","=LV":"LV","=LY":"LY","=MA":"MA","=MC":"MC","=MD":"MD",
+"=ME":"ME","=MG":"MG","=MH":"MH","=MK":"MK","=ML":"ML","=MM":"MM","=MN":"MN","=MO":"MO","=MP":"MP","=MR":"MR","=MS":"MS","=MT":"MT","=MU":"MU",
+"=MV":"MV","=MW":"MW","=MX":"MX","=MY":"MY","=MZ":"MZ","=NA":"NA","=NE":"NE","=NF":"NF","=NG":"NG","=NI":"NI","=NL":"NL","=NL-DR":"NL-DR",
+"=NL-FL":"NL-FL","=NL-FR":"NL-FR","=NL-GE":"NL-GE","=NL-GR":"NL-GR","=NL-LI":"NL-LI","=NL-NB":"NL-NB","=NL-NH":"NL-NH","=NL-OV":"NL-OV",
+"=NL-UT":"NL-UT","=NL-ZE":"NL-ZE","=NL-ZH":"NL-ZH","=NO":"NO","=NP":"NP","=NR":"NR","=NU":"NU","=NZ":"NZ","=OM":"OM","=PA":"PA","=PE":"PE","=PG":"PG",
+"=PH":"PH","=PK":"PK","=PL":"PL","=PN":"PN","=PR":"PR","=PS":"PS","=PT":"PT","=PW":"PW","=PY":"PY","=RO":"RO","=RS":"RS","=RU":"RU","=RW":"RW",
+"=SA":"SA","=SB":"SB","=SC":"SC","=SD":"SD","=SE":"SE","=SG":"SG","=SH":"SH","=SI":"SI","=SK":"SK","=SL":"SL","=SM":"SM","=SN":"SN","=SO":"SO",
+"=SR":"SR","=SS":"SS","=ST":"ST","=SU":"SU","=SV":"SV","=SX":"SX","=SY":"SY","=SZ":"SZ","=TA":"TA","=TC":"TC","=TD":"TD","=TG":"TG","=TH":"TH",
+"=TJ":"TJ","=TK":"TK","=TL":"TL","=TM":"TM","=TN":"TN","=TO":"TO","=TR":"TR","=TT":"TT","=TV":"TV","=TW":"TW","=TZ":"TZ","=UA":"UA","=UG":"UG",
+"=US":"US","=US-AK":"US-AK","=US-AL":"US-AL","=US-AR":"US-AR","=US-AZ":"US-AZ","=US-CA":"US-CA","=US-CO":"US-CO","=US-CT":"US-CT","=US-DC":"US-DC",
+"=US-DE":"US-DE","=US-FL":"US-FL","=US-GA":"US-GA","=US-HI":"US-HI","=US-IA":"US-IA","=US-ID":"US-ID","=US-IL":"US-IL","=US-IN":"US-IN",
+"=US-KS":"US-KS","=US-KY":"US-KY","=US-LA":"US-LA","=US-MA":"US-MA","=US-MD":"US-MD","=US-ME":"US-ME","=US-MI":"US-MI","=US-MN":"US-MN",
+"=US-MO":"US-MO","=US-MS":"US-MS","=US-MT":"US-MT","=US-NC":"US-NC","=US-ND":"US-ND","=US-NE":"US-NE","=US-NH":"US-NH","=US-NJ":"US-NJ",
+"=US-NM":"US-NM","=US-NV":"US-NV","=US-NY":"US-NY","=US-OH":"US-OH","=US-OK":"US-OK","=US-OR":"US-OR","=US-PA":"US-PA","=US-RI":"US-RI",
+"=US-SC":"US-SC","=US-SD":"US-SD","=US-TN":"US-TN","=US-TX":"US-TX","=US-UT":"US-UT","=US-VA":"US-VA","=US-VT":"US-VT","=US-WA":"US-WA",
+"=US-WI":"US-WI","=US-WV":"US-WV","=US-WY":"US-WY","=UY":"UY","=UZ":"UZ","=VA":"VA","=VC":"VC","=VE":"VE","=VG":"VG","=VI":"VI","=VN":"VN","=VU":"VU",
+"=WS":"WS","=XK":"XK","=YE":"YE","=ZA":"ZA","=ZM":"ZM","=ZW":"ZW","Q1004161":"NL-FR","Q101472":"ID","Q101769":"GA","Q102184":"DJ","Q102198":"SD",
+"Q102392":"GB-SCT","Q10255463":"JP-32","Q10259860":"JP-31","Q10259917":"JP-30","Q10260857":"JP-28","Q102939":"HN","Q102944":"CV","Q102953":"GW",
+"Q102960":"NG","Q102967":"CI","Q102977":"MR","Q102987":"HT","Q102993":"SZ","Q103001":"MW","Q103019":"MG","Q103037":"UG","Q103046":"NE","Q103055":"LI",
+"Q103064":"KP","Q103070":"TG","Q103084":"BI","Q10323532":"JP-25","Q10327845":"JP-23","Q10330482":"JP-22","Q10331599":"JP-16","Q10333600":"JP-18",
+"Q10337049":"JP-19","Q10338599":"JP-20","Q10339074":"JP-15","Q10340050":"JP-14","Q103414":"GD","Q10341503":"JP-12","Q103447":"BS","Q10362198":"JP-11",
+"Q10364601":"JP-10","Q10367791":"JP-09","Q10371999":"JP-08","Q10373575":"JP-07","Q10374554":"JP-06","Q10375300":"JP-05","Q10375927":"JP-04",
+"Q104351":"BB","Q104864896":"FR-BFC","Q104969":"LS","Q105643":"TV","Q1064042":"AU-NSW","Q1074327":"AU-TAS","Q108111555":"Q108111555",
+"Q1084035":"Q1084035","Q10867036":"JP-24","Q10883252":"JP-26","Q10885976":"JP-41","Q10903291":"JP-01","Q1091279":"AU-WA","Q1091411":"ES-NC",
+"Q10933740":"JP-44","Q10938356":"JP-27","Q10942266":"JP-29","Q10950393":"JP-45","Q11044739":"JP-35","Q110622521":"BE-VAN","Q11071629":"JP-36",
+"Q1122078":"CA-AB","Q1130142":"Q1130142","Q114642869":"Q114642869","Q114643306":"Q114643306","Q11472270":"JP-33","Q11493576":"JP-38",
+"Q11568240":"JP-43","Q11592479":"JP-40","Q11652663":"JP-42","Q1165949":"CA-ON","Q11672428":"JP-39","Q117758":"KI","Q1193967":"Q1193967",
+"Q119605":"US-NJ","Q12143738":"FR-CVL","Q121688":"ES","Q122462":"MX","Q122482":"Q122482","Q124020":"CH","Q124329":"AO","Q126622":"IR","Q127155":"CZ",
+"Q127179":"BD","Q127296":"KR","Q127974":"UA","Q128347":"PK","Q128480":"IL","Q1285625":"Q1285625","Q128812":"PT","Q129132":"GR","Q12989":"BE-VLG",
+"Q12990":"BE","Q130442":"BJ","Q130449":"LV","Q130458":"EG","Q130481":"BH","Q130774":"AR","Q130807":"SI","Q130811":"RO","Q131147":"CN","Q131204":"VN",
+"Q131469":"MT","Q131650":"KZ","Q132633":"BY","Q133015":"HR","Q133022":"LU","Q134247":"AE","Q134252":"BF","Q134521":"BT","Q134627":"PH","Q134874":"BO",
+"Q134885":"TH","Q134933":"SN","Q135014":"GM","Q135034":"AG","Q1402799":"Q1402799","Q1418784":"CA-NB","Q1426379":"Q1426379","Q1426515":"ES-MD",
+"Q1426561":"CA-NT","Q1426612":"ES-RI","Q1426630":"CA-NU","Q14515862":"BE-VOV","Q1463762":"Q1463762","Q148199":"DE-TH","Q148807":"ES-CT",
+"Q154823":"LK","Q156564":"US-AK","Q158591":"GG","Q159538":"SO","Q159741":"NP","Q159746":"MC","Q159865":"MA","Q159872":"CM","Q15994084":"PR",
+"Q159986":"ZW","Q160124":"TJ","Q160242":"BW","Q160250":"ZA","Q160255":"PE","Q160260":"NZ","Q160425":"CO","Q160676":"GH","Q160861":"SK","Q160872":"CL",
+"Q160877":"SA","Q162033":"BA","Q162068":"ET","Q162699":"YE","Q162781":"IQ","Q162789":"TN","Q162980":"ME","Q162999":"KH","Q163008":"CU","Q163333":"CG",
+"Q163753":"MM","Q163832":"RS","Q164584":"CD","Q165230":"SU","Q165500":"GN","Q165538":"VE","Q165542":"EC","Q165545":"KW","Q165550":"OM","Q165552":"MN",
+"Q165641":"KG","Q165775":"CF","Q165811":"TD","Q165822":"NA","Q165872":"BN","Q165905":"KE","Q16611":"RU","Q167119":"MK","Q167584":"MD","Q168711":"XK",
+"Q168912":"SL","Q168917":"KM","Q168925":"SM","Q168935":"MY","Q168941":"PA","Q169192":"BZ","Q169441":"MV","Q169903":"ML","Q169907":"ST","Q170064":"JO",
+"Q170289":"CR","Q170465":"PY","Q170543":"RW","Q170554":"GQ","Q170555":"ER","Q170795":"LR","Q170809":"TZ","Q170814":"ZM","Q171103":"UY",
+"Q171117":"GB-ENG","Q171124":"GY","Q172446":"Q172446","Q172517":"JM","Q172530":"QA","Q172533":"NI","Q173201":"SC","Q173535":"TW","Q173548":"MU",
+"Q173554":"SV","Q1740429":"Q1740429","Q174487":"KY","Q17493086":"Q17493086","Q178179":"GT","Q1788743":"Q1788743","Q179383":"DM","Q180725":"SR",
+"Q18088291":"BE-WNA","Q181120":"KN","Q182514":"FJ","Q182782":"SS","Q184265":"DO","Q184268":"GL","Q184283":"TT","Q184584":"VC","Q184596":"LC",
+"Q185271":"PG","Q185273":"FK","Q185277":"NR","Q185285":"VU","Q1856088":"Q1856088","Q185692":"GB-WLS","Q186226":"IM","Q186456":"HK","Q188072":"TO",
+"Q1882040":"Q1882040","Q1882506":"NL-FL","Q188477":"WS","Q188609":"PW","Q188839":"AW","Q189604":"AI","Q189612":"JE","Q18983":"US-PA","Q18993":"US-VA",
+"Q19000":"US-TX","Q190064":"BM","Q19016":"US-NY","Q190648":"FM","Q191731":"PS","Q193693":"CK","Q19373":"US-SC","Q19374":"US-LA","Q19379":"US-NC",
+"Q19427":"US-OR","Q1976984":"BE-WLX","Q1987259":"AQ","Q20020313":"Q20020313","Q200260":"MH","Q202189":"NU","Q202610":"AX","Q2029729":"Q2029729",
+"Q204120":"VG","Q204143":"TC","Q204666":"VI","Q2062018":"CA-YT","Q207518":"Q207518","Q20900820":"JP-13","Q209219":"FR-MQ","Q209963":"AN",
+"Q211579":"SH","Q2132438":"NL-UT","Q2133401":"NL-LI","Q219726":"US-HI","Q221881":"US-MA","Q224972":"ES-CN","Q2250163":"NL-NB","Q225360":"BG",
+"Q2263781":"BE-WHT","Q2264438":"FR-COR","Q2265085":"NL-DR","Q2330297":"NL-OV","Q235445":"NF","Q235829":"GU","Q235846":"PN","Q2366349":"Q2366349",
+"Q238759":"MO","Q241083":"US-WI","Q242502":"AS","Q245213":"GS","Q245269":"MS","Q2465763":"BE-WBR","Q2474848":"BE-BRU","Q248102":"US-NH",
+"Q252995":"AU-ACT","Q258262":"US-OK","Q2584616":"NL-ZE","Q2586101":"NL-GR","Q2586114":"NL-GE","Q2616924":"NL-NH","Q2616930":"NL-ZH","Q26491":"GE",
+"Q266618":"CA-PE","Q270377":"TK","Q2728883":"Q2728883","Q2742210":"Q2742210","Q284396":"US-KS","Q285418":"US-MI","Q2914899":"Q2914899",
+"Q2963124":"BE-VWV","Q301628":"US-MS","Q3039088":"Q3039088","Q3039109":"FR-NOR","Q30768":"TL","Q328889":"MP","Q328895":"CC","Q329280":"IO",
+"Q33037":"GI","Q330517":"US-CA","Q33213":"AM","Q336328":"CX","Q34494":"AU-VIC","Q34599":"LY","Q36005":"LB","Q369618":"Q369618","Q369833":"US-AR",
+"Q383109":"AU-QLD","Q390593":"FR-GP","Q392167":"CA-QC","Q41327":"TM","Q41673":"IN","Q42436":"PL","Q42537":"US","Q42876":"IT","Q43175":"JP",
+"Q43192":"FR","Q435103":"ES-IB","Q45136":"SY","Q4575":"FO","Q459788":"Q459788","Q46008":"LA","Q4633":"CY","Q463964":"GB-NIR","Q46585":"NL",
+"Q46835":"AT","Q47013273":"Q47013273","Q47891":"FI","Q48160":"DE","Q483659":"SG","Q483774":"UZ","Q48409":"AL","Q484249":"MZ","Q492524":"US-WY",
+"Q492541":"US-IA","Q492546":"US-CO","Q495469":"DE-NI","Q497997":"US-AL","Q499127":"US-ME","Q51401":"Q51401","Q520966":"US-RI","Q524824":"US-VT",
+"Q525410":"FR-RE","Q527953":"BE-VLI","Q543471":"ES-MC","Q5456649":"FR-IDF","Q5456760":"JP-03","Q5456858":"Q5456858","Q5456894":"Q5456894",
+"Q5456895":"Q5456895","Q5456898":"Q5456898","Q5456899":"Q5456899","Q558375":"DE-BB","Q562077":"DE-HB","Q567838":"US-SD","Q583037":"ES-AS",
+"Q590821":"US-KY","Q599323":"AU-NT","Q601391":"ES-CM","Q60149":"DK","Q601976":"CA-NS","Q604735":"SX","Q605149":"FR-YT","Q605195":"US-TN",
+"Q60845891":"FR-ARA","Q617649":"BE-WAL","Q632491":"US-AZ","Q633087":"US-MT","Q636719":"CA-NL","Q637134":"CA-BC","Q642998":"US-NM","Q663111":"DE-MV",
+"Q66424359":"FR-NAQ","Q673117":"US-IN","Q676623":"US-GA","Q687062":"DE-ST","Q687222":"DE-NW","Q693558":"CA-SK","Q693701":"DE-SN","Q693717":"DE-SL",
+"Q693758":"DE-RP","Q698379":"DE-SH","Q698762":"DE-BW","Q707471":"DE-BY","Q7218569":"JP-17","Q730106":"US-FL","Q731163":"US-WA","Q734071":"US-NE",
+"Q736625":"US-UT","Q736760":"US-ID","Q74484535":"Q74484535","Q752557":"US-MO","Q752559":"US-OH","Q752562":"US-NV","Q752566":"US-DE","Q752569":"US-MD",
+"Q752573":"US-CT","Q752837":"US-IL","Q75374":"SB","Q763140":"ES-EX","Q7751423":"JP-02","Q783490":"Q783490","Q79874":"AF","Q80110":"CA","Q81286":"SE",
+"Q81471":"EE","Q81477":"LT","Q81526":"AD","Q81676":"AU","Q818665":"TA","Q81952":"TR","Q819691":"DE-BE","Q81970":"HU","Q82194":"BR","Q82205":"IE",
+"Q82236":"AZ","Q828147":"US-MN","Q83149":"NO","Q83278":"GB","Q83392":"DZ","Q837312":"US-ND","Q843879":"US-WV","Q854428":"FR-GF","Q8944860":"JP-21",
+"Q8980059":"JP-47","Q8980339":"JP-46","Q906340":"US-DC","Q912854":"AU-SA","Q933011":"ES-VC","Q93335":"IS","Q938601":"ES-GA","Q94652289":"Q94652289",
+"Q96633914":"Q96633914","Q98055852":"EU","Q98609686":"Q98609686","aboriginal australians":"Q1285625","afro-american":"Q2029729",
+"aichi prefecture":"JP-23","akita prefecture":"JP-05","alabama":"US-AL","alaska":"US-AK","alba nuadh":"CA-NS","albania":"AL","alberta":"CA-AB",
+"algeria":"DZ","american samoa":"AS","amsterdam":"Q1426379","andorra":"AD","angola":"AO","anguilla":"AI","antarctica":"AQ","antigua and barbuda":"AG",
+"antwerpen":"BE-VAN","aomori prefecture":"JP-02","argentina":"AR","arizona":"US-AZ","arkansas":"US-AR","armenia":"AM","army":"Q5456898","aruba":"AW",
+"asean":"Q783490","asturias":"ES-AS","asturies":"ES-AS","australia":"AU","australian aboriginal":"Q1285625","australian capital territory":"AU-ACT",
+"austria":"AT","auvergne-rhône-alpes":"FR-ARA","azerbaijan":"AZ","baden":"Q1882040","baden-württemberg":"DE-BW","bahamas":"BS","bahrain":"BH",
+"bailiwick of guernsey":"GG","bailiwick of jersey":"JE","baleares":"ES-IB","balearic islands":"ES-IB","balears":"ES-IB","bangladesh":"BD",
+"bangsamoro":"Q74484535","barbados":"BB","bayern":"DE-BY","belarus":"BY","belgium":"BE","belize":"BZ","bendera ya taifa":"Q2029729","benin":"BJ",
+"berlin":"DE-BE","bermuda":"BM","bhutan":"BT","black liberation":"Q2029729","bolivia":"BO","bosnia and herzegovina":"BA","botswana":"BW",
+"bourgogne-franche-comté":"FR-BFC","brabant wallon":"BE-WBR","brandenburg":"DE-BB","brazil":"BR","bremen":"DE-HB","british columbia":"CA-BC",
+"british indian ocean territory":"IO","british virgin islands":"VG","brunei":"BN","brussels-capital region":"BE-BRU","buddhism":"Q1130142",
+"buddhist":"Q1130142","bulgaria":"BG","burkina faso":"BF","burundi":"BI","california":"US-CA","cambodia":"KH","cameroon":"CM","canada":"CA",
+"canarias":"ES-CN","canary islands":"ES-CN","cape verde":"CV","castile-la mancha":"ES-CM","castilla-la mancha":"ES-CM","catalonha":"ES-CT",
+"catalonia":"ES-CT","catalunya":"ES-CT","cataluña":"ES-CT","cayman islands":"KY","cccp":"SU","central african republic":"CF",
+"centre-val de loire":"FR-CVL","chad":"TD","chartered community of navarre":"ES-NC","cherokee nation":"Q5456858","chiba prefecture":"JP-12",
+"chicago":"Q1402799","chicasaw":"Q114643306","chickasaw nation":"Q114643306","chile":"CL","china":"CN","choctaw":"Q114642869",
+"choctaw nation":"Q114642869","choctaw nation of oklahoma":"Q114642869","christian":"Q1084035","christianity":"Q1084035","christmas island":"CX",
+"coast guard":"Q5456895","cocos (keeling) islands":"CC","colombia":"CO","colombie-britannique":"CA-BC","colorado":"US-CO",
+"community of madrid":"ES-MD","comoros":"KM","comunidad de madrid":"ES-MD","comunidad foral de navarra":"ES-NC","comunidad valenciana":"ES-VC",
+"comunitat valenciana":"ES-VC","confederate":"Q1788743","confederate states of america":"Q1788743","connecticut":"US-CT","cook islands":"CK",
+"coq wallon":"BE-WAL","corse":"FR-COR","costa rica":"CR","croatia":"HR","cuba":"CU","cyprus":"CY","czech republic":"CZ","czechia":"CZ",
+"côte d''ivoire":"CI","delaware":"US-DE","democratic republic of the congo":"CD","denmark":"DK","djibouti":"DJ","dominica":"DM",
+"dominican republic":"DO","drenthe":"NL-DR","east timor":"TL","ecuador":"EC","egypt":"EG","ehime prefecture":"JP-38","eindhoven":"Q2728883",
+"el salvador":"SV","england":"GB-ENG","equatorial guinea":"GQ","eritrea":"ER","esperanto":"Q2742210","estonia":"EE","estremadura":"ES-EX",
+"eswatini":"SZ","ethiopia":"ET","europe":"Q122482","european union":"EU","extremadura":"ES-EX","falkland islands":"FK","faroe islands":"FO",
+"federated states of micronesia":"FM","fiji":"FJ","finland":"FI","flemish region":"BE-VLG","fleurdelisé":"CA-QC","flevoland":"NL-FL",
+"florida":"US-FL","france":"FR","friesland":"NL-FR","fukui prefecture":"JP-18","fukuoka prefecture":"JP-40","fukushima prefecture":"JP-07",
+"gabon":"GA","galicia":"ES-GA","galiza":"ES-GA","gambia":"GM","gay":"Q51401","gay pride":"Q51401","gelderland":"NL-GE","germany":"DE","ghana":"GH",
+"gibraltar":"GI","gifu prefecture":"JP-21","great britain":"GB","greece":"GR","greenland":"GL","grenada":"GD","groningen":"NL-GR",
+"guadeloupe":"FR-GP","guam":"GU","guatemala":"GT","guernsey":"GG","guinea":"GN","guinea-bissau":"GW","gunma prefecture":"JP-10","guyana":"GY",
+"guyane":"FR-GF","hague":"Q17493086","hainaut":"BE-WHT","haiti":"HT","hawaii":"US-HI","hokkaido":"JP-01","honduras":"HN","hong kong":"HK",
+"hungary":"HU","hyogo prefecture":"JP-28","ibaraki prefecture":"JP-08","iceland":"IS","idaho":"US-ID","illes balears":"ES-IB","illinois":"US-IL",
+"india":"IN","indiana":"US-IN","indonesia":"ID","international african":"Q2029729","iowa":"US-IA","iran":"IR","iraq":"IQ","ireland":"IE",
+"ishikawa prefecture":"JP-17","islamic republic of afghanistan":"Q108111555","islas baleares":"ES-IB","islas canarias":"ES-CN","isle of man":"IM",
+"israel":"IL","italy":"IT","ivory coast":"CI","iwate prefecture":"JP-03","jamaica":"JM","japan":"JP","jersey":"JE","jordan":"JO",
+"kagoshima prefecture":"JP-46","kanagawa prefecture":"JP-14","kansas":"US-KS","kazakhstan":"KZ","kentucky":"US-KY","kenya":"KE","kiribati":"KI",
+"kochi prefecture":"JP-39","kosovo":"XK","kumamoto prefecture":"JP-43","kuwait":"KW","kyoto prefecture":"JP-26","kyrgyzstan":"KG","la rioja":"ES-RI",
+"la réunion":"FR-RE","labrador":"CA-NL","laos":"LA","latvia":"LV","lebanon":"LB","lesotho":"LS","lgbt pride":"Q51401","lgbt+ rights":"Q96633914",
+"liberia":"LR","libya":"LY","liechtenstein":"LI","lithuania":"LT","lone star":"US-TX","louisiana":"US-LA","macau":"MO","madagascar":"MG",
+"madrid":"ES-MD","maine":"US-ME","malawi":"MW","malaysia":"MY","maldives":"MV","mali":"ML","malta":"MT","marcus garvey":"Q2029729",
+"marshall islands":"MH","martinique":"FR-MQ","maryland":"US-MD","massachusetts":"US-MA","mauritania":"MR","mauritius":"MU","mayotte":"FR-YT",
+"mecklenburg-vorpommern":"DE-MV","mexico":"MX","mia":"Q1463762","michigan":"US-MI","mie prefecture":"JP-24","minnesota":"US-MN",
+"missing in action":"Q1463762","mississippi":"US-MS","missouri":"US-MO","miyagi prefecture":"JP-04","miyazaki prefecture":"JP-45","moldova":"MD",
+"monaco":"MC","mongolia":"MN","montana":"US-MT","montenegro":"ME","montserrat":"MS","morocco":"MA","mozambique":"MZ","murcia":"ES-MC",
+"murcia region":"ES-MC","myanmar":"MM","nafarroa":"ES-NC","nafarroako foru komunitatea":"ES-NC","nagano prefecture":"JP-20",
+"nagasaki prefecture":"JP-42","namibia":"NA","namur":"BE-WNA","nara prefecture":"JP-29","national league of pow/mia families":"Q1463762",
+"nato":"Q459788","nauru":"NR","navajo":"Q20020313","navajo nation":"Q20020313","navarra":"ES-NC","navarra - nafarroa":"ES-NC","navarre":"ES-NC",
+"navy":"Q5456899","nebraska":"US-NE","nepal":"NP","netherlands":"NL","netherlands antilles":"AN","nevada":"US-NV","new brunswick":"CA-NB",
+"new hampshire":"US-NH","new jersey":"US-NJ","new mexico":"US-NM","new south wales":"AU-NSW","new york":"US-NY","new zealand":"NZ",
+"newfoundland":"CA-NL","newfoundland and labrador":"CA-NL","nicaragua":"NI","niedersachsen":"DE-NI","niger":"NE","nigeria":"NG",
+"niigata prefecture":"JP-15","niue":"NU","noord-brabant":"NL-NB","noord-holland":"NL-NH","nord-ouest":"CA-NT","nordrhein-westfalen":"DE-NW",
+"norfolk island":"NF","normandie":"FR-NOR","north atlantic treaty organization":"Q459788","north brabant":"NL-NB","north carolina":"US-NC",
+"north dakota":"US-ND","north holland":"NL-NH","north korea":"KP","north macedonia":"MK","northern cyprus":"Q207518","northern ireland":"GB-NIR",
+"northern mariana islands":"MP","northern territory":"AU-NT","northwest territories":"CA-NT","norway":"NO","nouveau-brunswick":"CA-NB",
+"nouvelle-aquitaine":"FR-NAQ","nouvelle-écosse":"CA-NS","nova scotia":"CA-NS","nunavut":"CA-NU","of Q1000":"GA","of Q1005":"GM","of Q1006":"GN",
+"of Q1007":"GW","of Q1008":"CI","of Q1009":"CM","of Q1011":"CV","of Q1013":"LS","of Q1014":"LR","of Q1016":"LY","of Q1019":"MG","of Q1020":"MW",
+"of Q1025":"MR","of Q1027":"MU","of Q1028":"MA","of Q1029":"MZ","of Q1030":"NA","of Q1032":"NE","of Q1033":"NG","of Q1036":"UG","of Q1037":"RW",
+"of Q1037393":"JP-01","of Q1039":"ST","of Q1041":"SN","of Q1042":"SC","of Q1044":"SL","of Q1045":"SO","of Q1049":"SD","of Q1050":"SZ",
+"of Q1065":"Q172446","of Q1093":"NL-LI","of Q1095":"BE-VLI","of Q1101":"NL-NB","of Q1113":"BE-VWV","of Q1114":"BE-VOV","of Q1116":"BE-VAN",
+"of Q1122":"BE-WBR","of Q11220":"Q5456899","of Q11223":"Q5456894","of Q11224":"Q5456895","of Q1125":"BE-WNA","of Q1126":"BE-WLX","of Q1129":"BE-WHT",
+"of Q114":"KE","of Q115":"ET","of Q1166":"US-MI","of Q117":"GH","of Q11703":"VI","of Q1183":"PR","of Q1194":"DE-SH","of Q1196":"DE-MV",
+"of Q1197":"DE-NI","of Q1198":"DE-NW","of Q1200":"DE-RP","of Q1201":"DE-SL","of Q1202":"DE-SN","of Q1204":"US-IL","of Q1205":"DE-TH",
+"of Q1206":"DE-ST","of Q12060728":"Q1285625","of Q1207":"US-ND","of Q120730":"JP-26","of Q1208":"DE-BB","of Q1211":"US-SD","of Q1212":"US-MT",
+"of Q1214":"US-WY","of Q1221":"US-ID","of Q1223":"US-WA","of Q1227":"US-NV","of Q122723":"JP-27","of Q123258":"JP-40","of Q123376":"JP-38",
+"of Q1246":"XK","of Q125863":"JP-06","of Q1261":"US-CO","of Q127264":"JP-35","of Q127513":"JP-14","of Q127877":"JP-20","of Q128186":"JP-11",
+"of Q128196":"JP-24","of Q129499":"JP-10","of Q1297":"Q1402799","of Q130290":"JP-28","of Q130300":"JP-45","of Q130308":"JP-43","of Q131277":"JP-21",
+"of Q131281":"JP-17","of Q131287":"JP-29","of Q131314":"JP-30","of Q131320":"JP-22","of Q131358":"JP-25","of Q132705":"JP-15","of Q132720":"JP-19",
+"of Q132751":"JP-32","of Q132929":"JP-16","of Q132936":"JP-33","of Q13353":"MS","of Q133879":"JP-18","of Q133924":"JP-44","of Q133935":"JP-31",
+"of Q134093":"JP-39","of Q1370":"US-VA","of Q1371":"US-WV","of Q1384":"US-NY","of Q1387":"US-RI","of Q1391":"US-MD","of Q13917":"FR-IDF",
+"of Q1393":"US-DE","of Q13947":"FR-CVL","of Q1397":"US-OH","of Q1400":"US-PA","of Q1408":"US-NJ","of Q1410":"GI","of Q14112":"FR-COR",
+"of Q1415":"US-IN","of Q142":"FR","of Q1428":"US-GA","of Q143":"Q2742210","of Q1439":"US-TX","of Q145":"GB","of Q1454":"US-NC","of Q1456":"US-SC",
+"of Q14708404":"Q5456858","of Q14773":"MO","of Q148":"CN","of Q1490":"JP-13","of Q1494":"US-MS","of Q1509":"US-TN","of Q15180":"SU",
+"of Q1522":"US-NM","of Q1527":"US-MN","of Q1537":"US-WI","of Q1546":"US-IA","of Q155":"BR","of Q1553":"US-NE","of Q1558":"US-KS","of Q15701":"JP-46",
+"of Q1581":"US-MO","of Q1588":"US-LA","of Q159":"RU","of Q159583":"Q79198","of Q16":"CA","of Q1603":"US-KY","of Q160420":"JP-41","of Q160734":"JP-36",
+"of Q1612":"US-AR","of Q1649":"US-OK","of Q16551":"US-VT","of Q165862":"Q2914899","of Q16635":"GU","of Q16641":"AS","of Q16644":"MP",
+"of Q169376":"JP-42","of Q17":"JP","of Q17012":"FR-GP","of Q17054":"FR-MQ","of Q17063":"FR-YT","of Q17070":"FR-RE","of Q173":"US-AL",
+"of Q176":"CA-QC","of Q17625913":"Q96633914","of Q1783171":"Q20020313","of Q180573":"Q1740429","of Q18221":"TC","of Q183":"DE",
+"of Q18338206":"FR-ARA","of Q184":"BY","of Q18578267":"FR-BFC","of Q18677875":"FR-NOR","of Q18678082":"FR-NAQ","of Q189":"IS",
+"of Q189125":"Q47013273","of Q1904":"CA-ON","of Q191":"EE","of Q192184":"SH","of Q1951":"CA-AB","of Q1952":"CA-NS","of Q1965":"CA-NB",
+"of Q1973":"CA-BC","of Q1978":"CA-PE","of Q1989":"CA-SK","of Q20":"NO","of Q2003":"CA-NL","of Q2007":"CA-NT","of Q2009":"CA-YT","of Q2023":"CA-NU",
+"of Q21":"GB-ENG","of Q211":"LV","of Q212":"UA","of Q21203":"AW","of Q213":"CZ","of Q214":"SK","of Q215":"SI","of Q217":"MD","of Q218":"RO",
+"of Q219":"BG","of Q219060":"PS","of Q22":"GB-SCT","of Q220982":"TA","of Q221":"MK","of Q222":"AL","of Q223":"GL","of Q224":"HR","of Q225":"BA",
+"of Q227":"AZ","of Q228":"AD","of Q229":"CY","of Q230":"GE","of Q231":"BE-WAL","of Q232":"KZ","of Q233":"MT","of Q235":"MC","of Q236":"ME",
+"of Q23635":"BM","of Q23681":"Q207518","of Q237":"VA","of Q238":"SM","of Q240":"BE-BRU","of Q241":"CU","of Q242":"BZ","of Q244":"BB",
+"of Q24879":"DE-HB","of Q25":"GB-WLS","of Q252":"ID","of Q25227":"AN","of Q25228":"AI","of Q25230":"GG","of Q25305":"VG","of Q258":"ZA",
+"of Q26":"GB-NIR","of Q262":"DZ","of Q26273":"SX","of Q265":"UZ","of Q2680952":"Q1856088","of Q26988":"CK","of Q27":"IE","of Q28":"HU",
+"of Q282739":"Q2029729","of Q29":"ES","of Q298":"CL","of Q30":"US","of Q30747910":"Q108111555","of Q31":"BE","of Q31057":"NF","of Q31063":"CX",
+"of Q32":"LU","of Q3206":"AU-WA","of Q3224":"AU-NSW","of Q3235":"AU-NT","of Q3258":"AU-ACT","of Q33":"FI","of Q3336808":"Q114643306","of Q334":"SG",
+"of Q34":"SE","of Q34020":"NU","of Q34366":"AU-TAS","of Q347":"LI","of Q35":"DK","of Q35086":"GS","of Q35672":"PN","of Q35715":"AU-SA","of Q36":"PL",
+"of Q36004":"CC","of Q36074":"AU-QLD","of Q36600":"Q17493086","of Q36687":"AU-VIC","of Q36823":"TK","of Q37":"LT","of Q3769":"FR-GF","of Q38":"IT",
+"of Q3845":"Q2366349","of Q39":"CH","of Q3908":"ES-GA","of Q3934":"ES-AS","of Q398":"BH","of Q399":"AM","of Q40":"AT","of Q4018":"ES-NC",
+"of Q403":"RS","of Q408":"AU","of Q41":"GR","of Q414":"AR","of Q419":"PE","of Q423":"KP","of Q424":"KH","of Q43":"TR","of Q43448":"IO",
+"of Q44843":"JP-09","of Q45":"PT","of Q458":"EU","of Q46":"Q122482","of Q4628":"FO","of Q47134":"Q369618","of Q47896":"JP-04","of Q48326":"JP-03",
+"of Q5043":"Q1084035","of Q51":"AQ","of Q5103726":"Q114642869","of Q51406":"Q51401","of Q55":"NL","of Q55088961":"Q94652289","of Q5689":"AX",
+"of Q5705":"ES-CT","of Q5720":"ES-VC","of Q5727":"ES-RI","of Q574":"TL","of Q5748":"ES-CM","of Q5756":"ES-MD","of Q5765":"ES-IB","of Q5772":"ES-MC",
+"of Q5777":"ES-EX","of Q5785":"KY","of Q5813":"ES-CN","of Q61":"US-DC","of Q615914":"Q3039088","of Q64":"DE-BE","of Q657":"TD","of Q664":"NZ",
+"of Q668":"IN","of Q672":"TV","of Q678":"TO","of Q683":"WS","of Q685":"SB","of Q686":"VU","of Q6877935":"Q1882040","of Q691":"PG","of Q694":"NL-ZH",
+"of Q695":"PW","of Q697":"NR","of Q6974069":"Q1463762","of Q701":"NL-NH","of Q702":"FM","of Q705":"NL-ZE","of Q707":"NL-FL","of Q709":"MH",
+"of Q710":"KI","of Q711":"MN","of Q712":"FJ","of Q71699":"JP-02","of Q717":"VE","of Q71707":"JP-07","of Q7184":"Q459788","of Q724":"US-ME",
+"of Q730":"SR","of Q733":"PY","of Q734":"GY","of Q736":"EC","of Q739":"CO","of Q748":"Q1130142","of Q750":"BO","of Q752":"NL-GR","of Q754":"TT",
+"of Q757":"VC","of Q759":"US-NH","of Q760":"LC","of Q763":"KN","of Q766":"JM","of Q766445":"JP-47","of Q769":"GD","of Q77":"UY","of Q770":"NL-FR",
+"of Q771":"US-MA","of Q772":"NL-DR","of Q773":"NL-OV","of Q774":"GT","of Q775":"NL-GE","of Q776":"NL-UT","of Q7768":"Q783490","of Q778":"BS",
+"of Q779":"US-CT","of Q7808426":"Q98609686","of Q781":"AG","of Q782":"US-HI","of Q783":"HN","of Q784":"DM","of Q785":"JE","of Q786":"DO",
+"of Q79":"EG","of Q790":"HT","of Q792":"SV","of Q794":"IR","of Q796":"IQ","of Q797":"US-AK","of Q800":"CR","of Q80011":"JP-12","of Q801":"IL",
+"of Q804":"PA","of Q80434":"JP-23","of Q805":"YE","of Q806550":"Q74484535","of Q810":"JO","of Q811":"NI","of Q812":"US-FL","of Q813":"KG",
+"of Q816":"US-AZ","of Q817":"KW","of Q81863":"JP-05","of Q819":"LA","of Q81931":"Q1788743","of Q822":"LB","of Q824":"US-OR","of Q826":"MV",
+"of Q829":"US-UT","of Q83273":"JP-08","of Q833":"MY","of Q836":"MM","of Q837":"NP","of Q842":"OM","of Q843":"PK","of Q846":"QA","of Q851":"SA",
+"of Q854":"LK","of Q858":"SY","of Q863":"TJ","of Q8646":"HK","of Q865":"TW","of Q869":"TH","of Q874":"TM","of Q878":"AE","of Q881":"VN",
+"of Q884":"KR","of Q889":"AF","of Q902":"BD","of Q912":"ML","of Q916":"AO","of Q917":"BT","of Q921":"BN","of Q9212":"Q5456898","of Q924":"TZ",
+"of Q928":"PH","of Q929":"CF","of Q9337":"BE-VLG","of Q945":"TG","of Q948":"TN","of Q953":"ZM","of Q954":"ZW","of Q958":"SS","of Q96":"MX",
+"of Q962":"BJ","of Q963":"BW","of Q9648":"FK","of Q965":"BF","of Q967":"BI","of Q9676":"IM","of Q970":"KM","of Q971":"CG","of Q974":"CD",
+"of Q977":"DJ","of Q980":"DE-BY","of Q983":"GQ","of Q9832":"Q2728883","of Q985":"DE-BW","of Q986":"ER","of Q9899":"Q1426379","of Q99":"US-CA",
+"ohio":"US-OH","oita prefecture":"JP-44","okayama prefecture":"JP-33","okinawa prefecture":"JP-47","oklahoma":"US-OK","oman":"OM","ontario":"CA-ON",
+"oost-vlaanderen":"BE-VOV","oregon":"US-OR","osaka prefecture":"JP-27","overijssel":"NL-OV","pakistan":"PK","palau":"PW","palestine":"PS",
+"pan-african":"Q2029729","pan-africanism":"Q2029729","panama":"PA","papua new guinea":"PG","paraguay":"PY","pennsylvania":"US-PA",
+"people''s republic of china":"CN","peru":"PE","philippines":"PH","pitcairn islands":"PN","poland":"PL","portugal":"PT","pow":"Q1463762",
+"pow/mia":"Q1463762","prince edward island":"CA-PE","principado de asturias":"ES-AS","principáu d''asturies":"ES-AS","prisoner of war":"Q1463762",
+"prisoners of war":"Q1463762","progress pride":"Q96633914","puerto rico":"PR","qatar":"QA","queensland":"AU-QLD","québec":"CA-QC","raf":"Q2914899",
+"rbg":"Q2029729","red black green":"Q2029729","región de murcia":"ES-MC","republic of cyprus":"CY","republic of ireland":"IE",
+"republic of the congo":"CG","rheinland-pfalz":"DE-RP","rhode island":"US-RI","roblanvera":"ES-RI","romania":"RO","rotterdam":"Q1856088",
+"royal air force":"Q2914899","royal air force ensign":"Q2914899","russia":"RU","rwanda":"RW","saarland":"DE-SL","sachsen":"DE-SN",
+"sachsen-anhalt":"DE-ST","saga prefecture":"JP-41","saguenay–lac-saint-jean":"Q3039088","saint helena, ascension and tristan da cunha":"SH",
+"saint kitts and nevis":"KN","saint lucia":"LC","saint vincent and the grenadines":"VC","saitama prefecture":"JP-11","samoa":"WS","san marino":"SM",
+"saskatchewan":"CA-SK","saudi arabia":"SA","schleswig-holstein":"DE-SH","scotland":"GB-SCT","senegal":"SN","senhera":"ES-CT",
+"senyera coronada":"ES-VC","serbia":"RS","seychelles":"SC","señera coronada":"ES-VC","shetland islands":"Q369618","shiga prefecture":"JP-25",
+"shimane prefecture":"JP-32","shizuoka prefecture":"JP-22","siam":"TH","sierra leone":"SL","singapore":"SG","sint maarten":"SX","slovakia":"SK",
+"slovenia":"SI","solomon islands":"SB","somalia":"SO","south africa":"ZA","south australia":"AU-SA","south carolina":"US-SC","south dakota":"US-SD",
+"south georgia and south sandwich islands":"GS","south georgia and the south sandwich islands":"GS","south holland":"NL-ZH","south korea":"KR",
+"south sudan":"SS","south vietnam":"Q1740429","soviet union":"SU","soviets":"SU","space force":"Q94652289","spain":"ES","sri lanka":"LK",
+"st. kitts and nevis":"KN","st. lucia":"LC","st. vincent and the grenadines":"VC","stars and stripes":"US","state of palestine":"PS","sudan":"SD",
+"suriname":"SR","sweden":"SE","switzerland":"CH","syria":"SY","são tomé and principe":"ST","são tomé and príncipe":"ST","taiwan":"TW",
+"tajikistan":"TJ","tanzania":"TZ","tasmania":"AU-TAS","tennessee":"US-TN","terre-neuve-et-labrador":"CA-NL","territoires du nord-ouest":"CA-NT",
+"texas":"US-TX","thailand":"TH","thüringen":"DE-TH","tino rangatiratanga":"Q98609686","tochigi prefecture":"JP-09","togo":"TG","tokelau":"TK",
+"tokushima prefecture":"JP-36","tokyo metropolis":"JP-13","tonga":"TO","tottori prefecture":"JP-31","toyama prefecture":"JP-16",
+"trans pride":"Q47013273","transgender pride":"Q47013273","trinidad and tobago":"TT","tristan da cunha":"TA","trnc":"Q207518","tunisia":"TN",
+"turkey":"TR","turkish republic of northern cyprus":"Q207518","turkmenistan":"TM","turks and caicos islands":"TC","tuvalu":"TV","uganda":"UG",
+"uk":"GB","ukraine":"UA","unia":"Q2029729","union":"GB","union jack":"GB","union of soviet socialist republics":"SU","united arab emirates":"AE",
+"united kingdom":"GB","united nations":"Q172446","united states":"US","united states air force":"Q5456894","united states army":"Q5456898",
+"united states coast guard":"Q5456895","united states navy":"Q5456899","united states of america":"US","united states space force":"Q94652289",
+"united states virgin islands":"VI","universal african":"Q2029729","uruguay":"UY","us air force":"Q5456894","us army":"Q5456898",
+"us coast guard":"Q5456895","us navy":"Q5456899","us space force":"Q94652289","usa":"US","usaf":"Q5456894","usar":"Q5456898","uscg":"Q5456895",
+"usn":"Q5456899","ussf":"Q94652289","ussr":"SU","utah":"US-UT","utrecht":"NL-UT","uzbekistan":"UZ","valencia":"ES-VC","valencian community":"ES-VC",
+"vanuatu":"VU","vatican":"Q79198","vatican city":"VA","venezuela":"VE","vermont":"US-VT","victoria":"AU-VIC","vietnam":"VN","virgin islands":"VI",
+"virginia":"US-VA","wakayama prefecture":"JP-30","wales":"GB-WLS","walloon region":"BE-WAL","washington":"US-WA","washington, d.c.":"US-DC",
+"west virginia":"US-WV","west-vlaanderen":"BE-VWV","western australia":"AU-WA","western new guinea":"Q2366349","wiphala":"Q1193967",
+"wisconsin":"US-WI","wyoming":"US-WY","yamagata prefecture":"JP-06","yamaguchi prefecture":"JP-35","yamanashi prefecture":"JP-19","yemen":"YE",
+"yukon":"CA-YT","zambia":"ZM","zeeland":"NL-ZE","zimbabwe":"ZW","zuid-holland":"NL-ZH","åland islands":"AX","île-de-france":"FR-IDF",
+"île-du-prince-édouard":"CA-PE","саюз савецкіх сацыялістычных рэспублік":"SU","союз радянських соціалістичних республік":"SU",
+"союз советских социалистических республик":"SU","ссср":"SU","ᓄᓇᑦᓯᐊᖅ":"CA-NT","ᓄᓇᕗᑦ":"CA-NU","三重県":"JP-24","三重県旗":"JP-24","京都府":"JP-26",
+"京都府旗":"JP-26","佐賀県":"JP-41","佐賀県旗":"JP-41","兵庫県":"JP-28","兵庫県旗":"JP-28","北海道":"JP-01","北海道旗":"JP-01","千葉県":"JP-12","千葉県旗":"JP-12","和歌山県":"JP-30",
+"和歌山県旗":"JP-30","埼玉県":"JP-11","埼玉県旗":"JP-11","大分県":"JP-44","大分県旗":"JP-44","大阪府":"JP-27","大阪府旗":"JP-27","奈良県":"JP-29","奈良県旗":"JP-29","宮城県":"JP-04",
+"宮城県旗":"JP-04","宮崎県":"JP-45","宮崎県旗":"JP-45","富山県":"JP-16","富山県旗":"JP-16","山口県":"JP-35","山口県旗":"JP-35","山形県":"JP-06","山形県旗":"JP-06","山梨県":"JP-19",
+"山梨県旗":"JP-19","岐阜県":"JP-21","岐阜県旗":"JP-21","岡山県":"JP-33","岡山県旗":"JP-33","岩手県":"JP-03","岩手県旗":"JP-03","島根県":"JP-32","島根県旗":"JP-32","徳島県":"JP-36",
+"徳島県旗":"JP-36","愛媛県":"JP-38","愛媛県旗":"JP-38","愛知県":"JP-23","愛知県旗":"JP-23","新潟県":"JP-15","新潟県旗":"JP-15","東京都":"JP-13","東京都旗":"JP-13","栃木県":"JP-09",
+"栃木県旗":"JP-09","沖縄県":"JP-47","沖縄県旗":"JP-47","滋賀県":"JP-25","滋賀県旗":"JP-25","熊本県":"JP-43","熊本県旗":"JP-43","石川県":"JP-17","石川県旗":"JP-17","神奈川県":"JP-14",
+"神奈川県旗":"JP-14","福井県":"JP-18","福井県旗":"JP-18","福岡県":"JP-40","福岡県旗":"JP-40","福島県":"JP-07","福島県旗":"JP-07","秋田県":"JP-05","秋田県旗":"JP-05","群馬県":"JP-10",
+"群馬県旗":"JP-10","茨城県":"JP-08","茨城県旗":"JP-08","長崎県":"JP-42","長崎県旗":"JP-42","長野県":"JP-20","長野県旗":"JP-20","青森県":"JP-02","青森県旗":"JP-02","静岡県":"JP-22",
+"静岡県旗":"JP-22","高知県":"JP-39","高知県旗":"JP-39","鳥取県":"JP-31","鳥取県旗":"JP-31","鹿児島県":"JP-46","鹿児島県旗":"JP-46"}'
+-- </flags>
+) AS l(name, key)), gone AS (
+  DELETE FROM flag_names f WHERE NOT EXISTS (SELECT 1 FROM listed l WHERE l.name = f.name))
+INSERT INTO flag_names SELECT name, key FROM listed
+ON CONFLICT (name) DO UPDATE SET key = excluded.key WHERE flag_names.key <> excluded.key;
+
+-- The flags a pole flies, as keys of the pictures under /tiles/objects/flags: up
+-- to three, the topmost first, parted by semicolons, or NULL where the tags name
+-- none there is a picture of. Whose flag it is counts only where the flag itself is
+-- not named, and `country` only where that is not said either. Where a pole stands
+-- is never asked.
+CREATE OR REPLACE FUNCTION pole_flags(tags jsonb) RETURNS text
+LANGUAGE plpgsql STABLE STRICT PARALLEL SAFE AS $$
+DECLARE
+  denied text[] := '{}';
+  kinds CONSTANT text[] := regexp_split_to_array(lower(COALESCE(tags->>'flag:type', 'national')), '\s*;\s*');
+  said text;
+  flown text;
+BEGIN
+  IF tags ? 'not:flag:wikidata' THEN
+    denied := ARRAY(SELECT key FROM flag_names WHERE name = ANY (regexp_split_to_array(tags->>'not:flag:wikidata', '\s*;\s*')));
+  END IF;
+  FOREACH said IN ARRAY ARRAY['flag:wikidata', 'flag:name', 'subject:wikidata', 'subject', 'country'] LOOP
+    -- A flag that is named but not known may be another one of the same country.
+    EXIT WHEN said LIKE 'subject%' AND tags ?| ARRAY['flag:wikidata', 'flag:name'];
+    EXIT WHEN said = 'country' AND (tags ?| ARRAY['subject', 'subject:wikidata'] OR NOT kinds && ARRAY['national', 'regional', 'state']);
+    CONTINUE WHEN tags->>said IS NULL;
+    -- One lookup a word, by the key: a join would hash the whole table for every pole.
+    SELECT string_agg(key, ';' ORDER BY nth) INTO flown FROM (
+      SELECT key, min(n) AS nth FROM (
+        SELECT n, (SELECT f.key FROM flag_names f WHERE f.name = CASE said
+          WHEN 'flag:wikidata' THEN word
+          WHEN 'subject:wikidata' THEN 'of ' || word
+          WHEN 'country' THEN '=' || upper(word)
+          ELSE flag_word(word) END) AS key
+        FROM regexp_split_to_table(tags->>said, '\s*;\s*') WITH ORDINALITY AS one(word, n)
+      ) k
+      WHERE key IS NOT NULL AND key <> ALL (denied)
+      GROUP BY key ORDER BY nth LIMIT 3
+    ) f;
+    IF flown IS NOT NULL THEN RETURN flown; END IF;
+  END LOOP;
+  RETURN NULL;
+END
+$$;
+
 -- Small things along streets that street_furniture leaves out. Hydrants and
 -- flagpoles look the same from every side; a post box and a bike dock face the
 -- nearest road unless OSM gives a direction. Hydrants in a wall or under a lid
@@ -1734,7 +2047,7 @@ DROP VIEW IF EXISTS street_objects_live;
 CREATE VIEW street_objects_live AS
 SELECT o.fid, o.id, o.geom, o.kind,
        COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity, NULL::real as width, NULL::real as depth,
-       o.colour, o.cap
+       o.colour, o.cap, o.flag
 FROM (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          id, geom,
@@ -1750,7 +2063,8 @@ FROM (
          COALESCE(osm_colour(tags->>'colour'), osm_colour(tags->>'color')) as colour,
          -- The top of a hydrant tells its flow in many cities.
          CASE WHEN tags->>'emergency' = 'fire_hydrant'
-              THEN COALESCE(osm_colour(tags->>'bonnet:colour'), osm_colour(tags->>'cap:colour')) END as cap
+              THEN COALESCE(osm_colour(tags->>'bonnet:colour'), osm_colour(tags->>'cap:colour')) END as cap,
+         CASE WHEN tags->>'man_made' = 'flagpole' THEN pole_flags(tags) END as flag
   FROM geo_places
   WHERE geom_type = 'point'
     AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
@@ -1764,7 +2078,7 @@ FROM (
   UNION ALL
   SELECT (s.osm_id * 4 + CASE s.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, s.id,
          CASE WHEN s.geom_type = 'point' THEN s.geom ELSE ST_PointOnSurface(s.geom) END as geom,
-         'bus_shelter' as kind, NULL::real as direction, NULL::real as height, NULL::int as capacity, NULL::text as colour, NULL::text as cap
+         'bus_shelter' as kind, NULL::real as direction, NULL::real as height, NULL::int as capacity, NULL::text as colour, NULL::text as cap, NULL::text as flag
   FROM geo_places s
   WHERE s.geom_type IN ('point', 'area')
     AND ((s.tags->>'highway' = 'bus_stop' AND s.tags->>'shelter' = 'yes')
@@ -1803,7 +2117,7 @@ UNION ALL
 SELECT (g.osm_id * 4 + 1), g.id, ST_Transform(ST_SetSRID(ST_MakePoint((ST_X(e.a) + ST_X(e.b)) / 2, (ST_Y(e.a) + ST_Y(e.b)) / 2), 3857), 4326),
        'gantry',
        ((e.along + CASE WHEN sin(radians(road.ahead + 180 - e.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
-       osm_metres(g.tags->>'height'), NULL, e.width::real, NULL, NULL, NULL
+       osm_metres(g.tags->>'height'), NULL, e.width::real, NULL, NULL, NULL, NULL
 FROM geo_places g
 CROSS JOIN LATERAL (
   SELECT p.a, p.b, degrees(ST_Azimuth(p.a, p.b)) as along, ST_Distance(p.a, p.b) * cos(radians(ST_Y(g.centroid))) as width
@@ -1832,7 +2146,7 @@ UNION ALL
 SELECT (b.osm_id * 4 + CASE b.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), b.id, ST_Transform(ST_Centroid(s.box), 4326),
        'bleachers',
        ((s.along + CASE WHEN sin(radians(pitch.bearing - s.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
-       osm_metres(b.tags->>'height'), NULL, s.width::real, s.depth::real, NULL, NULL
+       osm_metres(b.tags->>'height'), NULL, s.width::real, s.depth::real, NULL, NULL, NULL
 FROM geo_places b
 CROSS JOIN LATERAL (
   SELECT o.box, greatest(o.a, o.b) * o.k as width, least(o.a, o.b) * o.k as depth,
@@ -1861,7 +2175,7 @@ WHERE b.geom_type = 'area' AND b.tags->>'leisure' = 'bleachers'
   AND COALESCE(b.tags->>'building', 'no') = 'no' AND COALESCE(b.tags->>'indoor', 'no') = 'no'
   AND s.width BETWEEN 1.5 AND 120 AND s.depth BETWEEN 1 AND 25
   AND ST_Area(ST_Transform(b.geom, 3857)) > 0.8 * ST_Area(s.box);
-SELECT ensure_stored_layer('street_objects', 'v3');
+SELECT ensure_stored_layer('street_objects', 'v4');
 
 -- What rises above its surroundings without being mapped as a building, which
 -- buildings_3d draws. Lamp posts mapped as lighting masts are no higher than

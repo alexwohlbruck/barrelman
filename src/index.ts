@@ -25,6 +25,7 @@ import { tileRoutes } from './routes/tiles'
 import { styleRoutes } from './routes/styles'
 import { bridgeMeshRoutes } from './routes/bridge-meshes'
 import { landmarkRoutes } from './routes/landmarks'
+import { objectFlagRoutes } from './routes/object-flags'
 import { objectModelRoutes } from './routes/object-models'
 import { osmRoadRoutes } from './routes/osm-roads'
 import { graphhopperRoutes } from './routes/graphhopper'
@@ -207,6 +208,7 @@ const app = new Elysia()
   .use(consoleUiRoutes)
   .use(bridgeMeshRoutes)
   .use(landmarkRoutes)
+  .use(objectFlagRoutes)
   .use(objectModelRoutes)
   .use(osmRoadRoutes)
   .use(tileRoutes)

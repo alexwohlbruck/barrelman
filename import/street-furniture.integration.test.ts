@@ -171,6 +171,41 @@ run('street_furniture benches', () => {
       .toEqual({ kind: 'hydrant', colour: '#f2c500', cap: '#2255cc' })
   })
 
+  test('a flagpole says what it flies, and only what its tags say', async () => {
+    const flag = async (tags: Tags) => (await fields({ man_made: 'flagpole', ...tags }, 'street_objects_live')).flag
+    const national = { 'flag:type': 'national' }
+    expect(await flag({ ...national, 'flag:wikidata': 'Q42537', country: 'US' })).toBe('US')
+    expect(await flag({ 'flag:type': 'regional', 'flag:wikidata': 'Q19379' })).toBe('US-NC')
+    // A city has no code of its own.
+    expect(await flag({ 'flag:type': 'municipal', 'flag:wikidata': 'Q1402799' })).toBe('Q1402799')
+    // By name, however it is put; one that two places share says nothing.
+    for (const name of ['Netherlands', 'the Netherlands', 'Flag of the Netherlands', 'netherlands flag']) expect(await flag({ 'flag:name': name })).toBe('NL')
+    expect(await flag({ 'flag:name': 'North Carolina state flag' })).toBe('US-NC')
+    expect(await flag({ 'flag:name': 'Georgia' })).toBeUndefined()
+    // By whose it is, and by a country's code alone.
+    expect(await flag({ 'subject:wikidata': 'Q30' })).toBe('US')
+    expect(await flag({ ...national, country: 'fr' })).toBe('FR')
+    expect(await flag({ country: 'DE-BB' })).toBe('DE-BB')
+    // Several on one pole, the topmost first, without those nobody knows.
+    expect(await flag({ 'flag:wikidata': 'Q42537;Q1;Q1463762' })).toBe('US;Q1463762')
+    expect(await flag({ 'flag:name': 'United States; Texas; United States' })).toBe('US;US-TX')
+    expect(await flag({ 'flag:wikidata': 'Q42537;Q19379;Q1402799;Q43192' })).toBe('US;US-NC;Q1402799')
+  })
+
+  test('a flagpole whose flag is not known names none', async () => {
+    const all = (tags: Tags) => fields({ man_made: 'flagpole', ...tags }, 'street_objects_live')
+    const none = { kind: 'flagpole' }
+    expect(await all({})).toEqual(none)
+    expect(await all({ 'flag:type': 'national' })).toEqual(none)
+    expect(await all({ 'flag:type': 'advertising', country: 'US' })).toEqual(none)
+    expect(await all({ 'flag:type': 'advertising', 'flag:wikidata': 'Q64300176', 'flag:name': "McDonald's" })).toEqual(none)
+    // An old flag of a country is not the one it has now.
+    expect(await all({ 'flag:name': 'Betsy Ross flag', subject: 'United States', 'subject:wikidata': 'Q30', country: 'US' })).toEqual(none)
+    expect(await all({ 'flag:type': 'national', country: 'US', 'not:flag:wikidata': 'Q42537' })).toEqual(none)
+    // Of anything but a pole a flag is not asked.
+    expect(await fields({ emergency: 'fire_hydrant', country: 'US' }, 'street_objects_live')).toEqual({ kind: 'hydrant' })
+  })
+
   test('bike parking says how many it holds, and lockers and sheds are not racks', async () => {
     const of = (tags: Tags) => fields({ amenity: 'bicycle_parking', ...tags })
     expect(await of({ capacity: '12', bicycle_parking: 'stands' })).toEqual({ kind: 'bicycle_parking', form: 'stands', capacity: 12 })
