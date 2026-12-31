@@ -35,6 +35,8 @@ const NODE_KEYS = new Set([
 
 const NODE_PREFIXES = ['crossing:', 'kerb:', 'railway:', 'traffic_calming:', 'traffic_signals:']
 
+const DISPOSAL_KEYS = new Set([...NODE_KEYS, 'amenity'])
+
 /** A node with only these says nothing by itself. */
 const NODE_QUALIFIERS = new Set(['bus', 'direction', 'ref'])
 
@@ -73,6 +75,6 @@ export const roadWayTags = (tags: RawTags) => kept(tags, wayKeys(tags), WAY_PREF
 
 /** The tags of a node that mark something on a road (signals, crossings, signs, kerbs), sorted by key. */
 export function roadNodeTags(tags: RawTags): [string, string][] {
-  const out = kept(tags, NODE_KEYS, NODE_PREFIXES)
+  const out = kept(tags, tags?.amenity === 'waste_disposal' ? DISPOSAL_KEYS : NODE_KEYS, NODE_PREFIXES)
   return out.every(([key]) => NODE_QUALIFIERS.has(key)) ? [] : out
 }
