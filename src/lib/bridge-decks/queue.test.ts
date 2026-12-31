@@ -38,6 +38,11 @@ describe('pick', () => {
     expect(cells.get('0,0')).toEqual(['1', '2'])
   })
 
+  it('takes an entry whose cells others need anyway, however far back it waits', () => {
+    const old = entry('4', [0.005, 0.005, 0.006, 0.006])
+    expect(pick([a, c, old], 1).picked.map(e => e.id)).toEqual(['1', '4'])
+  })
+
   it('always takes the first entry, however many cells it spans', () => {
     const { picked, cells } = pick([c, a], 1)
     expect(picked.map(e => e.id)).toEqual(['3'])

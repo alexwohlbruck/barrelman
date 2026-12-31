@@ -5,7 +5,7 @@
  * file rather than the database, and as import/osm2pgsql.lua for what counts
  * as an area.
  */
-import type { RawTags } from './tags'
+import { isPaintedArea, type RawTags } from './tags'
 
 export const MOTOR = [
   'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
@@ -24,6 +24,18 @@ const AREA_KEYS = [
   'building', 'building:part', 'indoor', 'landuse', 'leisure', 'amenity', 'natural', 'man_made', 'tourism', 'shop',
 ]
 
+/**
+ * The ways osmium takes from an extract before `roadReach` looks at them, for
+ * `osmium tags-filter`. Whatever `roadReach` wants has to be in here too, or a
+ * road file never holds it.
+ */
+export const ROAD_FILTERS = [
+  `w/highway=${[...MOTOR, ...PATHWAYS].join(',')}`, 'w/footway=sidewalk,crossing,traffic_island',
+  `w/railway=${RAILWAYS.join(',')}`, 'w/public_transport=platform', 'w/man_made=pier', 'w/barrier=kerb', 'w/aeroway=runway',
+  'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking,parking_space',
+  'w/road_marking=restriction', 'w/traffic_calming=painted_island',
+]
+
 /** `fast` roads reach further into neighbouring tiles than the rest. */
 export type RoadReach = 'near' | 'fast'
 
@@ -32,9 +44,12 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
   const isMotor = highway !== undefined && motor.has(highway)
   if (isArea(tags, closed)) {
     const wanted =
+      // Part of an area mapped as a relation (rings.ts).
+      'ring' in tags ||
       tags.amenity === 'parking' ||
       tags.amenity === 'parking_space' ||
       'area:highway' in tags ||
+      isPaintedArea(tags) ||
       (isMotor && (tags.area ?? 'no') === 'no') ||
       pathway.has(highway) ||
       isStructure(tags)
@@ -53,9 +68,12 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
   return wanted ? 'near' : null
 }
 
-/** Kerbs, rails, platforms and piers, as lines or closed: a traffic island's kerb is a ring. */
+/**
+ * Kerbs, rails, platforms and piers, as lines or closed: a traffic island's kerb is a ring.
+ * Runways too: a service road that crosses one is not paving of its own there.
+ */
 function isStructure(tags: NonNullable<RawTags>): boolean {
-  return tags.barrier === 'kerb' || railway.has(tags.railway) || tags.public_transport === 'platform' || tags.man_made === 'pier'
+  return tags.aeroway === 'runway' || tags.barrier === 'kerb' || railway.has(tags.railway) || tags.public_transport === 'platform' || tags.man_made === 'pier'
 }
 
 /** A closed way is a surface, except a road that only loops back to where it began. */

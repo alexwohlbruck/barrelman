@@ -19,7 +19,8 @@ import { join } from 'path'
 import { terrainHeight } from '../src/lib/bridge-decks/datum'
 import { Dem } from '../src/lib/bridge-decks/dem'
 import { grid, toUnits, type UnitPoint } from '../src/lib/bridge-decks/grid'
-import { DeckConflict, missingTables, rebuildBoxes, rebuildCells } from './bridge-deck-cells'
+import { DeckConflict, inputFor, missingTables, rebuildBoxes, rebuildCells, waysAround } from './bridge-deck-cells'
+import { chains } from '../src/lib/bridge-decks/profile'
 import { buildArea } from './generate-bridge-decks'
 import { updateDecks } from './update-bridge-decks'
 
@@ -120,6 +121,26 @@ run('incremental bridge decks', () => {
     expect(await recorded()).toEqual([CELL.join(',')])
   })
 
+  test('makes one deck of a road from either side, though a ramp joins it just outside the area', async () => {
+    // 3 km of motorway in two ways; the ramp at their joint reaches the eastern area's margin, the western way does not.
+    const [road, y] = [{ highway: 'motorway', ref: 'I 1', ...bridge }, 35.6]
+    const far: [number, string, Record<string, string>][] = [
+      [31, line([-80.900, y], [-80.862, y]), road],
+      [32, line([-80.862, y], [-80.840, y]), road],
+      [33, line([-80.862, y], [-80.855, y + 0.002]), { highway: 'motorway_link', ...bridge }],
+    ]
+    for (const [id, geom, tags] of far)
+      await sql`INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type)
+        VALUES (${`way/${id}`}, 'W', ${id}, '{}', ${sql.json(tags)}, ST_GeomFromText(${geom}, 4326), 'line')`
+    try {
+      const from = async (w: number) => chains((await inputFor(sql, await waysAround(sql, [w, 35.59, w + 0.01, 35.61]))).ways).find(c => c.ways.includes(32))!.ways.sort()
+      expect(await from(-80.848)).toEqual([31, 32])
+      expect(await from(-80.895)).toEqual([31, 32])
+    } finally {
+      await sql`DELETE FROM geo_places WHERE osm_id IN (31, 32, 33)`
+    }
+  }, 60_000)
+
   describe('a cycle that only rewrites a road', () => {
     test('queues nothing when the road is as it was', async () => {
       await replay(['way/4'], [], 'SELECT 1')
@@ -128,8 +149,11 @@ run('incremental bridge decks', () => {
 
     test('queues the deck it meets when the diff edited it, once however often', async () => {
       await replay(['way/4'], ['way/4'], 'SELECT 1')
+      await sql`UPDATE detail_dirty SET queued_at = now() - interval '40 days'`
       await replay(['way/4'], ['way/4'], 'SELECT 1')
       expect(await queued()).toBe(1)
+      // It counts as queued by the last of them, so a run takes it among the newest.
+      expect((await sql`SELECT queued_at > now() - interval '1 hour' AS fresh FROM detail_dirty`)[0].fresh).toBe(true)
       await sql`DELETE FROM detail_dirty`
     })
   })
@@ -153,6 +177,49 @@ run('incremental bridge decks', () => {
       expect(await updateDecks(sql, flat(), 100)).toBe(0)
       expect(await top()).toBeLessThan(206)
     }, 60_000)
+  })
+
+  describe('a deck marked as kept', () => {
+    const heightsOf2 = async () => (await sql<{ heights: number[]; kept: boolean }[]>`SELECT heights, kept FROM bridge_decks WHERE '2' = ANY(ways::text[])`)[0]
+    const mark = () => sql`UPDATE bridge_decks SET kept = true, heights = array_fill(250::real, ARRAY[cardinality(heights)]) WHERE '2' = ANY(ways::text[])`
+    const node = `('node/901', 'N', 901, '{}', '{"ele": "212"}', ST_SetSRID(ST_MakePoint(-80.8315, ${Y}), 4326), 'point')`
+    const rebuild = async (change: string, ids: string[], edited = ids) => {
+      await replay(ids, edited, change)
+      expect(await queued()).toBeGreaterThan(0)
+      expect(await updateDecks(sql, flat(), 100)).toBe(0)
+      expect(await queued()).toBe(0)
+    }
+
+    test('keeps its heights through a rebuild while its bridge is the same, and loses them once OSM gives one', async () => {
+      const others = (await decks()).length
+      await mark()
+      // The road it lands on is edited: its cell is rebuilt round it.
+      await rebuild('SELECT 1', ['way/4'])
+      expect(await heightsOf2()).toEqual({ heights: expect.arrayContaining([250]), kept: true })
+      expect((await decks()).length).toBe(others)
+      // Nor does a line stored the other way round make it another bridge.
+      await sql`UPDATE bridge_decks SET geom = ST_Reverse(geom) WHERE kept`
+      await rebuild('SELECT 1', ['way/4'])
+      expect((await heightsOf2()).kept).toBe(true)
+      await rebuild(`INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type) VALUES ${node}`, ['node/901'])
+      expect((await heightsOf2()).kept).toBe(false)
+      expect(Math.max(...(await heightsOf2()).heights)).toBeLessThan(215)
+      await rebuild(`DELETE FROM geo_places WHERE id = 'node/901'`, ['node/901'])
+    }, 120_000)
+
+    test('is replaced once its way moves or takes another layer', async () => {
+      const was = line([-80.834, Y], [-80.832, Y])
+      for (const [there, back] of [
+        [`UPDATE geo_places SET geom = ST_GeomFromText('${line([-80.834, Y], [-80.833, Y + 0.00001], [-80.832, Y])}', 4326) WHERE id = 'way/2'`, `UPDATE geo_places SET geom = ST_GeomFromText('${was}', 4326) WHERE id = 'way/2'`],
+        [`UPDATE geo_places SET tags = tags || '{"layer": "2"}' WHERE id IN ('way/2', 'way/3')`, `UPDATE geo_places SET tags = tags || '{"layer": "1"}' WHERE id IN ('way/2', 'way/3')`],
+      ]) {
+        await mark()
+        await rebuild(there, ['way/2', 'way/3'])
+        expect((await heightsOf2()).kept).toBe(false)
+        expect(Math.max(...(await heightsOf2()).heights)).toBeLessThan(240)
+        await rebuild(back, ['way/2', 'way/3'])
+      }
+    }, 120_000)
   })
 
   describe('a cycle that deletes, untags and adds bridges', () => {
@@ -210,6 +277,37 @@ run('incremental bridge decks', () => {
       expect(await updateDecks(sql, flat(), 100)).toBe(0)
       expect(await ofWay(8)).toHaveLength(0)
       expect(await snapshot()).toEqual(before)
+    }, 60_000)
+  })
+
+  describe('which entries a run takes', () => {
+    const waiting = async () => (await sql`SELECT ST_YMin(box)::float8 AS s FROM detail_dirty WHERE layer = 'bridge_decks' ORDER BY s`).map(r => r.s)
+    /** An empty spot in the built cell, waiting for `days`: below 35.225 in one update cell, above it in another. */
+    const wait = (s: number, days: number) =>
+      sql`INSERT INTO detail_dirty (layer, box, queued_at)
+        VALUES ('bridge_decks', ST_MakeEnvelope(-80.8395, ${s}, -80.8394, ${s + 0.0001}, 4326), now() - make_interval(days => ${days}))`
+
+    test('the newest first, with the older ones over its cells; the rest wait', async () => {
+      await wait(35.221, 40)
+      await wait(35.231, 30)
+      await wait(35.222, 20)
+      await wait(35.232, 1)
+      expect(await updateDecks(sql, flat(), 1)).toBe(0)
+      expect(await waiting()).toEqual([35.221, 35.222])
+      expect(await updateDecks(sql, flat(), 1)).toBe(0)
+      expect(await queued()).toBe(0)
+    }, 60_000)
+
+    test('one queued again while the run works stays for the next', async () => {
+      await wait(35.231, 1)
+      const during = new Dem(async () => {
+        await sql`UPDATE detail_dirty SET queued_at = now() WHERE layer = 'bridge_decks'`
+        return { size: 4, data: new Float32Array(16).fill(200) }
+      })
+      expect(await updateDecks(sql, during, 100)).toBe(0)
+      expect(await waiting()).toEqual([35.231])
+      expect(await updateDecks(sql, flat(), 100)).toBe(0)
+      expect(await queued()).toBe(0)
     }, 60_000)
   })
 

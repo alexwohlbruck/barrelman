@@ -170,6 +170,13 @@ export type LandmarkAsset = {
    * src/lib/bridge-decks/surveyed.ts.
    */
   roadways?: { url: string; bytes: number; sha256: string }
+  /**
+   * Not in Open Landmarks' schema; the Barrelman dataset sends it for a
+   * landmark that goes below the ground. `outline` is the ground to leave out:
+   * rings of [x, z] metres in model axes, a ring inside another being a hole
+   * in it. `below` is the model to draw while it is left out.
+   */
+  opening?: { outline: [number, number][][]; below?: Lod }
 }
 
 /** One landmark ready to write: the placement and its one or two models. */
@@ -193,7 +200,29 @@ export type LandmarkRow = {
   roadways: LandmarkAsset['roadways'] | null
   low: { modelId: string; lod: Lod }
   detail: { modelId: string; lod: Lod } | null
+  /** Where a client may open its ground, as the tile sends it. */
+  opening: string | null
+  below: { modelId: string; lod: Lod } | null
 }
+
+/** Most rings and points of an opening, and metres from the anchor. */
+const MAX_OPENING = { rings: 64, points: 2048, reach: 2000 }
+
+/**
+ * An opening's outline as the tile sends it, `x z x z …;x z …` with rings
+ * parted by `;`, to the centimetre. Null for one that is not sound: the
+ * landmark is then drawn on closed ground, as by a client without openings.
+ */
+export function openingText(outline: unknown): string | null {
+  if (!Array.isArray(outline) || !outline.length || outline.length > MAX_OPENING.rings) return null
+  const sound = (p: unknown) => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v) && Math.abs(v) <= MAX_OPENING.reach)
+  if (!outline.every((r) => Array.isArray(r) && r.length >= 3 && r.every(sound))) return null
+  if (outline.flat().length > MAX_OPENING.points) return null
+  return outline.map((r: number[][]) => r.flat().map((v) => String(Math.round(v * 100) / 100 || 0)).join(' ')).join(';')
+}
+
+/** Every model a row draws. */
+const modelsOf = (r: LandmarkRow) => [r.low, r.detail, r.below].filter((m) => m !== null)
 
 /**
  * Check one asset and turn it into a row for `source`, or say why it was
@@ -215,6 +244,8 @@ export function landmarkRow(source: LandmarkSource, asset: LandmarkAsset): Landm
   const lodOk = (lod?: Lod) => !!lod && SHA_RE.test(lod.sha256) && lod.url?.startsWith('/') && lod.bytes > 0
   if (!lodOk(asset.lods?.low)) return { skip: `${id}: no usable low LOD` }
   const detail = lodOk(asset.lods.detail) ? asset.lods.detail! : null
+  const opening = openingText(asset.opening?.outline)
+  const below = opening && lodOk(asset.opening?.below) ? asset.opening!.below! : null
 
   const replaces = [asset.osm, ...(asset.additionalOsm ?? [])]
     .filter((r): r is OsmRef => !!r && OSM_TYPES.has(r.type) && Number.isInteger(r.id))
@@ -242,6 +273,8 @@ export function landmarkRow(source: LandmarkSource, asset: LandmarkAsset): Landm
     roadways: asset.roadways && SHA_RE.test(asset.roadways.sha256) && asset.roadways.url?.startsWith('/') ? asset.roadways : null,
     low: { modelId: `${ours}-low`, lod: asset.lods.low },
     detail: detail ? { modelId: `${ours}-detail`, lod: detail } : null,
+    opening,
+    below: below ? { modelId: `${ours}-below`, lod: below } : null,
   }
 }
 
@@ -249,17 +282,63 @@ type Log = (line: string) => void
 
 const isRemote = (base: string) => /^https?:\/\//.test(base)
 
-/** A file from a source: fetched over HTTP, or read from a local release directory. */
-async function readSource(base: string, path: string, timeoutMs: number): Promise<Uint8Array<ArrayBuffer>> {
+/** Tries for one file before the import gives up on its source. */
+export const FETCH_ATTEMPTS = 6
+/** The longest pause a server may ask for. Past this the next scheduled import is the better retry. */
+export const MAX_RETRY_AFTER_MS = 120_000
+
+/** An answer worth asking for again: the server is overloaded or restarting, not refusing. */
+const isTransient = (status: number) => status === 408 || status === 425 || status === 429 || status >= 500
+
+/** Milliseconds a Retry-After header asks for, as seconds or as a date; null when absent or unreadable. */
+function retryAfterMs(header: string | null): number | null {
+  if (!header?.trim()) return null
+  const ms = /^\s*\d+\s*$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now()
+  return Number.isFinite(ms) ? Math.max(0, ms) : null
+}
+
+/**
+ * A file from a source: fetched over HTTP, or read from a local release directory.
+ *
+ * A full import downloads thousands of files, so one 503 from the host must not
+ * end it. A transient status, a dropped connection or a timeout is tried again
+ * after 1, 2, 4, 8 and 16 seconds, each up to half as long again so parallel
+ * downloads don't return together, or after the server's Retry-After when that
+ * is longer.
+ */
+export async function readSource(
+  base: string, path: string, timeoutMs: number, sleep: (ms: number) => Promise<unknown> = Bun.sleep,
+): Promise<Uint8Array<ArrayBuffer>> {
   if (!isRemote(base)) {
     const file = Bun.file(join(base, path))
     if (!(await file.exists())) throw new Error(`${join(base, path)}: not found`)
     return new Uint8Array(await file.arrayBuffer())
   }
-  const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) })
-  if (!res.ok) throw new Error(`${base + path}: HTTP ${res.status}`)
-  return new Uint8Array(await res.arrayBuffer())
+  const url = base + path
+  for (let attempt = 1; ; attempt++) {
+    let problem: string
+    let asked = 0
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+      // The body is read in here too: a connection can drop halfway through it.
+      if (res.ok) return new Uint8Array(await res.arrayBuffer())
+      problem = `HTTP ${res.status}`
+      await res.body?.cancel().catch(() => {})
+      if (!isTransient(res.status)) throw new PermanentError(`${url}: ${problem}`)
+      asked = retryAfterMs(res.headers.get('retry-after')) ?? 0
+      if (asked > MAX_RETRY_AFTER_MS)
+        throw new PermanentError(`${url}: ${problem}, asked to wait ${Math.round(asked / 1000)} s`)
+    } catch (err) {
+      if (err instanceof PermanentError) throw err
+      problem = err instanceof Error ? err.message : String(err)
+    }
+    if (attempt >= FETCH_ATTEMPTS) throw new Error(`${url}: ${problem}, after ${attempt} tries`)
+    await sleep(Math.max(asked, 1000 * 2 ** (attempt - 1) * (1 + Math.random() / 2)))
+  }
 }
+
+/** A failed fetch that trying again would not mend. */
+class PermanentError extends Error {}
 
 async function getJson<T>(base: string, path: string): Promise<T> {
   return JSON.parse(new TextDecoder().decode(await readSource(base, path, 30_000))) as T
@@ -335,7 +414,11 @@ export async function storeRoadways(tx: typeof sql, origin: string, surveyed: Ma
   if (!moved.length) return 0
   const [{ queue }] = await tx`SELECT to_regclass('detail_dirty') IS NOT NULL AND to_regclass('bridge_deck_cells') IS NOT NULL AS queue`
   if (!queue) return 0
+  // One already waiting counts as queued now: Update Bridge Decks takes the newest first.
   const queued = await tx`
+    WITH again AS (
+      UPDATE detail_dirty q SET queued_at = now() FROM unnest(${moved.map(m => m.box)}::text[]) AS t(box)
+      WHERE q.layer = 'bridge_decks' AND q.box ~= t.box::geometry AND q.attempts = 0)
     INSERT INTO detail_dirty (layer, box)
     SELECT 'bridge_decks', b.box FROM unnest(${moved.map(m => m.box)}::text[]) AS t(box), LATERAL (SELECT t.box::geometry AS box) b
     WHERE EXISTS (SELECT 1 FROM bridge_deck_cells c WHERE c.box && b.box)
@@ -380,11 +463,21 @@ async function clearSource(id: string): Promise<number> {
     const gone = await tx`DELETE FROM landmarks WHERE origin = ${id} RETURNING id`
     await tx`
       DELETE FROM landmark_models m WHERE origin = ${id}
-        AND NOT EXISTS (SELECT 1 FROM landmarks l WHERE l.model_id = m.id OR l.detail_model_id = m.id)`
+        AND NOT EXISTS (SELECT 1 FROM landmarks l WHERE m.id IN (l.model_id, l.detail_model_id, l.below_model_id))`
     await tx`DELETE FROM landmark_sources WHERE source = ${id}`
     return gone.length
   })
 }
+
+/** Raise by one when the import takes more from a release than before. */
+const READS = 2
+
+/**
+ * What is noted of a release once it is in. A server that reads more of it
+ * than the one before, or one an older server has written after, takes the
+ * same release in once more.
+ */
+const readMark = (release: string | null) => `${READS}:${release ?? ''}`
 
 /** Bring one source's rows in line with its current release. */
 async function importSource(source: LandmarkSource, { force, full, log }: Mode): Promise<SourceResult> {
@@ -403,8 +496,9 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
 
   const pointer = await getJson<{ release: string | null; catalogue: string | null }>(base, `/api/v1/${source.channel}.json`)
   result.release = pointer.release
-  const [state] = await sql<{ release: string | null }[]>`SELECT release FROM landmark_sources WHERE source = ${source.id}`
-  if (!force && state && state.release === pointer.release) {
+  const [state] = await sql<{ release: string | null; read_mark: string | null }[]>`
+    SELECT release, read_mark FROM landmark_sources WHERE source = ${source.id}`
+  if (!force && state && state.release === pointer.release && state.read_mark === readMark(pointer.release)) {
     const models = await sql<{ path: string | null; sha256: string }[]>`
       SELECT path, sha256 FROM landmark_models WHERE origin = ${source.id}`
     if (await landmarkCacheAvailable(models, cacheDir)) {
@@ -433,7 +527,7 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
   // source (the bundled catalog's `catalog`) may be taken over, which is how a
   // placement keeps its id and tile feature id when its source moves.
   const rowOf = new Map<string, string>()
-  for (const r of rows) for (const id of [r.id, r.low.modelId, ...(r.detail ? [r.detail.modelId] : [])]) rowOf.set(id, r.id)
+  for (const r of rows) for (const id of [r.id, ...modelsOf(r).map((m) => m.modelId)]) rowOf.set(id, r.id)
   const others = LANDMARK_SOURCE_IDS.filter((id) => id !== source.id)
   const owned = await sql<{ id: string; origin: string }[]>`
     SELECT id, origin FROM landmarks WHERE id = ANY(${rows.map((r) => r.id)}) AND origin = ANY(${others})
@@ -449,7 +543,7 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
 
   await mkdir(cacheDir, { recursive: true })
   type Model = { modelId: string; sha256: string; path: string; bytes: number; height: number; radius: number }
-  const lods = rows.flatMap((r) => [r.low, ...(r.detail ? [r.detail] : [])])
+  const lods = rows.flatMap(modelsOf)
   const models = new Map<string, Model>()
   await mapLimit(lods, concurrency, async ({ modelId, lod }) => {
     const { path, bytes, fetched } = await cachedGlb(base, cacheDir, lod, full)
@@ -469,7 +563,7 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
     // though it is; see boundary-catalog.service.ts.
     const tx = rawTx as unknown as typeof sql
     for (const r of rows) {
-      for (const { modelId } of [r.low, ...(r.detail ? [r.detail] : [])]) {
+      for (const { modelId } of modelsOf(r)) {
         const m = models.get(modelId)!
         await tx`
           INSERT INTO landmark_models (id, file, path, sha256, bytes, height_m, radius_m, license, author, source, attribution, origin)
@@ -481,25 +575,26 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
             author = EXCLUDED.author, source = EXCLUDED.source, attribution = EXCLUDED.attribution,
             origin = EXCLUDED.origin, updated_at = now()`
       }
-      // The reach covers whichever LOD is larger, so a tile carries the
-      // landmark wherever either could be drawn.
-      const radius = Math.max(models.get(r.low.modelId)!.radius, r.detail ? models.get(r.detail.modelId)!.radius : 0)
+      // The reach covers whichever model is largest, so a tile carries the
+      // landmark wherever any of them could be drawn.
+      const radius = Math.max(...modelsOf(r).map((m) => models.get(m.modelId)!.radius))
       // Bearing and scale are reset, not left alone: a row taken over from the
       // bundled catalog had its own, and here they are baked in. Elevation is
       // the release's own, 0 when it sends none.
       await tx`
         INSERT INTO landmarks (id, name, model_id, detail_model_id, detail_zoom, geom, reach, bearing, scale, elevation,
-                               min_zoom, replaces, wikidata, entrances, source_id, origin)
+                               min_zoom, replaces, wikidata, entrances, opening, below_model_id, source_id, origin)
         SELECT ${r.id}, ${r.name}, ${r.low.modelId}, ${r.detail?.modelId ?? null}, ${r.detailZoom}, p.geom,
                ST_Expand(ST_Transform(p.geom, 3857), ${radius} / cos(radians(${r.lat}))),
                0, 1, ${r.elevation}, ${r.minZoom}, ${r.replaces}, ${r.wikidata}, ${r.entrances ? JSON.stringify(r.entrances) : null}::jsonb,
-               ${r.sourceId}, ${source.id}
+               ${r.opening}, ${r.below?.modelId ?? null}, ${r.sourceId}, ${source.id}
         FROM (SELECT ST_SetSRID(ST_MakePoint(${r.lng}, ${r.lat}), 4326) AS geom) p
         ON CONFLICT (id) DO UPDATE SET
           name = EXCLUDED.name, model_id = EXCLUDED.model_id, detail_model_id = EXCLUDED.detail_model_id,
           detail_zoom = EXCLUDED.detail_zoom, geom = EXCLUDED.geom, reach = EXCLUDED.reach,
           bearing = 0, scale = 1, elevation = EXCLUDED.elevation, min_zoom = EXCLUDED.min_zoom, replaces = EXCLUDED.replaces,
-          wikidata = EXCLUDED.wikidata, entrances = EXCLUDED.entrances, source_id = EXCLUDED.source_id,
+          wikidata = EXCLUDED.wikidata, entrances = EXCLUDED.entrances, opening = EXCLUDED.opening,
+          below_model_id = EXCLUDED.below_model_id, source_id = EXCLUDED.source_id,
           origin = EXCLUDED.origin, updated_at = now()`
     }
     const queued = await storeRoadways(tx, source.id, surveyed)
@@ -509,11 +604,12 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
     await tx`
       DELETE FROM landmark_models m
       WHERE origin = ${source.id} AND NOT (id = ANY(${[...models.keys()]}))
-        AND NOT EXISTS (SELECT 1 FROM landmarks l WHERE l.model_id = m.id OR l.detail_model_id = m.id)`
+        AND NOT EXISTS (SELECT 1 FROM landmarks l WHERE m.id IN (l.model_id, l.detail_model_id, l.below_model_id))`
     await tx`
-      INSERT INTO landmark_sources (source, release, landmarks, imported_at)
-      VALUES (${source.id}, ${pointer.release}, ${rows.length}, now())
-      ON CONFLICT (source) DO UPDATE SET release = EXCLUDED.release, landmarks = EXCLUDED.landmarks, imported_at = now()`
+      INSERT INTO landmark_sources (source, release, read_mark, landmarks, imported_at)
+      VALUES (${source.id}, ${pointer.release}, ${readMark(pointer.release)}, ${rows.length}, now())
+      ON CONFLICT (source) DO UPDATE SET
+        release = EXCLUDED.release, read_mark = EXCLUDED.read_mark, landmarks = EXCLUDED.landmarks, imported_at = now()`
   })
   result.landmarks = rows.length
   return result
@@ -531,7 +627,7 @@ async function retireUnknownOrigins(): Promise<number> {
     const gone = await tx`DELETE FROM landmarks WHERE NOT (origin = ANY(${known})) RETURNING id`
     await tx`
       DELETE FROM landmark_models m WHERE NOT (origin = ANY(${known}))
-        AND NOT EXISTS (SELECT 1 FROM landmarks l WHERE l.model_id = m.id OR l.detail_model_id = m.id)`
+        AND NOT EXISTS (SELECT 1 FROM landmarks l WHERE m.id IN (l.model_id, l.detail_model_id, l.below_model_id))`
     await tx`DELETE FROM landmark_sources WHERE NOT (source = ANY(${known}))`
     return gone.length
   })

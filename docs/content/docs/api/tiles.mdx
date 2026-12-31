@@ -80,11 +80,16 @@ _openapi:
           (`barrelman` or `openlandmarks`), `model` (a file name under
           /tiles/landmarks/models), `detail` and `detailzoom` (a finer model to
           switch to from that zoom, where there is one), `entrances` (JSON
-          [[x,y,z],…] in model axes: lit entrances to glow at night), `bearing`
-          (degrees clockwise from north), `scale`, `elevation` (metres, signed:
-          how far to raise the model, or sink it when negative, from where the
-          client stands it on its ground; apply it after grounding the model, as
-          a rigid offset, and hide what ends up below the ground; 0 for most
+          [[x,y,z],…] in model axes: lit entrances to glow at night), `opening`
+          (only on a landmark that goes below the ground: the ground a client
+          may leave out, as rings `x z x z …` in metres in model axes, parted by
+          `;`, a ring inside another being a hole in it) and `below` (the model
+          to draw instead of `model` and `detail` while that ground is left out;
+          a client that keeps its ground ignores both), `bearing` (degrees
+          clockwise from north), `scale`, `elevation` (metres, signed: how far
+          to raise the model, or sink it when negative, from where the client
+          stands it on its ground; apply it after grounding the model, as a
+          rigid offset, and hide what ends up below the ground; 0 for most
           landmarks), `height` (metres the model reaches above its ground,
           elevation included), `minzoom`, `wikidata`, `attribution` (a credit to
           show while the model is drawn, where its licence asks for one), and
@@ -121,7 +126,9 @@ _openapi:
           the edge they share, and overlap: match by id. Ways carry the tags
           that shape a street (lanes, turns, widths, sidewalks, parking, bridges
           and so on, and `name` and `ref`); nodes carry signals, crossings,
-          signs, kerbs and barriers. Further tags may be added.
+          signs, kerbs and barriers. Waste disposal nodes
+          (`amenity=waste_disposal`) within 250 m are included
+          even when no way uses them. Further tags may be added.
 
 
           **Format.** Version 1. Every number is an unsigned LEB128 varint, and
@@ -151,7 +158,7 @@ _openapi:
           the ways: both may grow within version 1.
 
 
-          `204` where there are no roads, which includes places this instance
+          `204` where there are no features, which includes places this instance
           has no OpenStreetMap data for. `501` on an instance that keeps no raw
           ways and nodes. Needs a key with the `tiles` scope and costs one
           credit. Each tile carries a weak `ETag`.

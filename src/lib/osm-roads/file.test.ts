@@ -9,7 +9,7 @@ import {
 import { decodeRoadTile } from './decode'
 import { cellAt, cellKey, RoadFile, RoadFileWriter } from './file'
 import { encodeRoadTile } from './format'
-import { isArea, roadReach, touches } from './select'
+import { isArea, MOTOR, PATHWAYS, RAILWAYS, ROAD_FILTERS, roadReach, touches } from './select'
 
 const INFO = { zoom: 13, osmDate: '2026-12-21T21:21:00Z', builtAt: '2026-12-22T00:00:00Z', ways: 3, attribution: '', licence: '' }
 const TILE = [15, 9649, 12315] as const
@@ -29,6 +29,7 @@ let path: string
 async function write(to: string) {
   const nodes = [
     east(1, -500, [['highway', 'stop']]), east(2, 50), east(3, 500), east(4, 600), east(5, 700), east(6, 800),
+    east(10, 150, [['amenity', 'waste_disposal']]), east(20, 400, [['amenity', 'waste_disposal']]),
   ]
   const ways = [
     { id: 10, nodes: [1, 2], tags: [['highway', 'residential']] as [string, string][] },
@@ -58,10 +59,24 @@ describe('a road file', () => {
     const rows = await read((near, far) => file.read(near, far))
     expect(rows.ways.map((way) => way.id)).toEqual([10, 12])
     const tile = decodeRoadTile(buildRoadTile(...TILE, rows))
-    expect(tile.nodes.map((node) => node.id)).toEqual([1, 2, 5, 6])
+    expect(tile.nodes.map((node) => node.id)).toEqual([1, 2, 5, 6, 10])
+    expect(tile.nodes.at(-1)?.tags).toEqual({ amenity: 'waste_disposal' })
     expect(tile.nodes[0]).toEqual({ id: 1, lat: e7(LAT), lng: east(1, -500).lng, tags: { highway: 'stop' } })
     expect(file.info.osmDate).toBe(INFO.osmDate)
     await file.close()
+  })
+
+  test('keeps a disposal point even when no way crosses the box', async () => {
+    const file = await RoadFile.open(path)
+    try {
+      const x = east(10, 150).lng / 1e7
+      const box: Bounds = [x - 0.0001, SOUTH, x + 0.0001, NORTH]
+      const tile = decodeRoadTile(buildRoadTile(...TILE, await file.read(box, box)))
+      expect(tile.ways).toEqual([])
+      expect(tile.nodes.map(n => n.id)).toEqual([10])
+    } finally {
+      await file.close()
+    }
   })
 
   test('is empty where it has no cells', async () => {
@@ -152,6 +167,25 @@ describe('readEither', () => {
 })
 
 describe('which ways are roads', () => {
+  test('osmium leaves in the extract all that counts as a road', () => {
+    const passes = (tags: Record<string, string>) => ROAD_FILTERS.some((filter) => {
+      const [key, values] = filter.slice(2).split('=')
+      return key in tags && (!values || values.split(',').includes(tags[key]))
+    })
+    const wanted: Record<string, string>[] = [
+      ...[...MOTOR, ...PATHWAYS].map((highway) => ({ highway })), ...RAILWAYS.map((railway) => ({ railway })),
+      { highway: 'construction', footway: 'sidewalk' }, { highway: 'construction', path: 'crossing' }, { highway: 'construction', cycleway: 'crossing' },
+      { public_transport: 'platform' }, { man_made: 'pier' }, { barrier: 'kerb' }, { aeroway: 'runway' },
+      { 'area:highway': 'prohibited' }, { amenity: 'parking' }, { amenity: 'parking_space' },
+      { road_marking: 'restriction' }, { traffic_calming: 'painted_island' },
+    ]
+    for (const tags of wanted) {
+      expect([tags, roadReach(tags, true) ?? roadReach(tags, false)]).not.toEqual([tags, null])
+      expect([tags, passes(tags)]).toEqual([tags, true])
+    }
+    expect(passes({ road_marking: 'text' })).toBe(false)
+  })
+
   test('roads, paths and parking', () => {
     expect(roadReach({ highway: 'motorway_link' }, false)).toBe('fast')
     expect(roadReach({ highway: 'service' }, false)).toBe('near')
@@ -166,14 +200,19 @@ describe('which ways are roads', () => {
     expect(roadReach({ amenity: 'parking' }, true)).toBe('near')
     expect(roadReach({ amenity: 'parking' }, false)).toBeNull()
     expect(roadReach({ 'area:highway': 'primary' }, true)).toBe('near')
+    expect(roadReach({ road_marking: 'restriction' }, true)).toBe('near')
+    expect(roadReach({ traffic_calming: 'painted_island' }, true)).toBe('near')
+    expect(roadReach({ road_marking: 'text' }, true)).toBeNull()
   })
 
-  test('kerbs, rails, platforms and piers, open or closed', () => {
+  test('kerbs, rails, platforms, piers and runways, open or closed', () => {
     for (const closed of [false, true]) {
       for (const [key, value] of [
         ['barrier', 'kerb'], ['railway', 'tram'], ['railway', 'platform'], ['public_transport', 'platform'], ['man_made', 'pier'],
+        ['aeroway', 'runway'],
       ]) expect(roadReach({ [key]: value }, closed)).toBe('near')
       expect(roadReach({ barrier: 'fence' }, closed)).toBeNull()
+      expect(roadReach({ aeroway: 'taxiway' }, closed)).toBeNull()
       expect(roadReach({ railway: 'abandoned' }, closed)).toBeNull()
     }
   })

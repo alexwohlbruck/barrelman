@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import postgres from 'postgres'
 import { dbUrl } from '../db'
-import { RawOsmUnavailable, readDecks, readRoadRows, tileBounds } from './osm-roads.service'
+import { RawOsmUnavailable, readApproaches, readDecks, readRoadRows, tileBounds } from './osm-roads.service'
 
 const enabled = process.env.BARRELMAN_INTEGRATION_TESTS === '1'
 const [Z, X, Y] = [15, 9649, 12315]
@@ -61,6 +61,13 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     await way(27, northOf(-90), { barrier: 'fence' })
     await way(28, northOf(-90), { railway: 'abandoned' })
     await way(29, northOf(400), { railway: 'rail' })
+    await way(30, northOf(-90), { aeroway: 'runway', surface: 'asphalt', width: '61' })
+    await way(31, ring, { aeroway: 'runway' }, 'area')
+    await way(32, northOf(-90), { aeroway: 'taxiway' })
+    await way(33, ring, { road_marking: 'restriction', pattern: 'chevron' }, 'area')
+    await way(34, ring, { traffic_calming: 'painted_island' }, 'area')
+    await way(35, ring, { road_marking: 'text' }, 'area')
+    await way(36, ring, { traffic_calming: 'island' }, 'area')
   })
   afterAll(() => sql.end())
 
@@ -69,9 +76,9 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     expect(ways.map((w) => w.id).filter((id) => id <= 12).sort((a, b) => a - b)).toEqual([1, 2, 4, 6, 7, 8, 9])
   })
 
-  test('finds plazas, rails, platforms, piers, kerbs and parking bays beside them', async () => {
+  test('finds plazas, rails, platforms, piers, kerbs, runways, parking bays and painted areas beside them', async () => {
     const { ways } = await read()
-    expect(ways.map((w) => w.id).filter((id) => id > 12).sort((a, b) => a - b)).toEqual([13, 20, 21, 22, 23, 24, 25, 26])
+    expect(ways.map((w) => w.id).filter((id) => id > 12).sort((a, b) => a - b)).toEqual([13, 20, 21, 22, 23, 24, 25, 26, 30, 31, 33, 34])
   })
 
   test('returns whole ways, with their nodes as numbers and exact coordinates', async () => {
@@ -81,6 +88,20 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     const ends = long.nodes.map((id) => nodes.find((n) => n.id === id)!)
     expect(ends.map((n) => n.lng)).toEqual([Math.round((west - 1) * 1e7), Math.round((east + 1) * 1e7)])
     expect(ends.map((n) => n.lat)).toEqual([Math.round(south * 1e7), Math.round(north * 1e7)])
+  })
+
+  test('selects standalone disposal nodes only in the near margin, once even on a way', async () => {
+    const [{ id }] = await sql`SELECT nodes[1] AS id FROM planet_osm_ways WHERE id = 2`
+    for (const [node, metres, amenity] of [[id, 200, 'waste_disposal'], [2, 150, 'waste_disposal'],
+      [3, 400, 'waste_disposal'], [4, 100, 'waste_basket']] as const) {
+      const lat = north + metres * metre
+      const tags = sql.json({ amenity })
+      await sql`INSERT INTO planet_osm_nodes VALUES (${node}, ${Math.round(lat * 1e7)}, ${Math.round(west * 1e7)}, ${tags})
+        ON CONFLICT (id) DO UPDATE SET tags = excluded.tags`
+      await sql`INSERT INTO geo_places VALUES ('N', ${node}, 'point', ${tags}, ST_SetSRID(ST_Point(${west}, ${lat}), 4326))`
+    }
+    const { nodes } = await read()
+    expect(nodes.filter(n => n.tags?.amenity).map(n => n.id).sort((a, b) => a - b)).toEqual([2, Number(id)])
   })
 
   test('says so when the import kept no nodes in the database', async () => {
@@ -151,4 +172,28 @@ describe.skipIf(!enabled)('readDecks', () => {
       await locked.end()
     }
   }, 15_000)
+})
+
+describe.skipIf(!enabled)('readApproaches', () => {
+  const sql = postgres(dbUrl, { max: 1, onnotice: () => {} })
+  const read = () => readApproaches(tileBounds(Z, X, Y, 400), sql)
+  afterAll(() => sql.end())
+
+  test('has none where decks were built before they had any', async () => {
+    await sql`CREATE TEMP TABLE geo_places (osm_type char(1), osm_id bigint, tags jsonb)`
+    await sql`INSERT INTO geo_places VALUES ('W', 31, '{"highway": "primary"}')`
+    await sql`CREATE TEMP TABLE bridge_decks (id text, layer int, geom geometry(LineString, 4326))`
+    await sql`INSERT INTO bridge_decks VALUES ('a', 1, ST_GeomFromText(${`LINESTRING(${west} ${north}, ${west} ${north + 6 * metre})`}, 4326))`
+    expect(await read()).toEqual([])
+  })
+
+  test('gives the road on from a deck as one on the ground, with its ways and heights', async () => {
+    await sql`ALTER TABLE bridge_decks ADD COLUMN approaches jsonb`
+    expect(await read()).toEqual([])
+    const line = [0, 3, 6].map(m => [west, north + m * metre])
+    await sql`UPDATE bridge_decks SET approaches = ${sql.json([{ ways: [31, 32], line, heights: [12.5, 12.4, 12.2], half: 3.5 }])}`
+    const [road, ...more] = await read()
+    expect(more).toEqual([])
+    expect(road).toMatchObject({ kind: 'road', onGround: true, what: 'primary', ways: [31, 32], heights: [12.5, 12.4, 12.2], edges: [[3.5, 3.5]], whole: [true, true] })
+  })
 })

@@ -27,6 +27,14 @@ const LAYERS: Record<string, 'VIEW' | 'MATERIALIZED VIEW'> = {
   golf_features: 'VIEW',
   ski_features: 'VIEW',
   sport_tracks: 'VIEW',
+  street_furniture: 'MATERIALIZED VIEW',
+  airfields: 'VIEW',
+  play_seating: 'VIEW',
+  wind_turbines: 'VIEW',
+  street_objects: 'VIEW',
+  tall_structures: 'VIEW',
+  substations: 'VIEW',
+  raceways: 'VIEW',
 }
 
 type Tags = Record<string, string>
@@ -35,6 +43,7 @@ type Feature = { type: 'N' | 'W' | 'R'; wkt: string; tags: Tags; name?: string }
 const point = (x: number, y: number, tags: Tags): Feature => ({ type: 'N', wkt: `POINT(${x} ${y})`, tags })
 const line = (x: number, y: number, tags: Tags, name?: string): Feature =>
   ({ type: 'W', wkt: `LINESTRING(${x} ${y}, ${x + 0.001} ${y + 0.0005}, ${x + 0.002} ${y})`, tags, name })
+const path = (points: string, tags: Tags): Feature => ({ type: 'W', wkt: `LINESTRING(${points})`, tags })
 const area = (x: number, y: number, size: number, tags: Tags, type: 'W' | 'R' = 'W', name?: string): Feature =>
   ({ type, wkt: `POLYGON((${x} ${y}, ${x + size} ${y}, ${x + size} ${y + size}, ${x} ${y + size}, ${x} ${y}))`, tags, name })
 const ring = (x: number, y: number, size: number, tags: Tags): Feature => {
@@ -88,6 +97,16 @@ const features: Feature[] = [
   line(6.15, 46.21, { railway: 'subway', electrified: 'contact_line', tunnel: 'yes' }),
   line(6.16, 46.22, { railway: 'rail', electrified: 'rail' }),
 
+  line(-73.9, 40.71, { barrier: 'fence', fence_type: 'chain_link', height: "6'6\"", color: 'black', railway: 'rail', electrified: 'contact_line' }),
+  line(-73.91, 40.71, { barrier: 'fence', fence_type: 'railing', height: '4 ft', layer: '1', colour: 'black' }),
+  area(-73.92, 40.71, 0.0002, { barrier: 'wall', wall: 'dry_stone', material: 'stone', area: 'yes', width: '0.6 m', min_height: '3' }),
+  line(-73.93, 40.71, { barrier: 'kerb', kerb: 'raised', height: '0.15' }),
+  line(-73.94, 40.71, { barrier: 'jersey_barrier', railway: 'rail' }),
+  point(-73.91, 40.71, { barrier: 'gate', railway: 'crossing' }),
+  point(-73.91, 40.71, { barrier: 'bollard' }),
+  line(-73.95, 40.71, { highway: 'steps', 'handrail:left': 'yes' }),
+  line(-73.96, 40.71, { highway: 'steps', handrail: 'no' }),
+
   area(-115.1, 36.1, 0.002, { power: 'generator', 'generator:source': 'solar' }),
   area(-115.2, 36.2, 0.002, { power: 'generator', 'generator:source': 'solar', location: 'roof' }),
   area(-115.3, 36.3, 0.002, { power: 'plant', 'plant:source': 'solar', 'generator:place': 'roof' }),
@@ -125,6 +144,136 @@ const features: Feature[] = [
   ring(-71.3, 42.39, 0.001, { leisure: 'track', sport: 'running;athletics', lanes: 'eight' }),
   line(-71.4, 42.4, { leisure: 'track', lanes: '4' }),
   area(-71.5, 42.41, 0.001, { leisure: 'track', sport: 'horse_racing' }),
+
+  ring(-71.6, 42.42, 0.001, { leisure: 'track', sport: 'cycling', surface: 'wood', width: '7.5 m' }),
+  line(-71.7, 42.43, { highway: 'path', 'mtb:scale': '2+', 'mtb:scale:imba': '3', oneway: '-1', width: 'narrow' }, 'Rocky'),
+  line(-71.8, 42.44, { highway: 'path', 'mtb:scale': '1', bicycle: 'no' }),
+  line(-71.9, 42.45, { highway: 'cycleway', bicycle: 'yes' }),
+  line(-72.0, 42.46, { 'skatepark:feature': 'rail', surface: 'metal' }),
+  area(-72.1, 42.47, 0.001, { sport: 'skateboard', man_made: 'bowl', surface: 'concrete' }),
+
+  // Racing circuits on the equator, where 0.00001 is 1.1 m: a kart track whose
+  // two straights lie 5.6 m apart, one with room, closed by a bridge, and others.
+  path('20 0, 20.0006 0, 20.0006 0.00005, 20 0.00005', { highway: 'raceway', sport: 'karting', name: 'tight' }),
+  path('21 0, 21.001 0, 21.001 0.0005, 21 0.0005', { highway: 'raceway', sport: 'karting', name: 'short' }),
+  path('21 0.0005, 21 0', { highway: 'raceway', sport: 'karting', name: 'over', bridge: 'yes' }),
+  area(22, 0, 0.003, { highway: 'raceway', sport: 'karting', name: 'long' }),
+  area(23, 0, 0.01, { highway: 'raceway', sport: 'motor;karting', name: 'motor', surface: 'asphalt' }),
+  path('24 0, 24.01 0', { highway: 'raceway', sport: 'motor', name: 'tagged', width: '15.5 m', layer: '-1', oneway: '-1' }),
+  path('25 0, 25.01 0', { highway: 'raceway', name: 'below', tunnel: 'yes' }),
+  area(26, 0, 0.001, { highway: 'raceway', name: 'tarmac', area: 'yes' }),
+  path('37 0, 37.001 0', { highway: 'raceway', sport: 'motor;karting', name: 'Speedway Karting Track' }),
+  path('38 0, 38.01 0', { highway: 'raceway', sport: 'motor', name: 'Pit Lane' }),
+  path('39 0, 39.01 0', { highway: 'raceway', sport: 'motor', name: 'lane by its tag', raceway: 'pit_lane', width: '12' }),
+  path('40 0, 40.001 0', { barrier: 'tyres', name: 'wall' }),
+  area(31, 0, 0.001, { barrier: 'tyres', name: 'round wall' }),
+
+  point(24, 0, { raceway: 'start-finish' }),
+  line(27, 0, { highway: 'raceway' }, 'Pit Lane'),
+  line(28, 0, { highway: 'raceway' }, 'Pit Lane;1/4 Mile track'),
+  line(29, 0, { highway: 'raceway', oneway: 'alternating' }, 'Pit Lane'),
+  line(30, 0, { highway: 'raceway', raceway: 'pit_entry' }),
+  line(32, 0, { highway: 'raceway', service: 'pit' }),
+  line(33, 0, { highway: 'raceway', raceway: 'pitlane' }),
+  line(34, 0, { highway: 'raceway' }, 'Pit Road'),
+
+  point(-73.95, 40.7, { amenity: 'bench' }),
+  point(2.3, 48.87, { highway: 'street_lamp', direction: '90' }),
+  point(139.71, 35.61, { amenity: 'waste_basket' }),
+  line(13.41, 52.51, { amenity: 'bench' }),
+
+  // An airfield: a runway in two pieces with a displaced threshold and a blast
+  // pad south of it, a taxiway with a holding position, and a stand.
+  path('-73.78 40.60, -73.78 40.61', { aeroway: 'runway', ref: '04L/22R', width: '150', surface: 'concrete' }),
+  path('-73.78 40.62, -73.78 40.61', { aeroway: 'runway', ref: '04L/22R', surface: 'concrete' }),
+  path('-73.78 40.60, -73.78 40.598', { aeroway: 'runway', runway: 'displaced_threshold', ref: '04L/22R' }),
+  path('-73.78 40.598, -73.78 40.597', { aeroway: 'stopway' }),
+  path('-73.78 40.61, -73.777 40.61', { aeroway: 'taxiway', ref: 'K', width: '23' }),
+  point(-73.779, 40.61, { aeroway: 'holding_position' }),
+  path('-73.7785 40.6099, -73.7785 40.6101', { aeroway: 'holding_position', 'holding_position:type': 'ILS' }),
+  path('-73.776 40.6099, -73.776 40.6101', { aeroway: 'holding_position', 'holding_position:type': 'movement' }),
+  path('-73.776 40.612, -73.7755 40.612', { aeroway: 'parking_position', ref: '7' }),
+  area(-73.776, 40.612, 0.002, { aeroway: 'apron', surface: 'concrete' }),
+  // Mapped as an area, 40 m wide; Canada keeps the zero.
+  path('-79.6 43.60, -79.6 43.62', { aeroway: 'runway', ref: '18/36' }),
+  { type: 'W', wkt: 'POLYGON((-79.60025 43.60, -79.59975 43.60, -79.59975 43.62, -79.60025 43.62, -79.60025 43.60))', tags: { aeroway: 'runway' } },
+  path('-79.7 43.60, -79.68 43.60', { aeroway: 'runway', ref: '09/27', surface: 'grass', width: '30 m' }),
+  // Across each other: the longer goes through; grass is none of their business.
+  path('-79.9 43.60, -79.9 43.62', { aeroway: 'runway', ref: '18/36', surface: 'asphalt', width: '45' }),
+  path('-79.91 43.61, -79.89 43.61', { aeroway: 'runway', ref: '09/27', surface: 'asphalt', width: '30' }),
+  path('-79.91 43.605, -79.89 43.605', { aeroway: 'runway', ref: '08/26', surface: 'grass', width: '30' }),
+  // Bent, and without a direction.
+  path('-79.8 43.60, -79.79 43.60, -79.79 43.61', { aeroway: 'runway', ref: 'H1' }),
+  area(-73.97, 40.77, 0.0004, { leisure: 'playground', playground: 'swing;slide', surface: 'Woodchips' }),
+  point(-73.97, 40.77, { playground: 'Swing; slide', direction: 'SW' }),
+  line(-73.96, 40.77, { playground: 'slide', direction: 'down' }),
+  point(-73.95, 40.77, { playground: 'hopscotch' }),
+  point(-73.94, 40.77, { leisure: 'playground', indoor: 'yes' }),
+  area(-73.93, 40.77, 0.0002, { leisure: 'outdoor_seating', covered: 'yes', outdoor_seating: 'yes' }),
+  point(-73.92, 40.77, { amenity: 'cafe', outdoor_seating: 'sidewalk;street' }),
+  area(-73.91, 40.77, 0.0002, { amenity: 'restaurant', building: 'yes', outdoor_seating: 'yes' }),
+  point(-73.9, 40.77, { amenity: 'cafe', outdoor_seating: 'no' }),
+  point(-73.89, 40.77, { amenity: 'cafe', outdoor_seating: 'separate' }),
+  point(-73.88, 40.77, { amenity: 'bar', outdoor_seating: 'roof' }),
+
+  point(-101.1, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:output:electricity': '1.5 MW' }),
+  point(-101.2, 32.4, { power: 'generator', 'generator:source': 'wind', height: '150', 'height:hub': '95 m', 'rotor:diameter': '110,5 m' }),
+  point(-101.3, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:type': 'vertical_axis', 'generator:output:electricity': '225kW' }),
+  point(-101.4, 32.4, { power: 'generator', 'generator:source': 'wind', 'generator:output:electricity': 'yes', location: 'roof' }),
+  point(-101.5, 32.4, { power: 'generator', 'generator:source': 'solar' }),
+  area(4.64, 51.88, 0.0002, { man_made: 'windmill', building: 'yes', 'generator:output:electricity': 'small' }),
+
+  point(-102.1, 32.4, { emergency: 'fire_hydrant', 'fire_hydrant:type': 'pillar' }),
+  point(-102.2, 32.4, { emergency: 'fire_hydrant', 'fire_hydrant:type': 'underground' }),
+  point(-102.3, 32.4, { amenity: 'post_box' }),
+  { type: 'W', wkt: 'LINESTRING(-102.301 32.4001, -102.299 32.4001)', tags: { highway: 'residential' } },
+  point(-102.4, 32.4, { amenity: 'post_box', direction: 'W' }),
+  point(-102.5, 32.4, { amenity: 'bicycle_rental', capacity: '19' }),
+  point(-102.6, 32.4, { amenity: 'bicycle_rental', bicycle_rental: 'shop' }),
+  point(-102.7, 32.4, { man_made: 'flagpole', height: '12 m' }),
+
+  area(-104.1, 32.4, 0.0001, { amenity: 'fountain', fountain: 'splash_pad', lit: 'yes', height: '2 m', material: 'granite' }),
+  point(-104.09995, 32.40005, { amenity: 'fountain', fountain: 'nozzle' }),
+  point(-104.2, 32.4, { amenity: 'fountain', lit: 'no' }),
+  area(-104.25, 32.4, 0.0003, { amenity: 'fountain', level: '1' }),
+  area(-104.2499, 32.4001, 0.0001, { amenity: 'fountain', level: '2' }),
+  area(-104.3, 32.4, 0.0001, { amenity: 'fountain', fountain: 'drinking' }),
+  area(-104.4, 32.4, 0.0001, { amenity: 'fountain', building: 'yes' }),
+
+  { type: 'W', wkt: 'LINESTRING(-102.81 32.4001, -102.79 32.4001)', tags: { highway: 'secondary' } },
+  point(-102.8, 32.4, { highway: 'bus_stop', shelter: 'yes', direction: 'W' }),
+  point(-102.80005, 32.4, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.801, 32.4, { highway: 'bus_stop' }),
+  point(-102.802, 32.4001, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.803, 32.4002, { amenity: 'shelter', shelter_type: 'public_transport' }),
+  point(-102.80305, 32.4002, { highway: 'bus_stop', shelter: 'yes' }),
+  point(-102.804, 32.4, { amenity: 'shelter', shelter_type: 'picnic_shelter' }),
+  point(-102.85, 32.4, { highway: 'bus_stop', shelter: 'yes' }),
+
+  path('-102.91 32.4, -102.89 32.4', { highway: 'motorway', oneway: 'yes' }),
+  path('-102.9 32.3999, -102.9 32.4001', { man_made: 'gantry' }),
+  path('-102.95 32.3999, -102.95 32.4001', { man_made: 'gantry' }),
+
+  area(-102.97, 32.4, 0.0005, { leisure: 'pitch' }),
+  { type: 'W', wkt: 'POLYGON((-102.9699 32.39995, -102.9696 32.39995, -102.9696 32.39998, -102.9699 32.39998, -102.9699 32.39995))', tags: { leisure: 'bleachers' } },
+  area(-102.98, 32.4, 0.0001, { leisure: 'bleachers' }),
+
+  point(-103.1, 32.4, { man_made: 'mast', 'tower:type': 'communication', 'tower:construction': 'guyed_lattice', height: '175' }),
+  point(-103.2, 32.4, { man_made: 'mast', 'tower:type': 'lighting' }),
+  point(-103.3, 32.4, { man_made: 'tower', 'tower:type': 'communication', 'tower:construction': 'lattice' }),
+  point(-103.4, 32.4, { man_made: 'chimney', height: '60 m' }),
+  point(-103.5, 32.4, { man_made: 'water_tower' }),
+  area(-103.6, 32.4, 0.0001, { man_made: 'water_tower', building: 'yes' }),
+
+  area(-104.1, 32.4, 0.002, { power: 'substation', substation: 'transmission', voltage: '230000; 100000', barrier: 'fence' }),
+  point(-104.099, 32.401, { power: 'transformer', voltage: '230000' }),
+  line(-104.0995, 32.4005, { power: 'portal' }),
+  line(-104.102, 32.401, { highway: 'service' }),
+  point(-104.2, 32.4, { power: 'transformer' }),
+  area(-104.3, 32.4, 0.0001, { power: 'substation', building: 'yes' }),
+  area(-104.4, 32.4, 0.0001, { power: 'substation', location: 'underground' }),
+  point(-104.5, 32.4, { power: 'substation', substation: 'minor_distribution' }),
+  point(-104.6, 32.4, { power: 'substation' }),
 ]
 
 const run = DATABASE_URL ? describe : describe.skip
@@ -196,7 +345,7 @@ const next = async () => Number((await sql`SELECT buildings_3d_added_next() AS n
 
 run('stored tile layers', () => {
   beforeAll(async () => {
-    sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    sql = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: 'off' } })
     await sql.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE; CREATE SCHEMA ${SCHEMA};
       CREATE TABLE geo_places (id text, osm_type char(1), osm_id bigint, name text, tags jsonb,
         centroid geometry(Point, 4326), geom geometry(Geometry, 4326), geom_type text,
@@ -251,6 +400,199 @@ run('stored tile layers', () => {
     })
   }
 
+  test('sport tracks preserve the mapped surface, trail direction and grading system', async () => {
+    const rows = await sql`SELECT kind, sport, name, width, obstacle, surface, imba, mtb_scale, oneway,
+      GeometryType(geom) AS shape, ST_NRings(geom) AS rings FROM sport_tracks_live`
+    expect(rows.filter(r => ['line', 'surface', 'oval'].includes(r.kind))).toHaveLength(4)
+    expect(rows.filter(r => r.kind === 'mtb')).toMatchObject([
+      { name: 'Rocky', width: null, imba: '3', mtb_scale: '2+', oneway: -1, shape: 'LINESTRING' },
+    ])
+    expect(rows.find(r => r.sport === 'horse_racing')).toMatchObject({ kind: 'course', shape: 'LINESTRING' })
+    expect(rows.find(r => r.sport === 'cycling')).toMatchObject({ kind: 'course_area', rings: 2, width: 7.5 })
+    expect(rows.find(r => r.obstacle === 'rail')).toMatchObject({ kind: 'skate_feature', shape: 'LINESTRING' })
+    expect(rows.find(r => r.obstacle === 'bowl')).toMatchObject({ kind: 'skate_feature', shape: 'POLYGON' })
+  })
+
+  test('racing circuits are as wide as their sport and their room', async () => {
+    const rows = await sql`SELECT p.tags->>'name' AS name, l.kind, l.sport, l.width, l.bridge, l.layer, l.pit, ST_AsText(l.geom) AS wkt
+      FROM raceways_live l JOIN geo_places p USING (id) WHERE p.tags ? 'name'`
+    const all = Object.fromEntries(rows.map(r => [r.name, r]))
+    expect(Object.keys(all).sort()).toEqual(['Pit Lane', 'Speedway Karting Track', 'lane by its tag', 'long', 'motor', 'over', 'round wall', 'short', 'tagged', 'tarmac', 'tight', 'wall'])
+    expect(all.tight).toMatchObject({ kind: 'line', sport: 'karting', width: 4.5, bridge: false, layer: 0 })
+    // Its bridge is a part of it.
+    expect(all.short.width).toBe(5)
+    expect(all.over).toMatchObject({ width: 5, bridge: true, layer: 1 })
+    expect(all.long).toMatchObject({ kind: 'line', width: 8 })
+    expect(all.long.wkt).toStartWith('LINESTRING')
+    expect(all.motor).toMatchObject({ sport: 'motor', width: 11 })
+    expect(all.tagged).toMatchObject({ width: 15.5, layer: -1, wkt: 'LINESTRING(24.01 0,24 0)' })
+    expect(all.tarmac).toMatchObject({ kind: 'area', width: null })
+    expect(all['Speedway Karting Track']).toMatchObject({ sport: 'karting', width: 5, pit: null })
+    expect(all['Pit Lane']).toMatchObject({ sport: 'motor', width: 8, pit: true })
+    expect(all['lane by its tag']).toMatchObject({ width: 12, pit: true })
+    expect(all.wall).toMatchObject({ kind: 'tyres', sport: null, width: null, pit: null })
+    expect(all['round wall'].wkt).toStartWith('LINESTRING')
+  })
+
+  test('raceways carry marked starts and dedicated pit lanes only', async () => {
+    const rows = await sql`SELECT kind, pit, ST_X(ST_StartPoint(geom)) AS x, GeometryType(geom) AS shape FROM raceways_live`
+    expect(rows.find(r => r.kind === 'start_finish')).toMatchObject({ shape: 'POINT', pit: null })
+    expect(rows.filter(r => r.pit).map(r => r.x).sort()).toEqual([27, 30, 32, 33, 34, 38, 39])
+    for (const x of [28, 29]) expect(rows.find(r => r.x === x)).toMatchObject({ kind: 'line', pit: null })
+  })
+
+  test('airfields are laid out from their thresholds', async () => {
+    const rows = await sql`SELECT kind, ref, surface, round(width::numeric)::int AS width, hold, a_ref, b_ref, a_lat, b_lat,
+      round(length)::int AS length, ST_AsText(geom, 4) AS wkt, ST_Length(geom::geography) AS metres FROM airfields_live`
+    const of = (kind: string, ref?: string) => rows.filter(r => r.kind === kind && (!ref || r.ref === ref) && r.wkt.startsWith('LINE'))
+
+    // Joined from both pieces, its width from feet; the lower number is read going north.
+    const [main, ...rest] = of('runway', '04L/22R')
+    expect(rest).toEqual([])
+    expect(main).toMatchObject({ width: 46, surface: 'concrete', length: 2221 })
+    expect(main.a_lat < main.b_lat ? [main.a_ref, main.b_ref] : [main.b_ref, main.a_ref]).toEqual(['4L', '22R'])
+
+    // Both run toward the threshold, as wide as the runway where they touch it.
+    expect(of('displaced')).toMatchObject([{ width: 46, wkt: 'LINESTRING(-73.78 40.598,-73.78 40.6)' }])
+    expect(of('stopway')).toHaveLength(1)
+
+    // Two fixtures share this ref. Adding courses changes generated ids
+    // and may put the 45 m crossing runway first in an unordered query.
+    const area = of('runway', '18/36').find(r => r.wkt.includes('-79.6 '))!
+    expect(area.width).toBeGreaterThan(38)
+    expect(area.width).toBeLessThan(42)
+    expect([of('runway', '09/27')[0].a_ref, of('runway', '09/27')[0].b_ref].sort()).toEqual(['09', '27'])
+    expect(of('runway', 'H1')[0]).toMatchObject({ length: null, a_ref: null, a_lat: null })
+
+    // Seen from the south end, the other crosses from left to right, half way.
+    const crossings = await sql`SELECT a_ref, a_lat, length, crossings FROM airfields_live WHERE crossings IS NOT NULL ORDER BY length`
+    expect(crossings).toHaveLength(2)
+    const [shorter, longer] = crossings.map(r => r.crossings.split(' ').map(Number))
+    expect(longer).toHaveLength(6)
+    expect(longer.slice(4)).toEqual([30, 0])
+    expect(shorter.slice(4)).toEqual([45, 1])
+    const { length } = crossings[1]
+    for (const s of [longer[0], longer[2]]) expect(Math.abs(s - length / 2)).toBeLessThan(2)
+    expect(longer[1]).toBeLessThan(-800)
+    expect(longer[3]).toBeGreaterThan(800)
+
+    // Across the taxiway with the runway, west of both, on the left.
+    const holds = of('hold')
+    expect(holds.map(h => h.hold).sort()).toEqual(['ils', 'runway'])
+    for (const h of holds) {
+      const [y0, y1] = h.wkt.match(/\d+\.\d+(?=[,)])/g).map(Number)
+      expect(y1).toBeGreaterThan(y0)
+    }
+    expect(Math.round(holds.find(h => h.hold === 'runway')!.metres)).toBe(23)
+    expect(of('stand')).toMatchObject([{ ref: '7' }])
+  })
+
+  test('play_seating tells places, equipment and venues apart', async () => {
+    const rows = await sql`SELECT kind, item, place, covered, direction, surface FROM play_seating_live ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ kind, item: null, place: null, covered: null, direction: null, surface: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('playground', { surface: 'woodchips' }),
+      row('equipment', { item: 'swing', direction: 225 }),
+      row('equipment', { item: 'slide' }),
+      row('seating', { covered: true }),
+      row('venue', { place: 'sidewalk' }),
+      row('venue'),
+    ])
+  })
+
+  test('wind_turbines are points with their sizes in metres and kilowatts', async () => {
+    const rows = await sql`SELECT GeometryType(geom) AS type, kind, axis, height, hub, rotor, output
+      FROM wind_turbines_live ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ type: 'POINT', kind, axis: null, height: null, hub: null, rotor: null, output: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('turbine', { output: 1500 }),
+      row('turbine', { height: 150, hub: 95, rotor: 110.5 }),
+      row('turbine', { axis: 'vertical', output: 225 }),
+      row('windmill'),
+    ])
+  })
+
+  test('street_objects face the road where they have a front', async () => {
+    const rows = await sql`SELECT kind, round(direction)::int AS direction, height, capacity, round(width)::int AS width, round(depth)::int AS depth
+      FROM street_objects_live ORDER BY fid`
+    const row = (kind: string, more = {}) => ({ kind, direction: null, height: null, capacity: null, width: null, depth: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('hydrant'),
+      row('post_box', { direction: 0 }),
+      row('post_box', { direction: 270 }),
+      row('bike_share', { capacity: 19 }),
+      row('flagpole', { height: 12 }),
+      // The second stop shares the first one's; the third has none; the next is
+      // on the road; then one mapped itself, for its stop too; no road is near
+      // the last.
+      row('bus_shelter', { direction: 0 }),
+      row('bus_shelter', { direction: 180 }),
+      // Its traffic goes east, so it faces west. The other spans no road.
+      row('gantry', { direction: 270, width: 22 }),
+      // The pitch is north of them. The others have nothing to look at.
+      row('bleachers', { direction: 0, width: 28, depth: 3 }),
+    ])
+  })
+
+  test('fountains mapped as an area come as a point with their outline', async () => {
+    const rows = await sql`SELECT kind, outline, part, tier, fountain, lit, height, material
+      FROM street_furniture_live WHERE kind LIKE 'fountain%' AND ST_X(centroid) BETWEEN -105 AND -104 ORDER BY fid`
+    const row = (kind: string, more = {}) =>
+      ({ kind, outline: null, part: null, tier: null, fountain: null, lit: null, height: null, material: null, ...more })
+    expect(rows.map(r => ({ ...r, outline: r.outline && r.outline.split(' ').length }))).toEqual([
+      row('fountain_basin', { outline: 4, fountain: 'splash_pad', lit: 'yes', height: 2, material: 'granite' }),
+      row('fountain_jet', { part: 'yes', fountain: 'nozzle' }),
+      row('fountain', { lit: 'no' }),
+      row('fountain_basin', { outline: 4, part: 'holds' }),
+      row('fountain_basin', { outline: 4, tier: 2 }),
+    ])
+    // 0.0001 degrees are 9.4 m east and 11.1 m north there.
+    const corners = rows[0].outline.split(' ').map((c: string) => c.split(',').map(Number))
+    expect(corners.every(([x, y]: number[]) => Math.abs(Math.abs(x) - 47) <= 1 && Math.abs(Math.abs(y) - 56) <= 1)).toBe(true)
+  })
+
+  test('tall_structures leave out buildings and lamp posts', async () => {
+    const rows = await sql`SELECT kind, height, width, construction FROM tall_structures_live ORDER BY fid`
+    const row = (kind: string, more = {}) => ({ kind, height: null, width: null, construction: null, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('mast', { height: 175, construction: 'guyed' }),
+      row('mast', { construction: 'lattice' }),
+      row('chimney', { height: 60 }),
+      row('water_tower'),
+    ])
+  })
+
+  test('substations carry whole yards, what stands in them and their gate', async () => {
+    const rows = await sql`
+      SELECT kind, type, voltage, barrier, ST_GeometryType(geom) as shape FROM substations_live ORDER BY kind`
+    const row = (kind: string, shape: string, more = {}) =>
+      ({ kind, type: null, voltage: null, barrier: null, shape, ...more })
+    expect(rows.map(r => ({ ...r }))).toEqual([
+      row('cabinet', 'ST_Point', { type: 'minor_distribution' }),
+      row('entry', 'ST_Point'),
+      row('portal', 'ST_LineString'),
+      row('transformer', 'ST_Point', { voltage: '230000' }),
+      row('yard', 'ST_Polygon', { type: 'transmission', voltage: '230000;100000', barrier: 'fence' }),
+    ])
+  })
+
+  test('barriers keep what is mapped, and what was served before is as it was', async () => {
+    const rows = await sql`SELECT kind, height, metres, fence_type, wall, colour, kerb, width, area, sides, layer, min_height
+      FROM object_lines_live WHERE ST_X(ST_PointOnSurface(geom)) BETWEEN -73.97 AND -73.89 ORDER BY fid`
+    const kept = rows.map(r => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null)))
+    expect(kept).toEqual([
+      { kind: 'catenary', height: 6, metres: expect.closeTo(1.9812, 3), fence_type: 'chain_link', colour: 'black' },
+      { kind: 'fence', height: 4, metres: expect.closeTo(1.2192, 3), fence_type: 'railing', colour: 'black', layer: 1 },
+      { kind: 'wall', wall: 'dry_stone', width: expect.closeTo(0.6, 3), area: 'yes', min_height: 3 },
+      { kind: 'kerb', kerb: 'raised', height: expect.closeTo(0.15, 3), metres: expect.closeTo(0.15, 3) },
+      { kind: 'jersey_barrier' },
+      { kind: 'gate' },
+      { kind: 'handrail', sides: 'left' },
+    ])
+  })
+
   test('a rebuild picks up edits, and startup DDL leaves a built table alone', async () => {
     const colour = async () => (await sql`SELECT colour FROM coaster_tracks WHERE name = 'Cyclone'`)[0].colour
     await sql`UPDATE geo_places SET tags = tags || '{"colour": "green"}' WHERE name = 'Cyclone'`
@@ -271,6 +613,13 @@ run('stored tile layers', () => {
     await sql`SELECT refresh_stored_layer('coaster_tracks', sorted => false)`
     expect(await version('coaster_tracks')).toBe('next')
     expect(await count('coaster_tracks')).toBe(rows)
+  })
+
+  test('whole buildings are the same source, only not cut at the edges of tiles', () => {
+    const config = readFileSync(join(import.meta.dir, '../martin-config.yaml'), 'utf8')
+    const { buildings_3d, buildings_3d_whole } = (Bun.YAML.parse(config) as any).postgres.tables
+    expect(buildings_3d.clip_geom).toBe(true)
+    expect(buildings_3d_whole).toEqual({ ...buildings_3d, layer_id: 'buildings_3d', clip_geom: false })
   })
 
   // Martin leaves out a source whose relation lacks a property its configuration
@@ -315,7 +664,7 @@ run('stored tile layers', () => {
     expect(plan.map(r => r['QUERY PLAN']).join('\n')).toContain('buildings_3d_geom_idx')
 
     // During the rebuild another connection reads the old rows.
-    const other = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    const other = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: 'off' } })
     try {
       await sql`SELECT ensure_stored_layer('buildings_3d', 'next')`
       await sql`BEGIN`
@@ -483,7 +832,7 @@ run('stored tile layers', () => {
     // The rebuild the API starts by itself, as the table is of an older
     // definition: held at the swap by a tile being read, the new table is built
     // in full and the old one still serves. Broken off there, it leaves nothing.
-    const reader = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public` } })
+    const reader = postgres(DATABASE_URL!, { max: 1, onnotice: () => {}, connection: { search_path: `${SCHEMA}, public`, jit: 'off' } })
     try {
       await reader`BEGIN`
       expect(await bytes(TODAY, reader)).toEqual(today)

@@ -435,6 +435,47 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    # The same buildings, each with its whole outline in every tile it reaches
+    # into, for a client that puts them on terrain: cut at the tile's edge, the
+    # pieces of one building stand on different ground and at different heights.
+    # Same table, layer name and fields; the client does the cutting. Not in the
+    # `detail` bundle, which would then carry every building twice.
+    buildings_3d_whole:
+      schema: public
+      table: buildings_3d
+      layer_id: buildings_3d
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        id: id
+        render_height: render_height
+        render_min_height: render_min_height
+        colour: colour
+        roof_colour: roof_colour
+        hide_3d: hide_3d
+        group_id: group_id
+        kind: kind
+        # Simple 3D Buildings roofs; absent on a building that maps none.
+        top_height: top_height
+        base_height: base_height
+        roof_shape: roof_shape
+        eaves_height: eaves_height
+        roof_height: roof_height
+        roof_angle: roof_angle
+        roof_direction: roof_direction
+        roof_across: roof_across
+        roof_ring: roof_ring
+        material: material
+        roof_material: roof_material
+        part: part
+        underground: underground
+      buffer: 64
+      clip_geom: false
+
     # Roller coaster tracks, from `coaster_tracks` (see
     # import/create-detail-views.sql). Lines only: a closed track is served as
     # its ring. `id` is there so a client can hide the tracks a 3D landmark
@@ -590,6 +631,117 @@ postgres:
       buffer: 64
       clip_geom: true
 
+    # Playgrounds, their equipment and outdoor seating, from `play_seating` (see
+    # import/create-detail-views.sql). Whole outlines in every tile they touch,
+    # so that a client lays one out the same from each.
+    play_seating:
+      schema: public
+      table: play_seating
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        id: id
+        kind: kind
+        item: item
+        place: place
+        covered: covered
+        direction: direction
+        surface: surface
+      buffer: 64
+      clip_geom: false
+
+    # Wind turbines and windmills, from `wind_turbines` (see
+    # import/create-detail-views.sql). Served from far out: they are taller
+    # than anything around them.
+    wind_turbines:
+      schema: public
+      table: wind_turbines
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 10
+      maxzoom: 14
+      properties:
+        id: id
+        kind: kind
+        axis: axis
+        height: height
+        hub: hub
+        rotor: rotor
+        output: output
+      buffer: 0
+      clip_geom: true
+
+    # Hydrants, post boxes, flagpoles, bike docks, bus shelters, sign gantries and bleachers, from `street_objects` (see
+    # import/create-detail-views.sql).
+    street_objects:
+      schema: public
+      table: street_objects
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 15
+      maxzoom: 16
+      properties:
+        id: id
+        kind: kind
+        direction: direction
+        height: height
+        capacity: capacity
+        width: width
+        depth: depth
+        colour: colour
+        cap: cap
+      buffer: 0
+      clip_geom: true
+
+    # Masts, chimneys and water towers that are no buildings, from
+    # `tall_structures` (see import/create-detail-views.sql).
+    tall_structures:
+      schema: public
+      table: tall_structures
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 10
+      maxzoom: 14
+      properties:
+        id: id
+        kind: kind
+        height: height
+        width: width
+        construction: construction
+      buffer: 0
+      clip_geom: true
+
+    # Substation yards as whole outlines, and the equipment mapped in them, from
+    # `substations` (see import/create-detail-views.sql). Not clipped: a client
+    # lays a yard out from its outline.
+    substations:
+      schema: public
+      table: substations
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 13
+      maxzoom: 15
+      properties:
+        id: id
+        kind: kind
+        type: type
+        voltage: voltage
+        barrier: barrier
+      buffer: 0
+      clip_geom: false
+
     # Golf course surfaces, hole lines, hole numbers and pins, from
     # `golf_features` (see import/create-detail-views.sql).
     golf_features:
@@ -630,7 +782,7 @@ postgres:
       buffer: 64
       clip_geom: true
 
-    # Running tracks, from `sport_tracks` (see import/create-detail-views.sql).
+    # Sports courses, from `sport_tracks` (see import/create-detail-views.sql).
     sport_tracks:
       schema: public
       table: sport_tracks
@@ -644,6 +796,63 @@ postgres:
         kind: kind
         lanes: lanes
         scale: scale
+        name: name
+        sport: sport
+        surface: surface
+        width: width
+        obstacle: obstacle
+        mtb_scale: mtb_scale
+        imba: imba
+        oneway: oneway
+      buffer: 64
+      clip_geom: true
+
+    # Runways, taxiways, aprons and what is painted on them, from `airfields`
+    # (see import/create-detail-views.sql).
+    airfields:
+      schema: public
+      table: airfields
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        kind: kind
+        ref: ref
+        surface: surface
+        width: width
+        hold: hold
+        length: length
+        a_ref: a_ref
+        b_ref: b_ref
+        a_lon: a_lon
+        a_lat: a_lat
+        b_lon: b_lon
+        b_lat: b_lat
+        crossings: crossings
+      buffer: 64
+      clip_geom: true
+
+    # Racing circuits, from `raceways` (see import/create-detail-views.sql).
+    raceways:
+      schema: public
+      table: raceways
+      srid: 4326
+      geometry_column: geom
+      geometry_type: GEOMETRY
+      id_column: fid
+      minzoom: 14
+      maxzoom: 16
+      properties:
+        kind: kind
+        sport: sport
+        surface: surface
+        width: width
+        bridge: bridge
+        layer: layer
+        pit: pit
       buffer: 64
       clip_geom: true
 
@@ -660,6 +869,17 @@ postgres:
         kind: kind
         height: height
         line: line
+        fence_type: fence_type
+        wall: wall
+        material: material
+        colour: colour
+        kerb: kerb
+        width: width
+        metres: metres
+        area: area
+        sides: sides
+        layer: layer
+        min_height: min_height
       buffer: 64
       clip_geom: true
 
@@ -833,6 +1053,22 @@ postgres:
       properties:
         kind: kind
         direction: direction
+        outline: outline
+        part: part
+        tier: tier
+        fountain: fountain
+        lit: lit
+        height: height
+        material: material
+        colour: colour
+        form: form
+        backrest: backrest
+        armrest: armrest
+        covered: covered
+        seats: seats
+        lights: lights
+        capacity: capacity
+        room: room
       buffer: 64
       clip_geom: true
 

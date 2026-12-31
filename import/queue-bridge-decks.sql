@@ -79,6 +79,9 @@ BEGIN
   touching AS (
     SELECT geom, geom_type, 0.00002 AS reach FROM now_rows
     WHERE (geom_type = 'line' AND (tags ? 'highway' OR tags ? 'railway' OR tags ? 'waterway'))
+       -- Where ships pass, as bridge-deck-cells.ts reads it.
+       OR tags->>'ship' IN ('yes', 'designated')
+       OR tags->>'seamark:type' IN ('fairway', 'recommended_track', 'navigation_line', 'dredged_area', 'two-way_route', 'deep_water_route', 'separation_lane')
        OR (geom_type = 'area' AND (tags->>'man_made' = 'bridge' OR tags->>'natural' = 'water'
                                    OR tags->>'waterway' = 'riverbank' OR tags->>'landuse' = 'reservoir'))
     UNION ALL
@@ -113,8 +116,13 @@ BEGIN
     SELECT ST_Envelope(ST_Expand(geom, 0.0005)) AS box FROM bridges
     UNION
     SELECT ST_Envelope(ST_Expand(geom, 0.0005)) FROM decks
+  ),
+  -- A box already waiting, from an earlier cycle, is not queued twice but
+  -- counts as queued now: Update Bridge Decks takes the newest first.
+  again AS (
+    UPDATE detail_dirty q SET queued_at = now() FROM boxes b
+    WHERE q.layer = 'bridge_decks' AND q.box ~= b.box AND q.attempts = 0
   )
-  -- A box already waiting, from an earlier cycle, is not queued twice.
   -- Only boxes that reach a recorded cell, which is all an update rebuilds.
   INSERT INTO detail_dirty (layer, box)
   SELECT 'bridge_decks', b.box FROM boxes b
