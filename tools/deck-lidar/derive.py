@@ -524,6 +524,7 @@ def run(args):
         version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
         ends = collections.defaultdict(list)
         shared = {survey: [] for survey in surveys[1:]}
+        used = set()
 
         def measure(d, row, survey):
             key = hashlib.sha256((version + survey + row).encode()).hexdigest()
@@ -552,6 +553,8 @@ def run(args):
                     if gap is not None:
                         shared[survey].append(gap)
             record = best(records)
+            if "reason" not in record:
+                used.add(record.get("survey"))
             if (
                 record.get("kind") == "road"
                 and not d.get("covered")
@@ -567,6 +570,9 @@ def run(args):
             if i % 25 == 0:
                 print(i, "decks,", tiles.downloaded, "bytes fetched", flush=True)
     for survey, gaps in shared.items():
+        # One that no line came from needs no comparison.
+        if survey not in used:
+            continue
         if len(gaps) < SHARED:
             raise ValueError(
                 f"{survey} shares only {len(gaps)} decks with the surveys before it: add decks both cover"

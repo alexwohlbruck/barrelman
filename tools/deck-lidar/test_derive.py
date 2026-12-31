@@ -128,9 +128,19 @@ class Reader(unittest.TestCase):
                     self.assertFalse((work / "profiles.jsonl").exists())
                     continue
                 run(args)
-                rows = [json.loads(r) for r in (work / "profiles.jsonl").read_text().splitlines()]
+                rows = [
+                    json.loads(r)
+                    for r in (work / "profiles.jsonl").read_text().splitlines()
+                ]
                 self.assertEqual({r["id"]: r["survey"] for r in rows}["far"], "west")
                 self.assertEqual([r["survey"] for r in rows[:8]], ["east"] * 8)
+                # Without a deck that only the other shows, one shared deck is enough.
+                args.input.write_text(json.dumps(decks[0]))
+                run(args)
+                # With one, it is not: nothing tells whether the two agree.
+                args.input.write_text("\n".join(map(json.dumps, (decks[0], decks[-1]))))
+                with self.assertRaisesRegex(ValueError, "west shares only 1 deck"):
+                    run(args)
 
     @patch("derive.read_points")
     def test_resume_rechecks_cover_when_an_open_neighbour_disappears(self, points):
