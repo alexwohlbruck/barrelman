@@ -9,8 +9,8 @@
  * in: those anchored there are deleted and those whose midpoint falls there
  * written, in one transaction. Any box works, on any grid, as often as wanted.
  */
-import { readFileSync } from 'node:fs'
-import { readLidar, type Member } from '../src/lib/bridge-decks/lidar'
+import { readFileSync, statSync } from 'node:fs'
+import { LIDAR_BYTES, readLidar, type Member } from '../src/lib/bridge-decks/lidar'
 import type postgres from 'postgres'
 import { bakeDeckFiles } from './bridge-meshes'
 import type { Bbox } from '../src/config/regions'
@@ -260,13 +260,42 @@ export async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Survey
   return rows.map(r => ({ kind: r.kind, layer: r.layer, ways: r.ways.map(Number), line: r.coords.map(([lng, lat], i) => [lng, lat, r.heights[i]] as [number, number, number]) }))
 }
 
-// One immutable snapshot per build, shared by all its cells.
-let cache: { path: string; profiles: ReturnType<typeof readLidar> } | undefined
-function lidarFor(rows: Row[]) {
-  const path = process.env.BRIDGE_DECKS_LIDAR
+// One immutable snapshot per run, shared by all its cells.
+let cache: { path: string; sha256: string; profiles: ReturnType<typeof readLidar> } | undefined
+/**
+ * The measured profiles BRIDGE_DECKS_LIDAR names, read whole and checked, or undefined where it names none. A run asks
+ * for them before it touches the queue or a cell: a broken file is an error of the run, not of the first cell that needs it.
+ */
+export function lidarFile(path = process.env.BRIDGE_DECKS_LIDAR) {
   if (!path) return undefined
-  if (cache?.path !== path) cache = { path, profiles: readLidar(readFileSync(path, 'utf8')) }
-  return { profiles: cache.profiles, members: new Map(rows.map(r => [Number(r.id), r])) }
+  if (cache?.path === path) return cache
+  try {
+    const { size } = statSync(path)
+    if (size > LIDAR_BYTES) throw new Error(`${size} bytes, over the ${LIDAR_BYTES} that are read`)
+    const text = readFileSync(path, 'utf8')
+    return (cache = { path, sha256: JSON.parse(text.slice(0, text.indexOf('\n')) || 'null')?.sha256, profiles: readLidar(text) })
+  } catch (err) {
+    throw new Error(`bridge deck heights in ${path} cannot be used: ${(err as Error).message}`)
+  }
+}
+function lidarFor(rows: Row[]) {
+  const file = lidarFile()
+  return file && { profiles: file.profiles, members: new Map(rows.map(r => [Number(r.id), r])) }
+}
+
+/**
+ * Why a run may not write decks: a rollout (roll-out-bridge-decks.ts) stands with other heights than this run would build
+ * with, so that it would undo it, or bring back what was rolled back, cell by cell.
+ */
+export async function lidarMismatch(sql: Sql): Promise<string | null> {
+  const file = lidarFile()
+  const [{ known }] = await sql`SELECT to_regclass('bridge_deck_rollouts') IS NOT NULL AS known`
+  if (!known) return null
+  const [last] = await sql`SELECT name, state, sha256 FROM bridge_deck_rollouts ORDER BY changed_at DESC, name LIMIT 1`
+  if (!last) return null
+  if (last.state !== 'rolled back' && file?.sha256 !== last.sha256) return `rollout ${last.name} was built with other heights than BRIDGE_DECKS_LIDAR ${file ? 'holds' : 'names, which is unset'}`
+  if (last.state === 'rolled back' && file?.sha256 === last.sha256) return `rollout ${last.name} was rolled back, and BRIDGE_DECKS_LIDAR still names its heights`
+  return null
 }
 
 export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
@@ -477,6 +506,19 @@ async function keptIds(sql: Sql, boxes: UnitBox[], built: Deck[], ways: Way[]): 
  * deck now belongs to.
  */
 export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record: UnitBox[] = []): Promise<{ stored: number; built: Built[]; moved: UnitPoint[] }> {
+  const ready = await prepareBoxes(sql, dem, boxes)
+  const deleted = await sql.begin(tx => writeBoxes(tx as unknown as Sql, [ready], record)) as Set<string>
+  if (ready.replaced.length) console.log(`  marked as kept, but replaced: ${ready.replaced.join(', ')}`)
+  const written = new Set(ready.mine.map(p => p.d.id))
+  return {
+    stored: ready.mine.length,
+    built: ready.placed.map(p => ({ id: p.d.id, anchor: p.at, box: p.box })),
+    moved: ready.placed.filter(p => deleted.has(p.d.id) && !written.has(p.d.id)).map(p => p.at),
+  }
+}
+
+/** The decks of `boxes` as a build makes them, their meshes written to files and nothing yet to the database. */
+export async function prepareBoxes(sql: Sql, dem: Dem, boxes: UnitBox[]) {
   const around: Bbox = degreeBox([Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
     Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))])
   const rows = await waysAround(sql, around)
@@ -493,16 +535,24 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
   const { kept, replaced } = await keptIds(sql, boxes, own.map(p => p.d), input?.ways ?? [])
   const mine = own.filter(p => !kept.has(p.d.id))
   const meshes = await bakeDeckFiles(sql, dem, mine.map(p => p.d), decks)
+  return { boxes, placed, mine, kept, replaced, meshes }
+}
+export type Prepared = Awaited<ReturnType<typeof prepareBoxes>>
+
+/**
+ * Swaps prepared boxes in, all of them in the caller's transaction: their stored decks are deleted before any is
+ * written, so none of them is in another's way. Returns the ids it deleted. A DeckConflict is with a deck of no box here.
+ */
+export async function writeBoxes(tx: Sql, ready: Prepared[], record: UnitBox[] = []): Promise<Set<string>> {
   const deleted = new Set<string>()
-  await sql.begin(async rawTx => {
-    const tx = rawTx as unknown as Sql
-    for (const box of boxes) {
-      const [w, s, e, n] = box
-      const gone: Array<{ id: string }> = await tx`DELETE FROM bridge_decks WHERE anchor && ${envelope(tx, box)}
-        AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n} AND id <> ALL(${[...kept]}::text[])
-        RETURNING id`
-      for (const { id } of gone) deleted.add(id)
-    }
+  for (const { boxes, kept } of ready) for (const box of boxes) {
+    const [w, s, e, n] = box
+    const gone: Array<{ id: string }> = await tx`DELETE FROM bridge_decks WHERE anchor && ${envelope(tx, box)}
+      AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n} AND id <> ALL(${[...kept]}::text[])
+      RETURNING id`
+    for (const { id } of gone) deleted.add(id)
+  }
+  for (const { mine, meshes } of ready) {
     for (let i = 0; i < mine.length; i += INSERT_BATCH) {
       // One row per deck as JSON, unpacked by jsonb_to_recordset: a multi-row
       // VALUES list cannot carry the arrays, and unnest would flatten them.
@@ -535,19 +585,13 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
       }
     }
     for (const [id, mesh] of meshes) await tx`UPDATE bridge_decks SET mesh = ${mesh} WHERE id = ${id}`
-    for (const [w, s, e, n] of record)
-      await tx`INSERT INTO bridge_deck_cells (cell, w, s, e, n, box)
-        VALUES (${[w, s, e, n].join(',')}, ${w}, ${s}, ${e}, ${n},
-                ST_MakeEnvelope(${toDegrees(w)}, ${toDegrees(s)}, ${toDegrees(e)}, ${toDegrees(n)}, 4326))
-        ON CONFLICT (cell) DO NOTHING`
-  })
-  if (replaced.length) console.log(`  marked as kept, but replaced: ${replaced.join(', ')}`)
-  const written = new Set(mine.map(p => p.d.id))
-  return {
-    stored: mine.length,
-    built: placed.map(p => ({ id: p.d.id, anchor: p.at, box: p.box })),
-    moved: placed.filter(p => deleted.has(p.d.id) && !written.has(p.d.id)).map(p => p.at),
   }
+  for (const [w, s, e, n] of record)
+    await tx`INSERT INTO bridge_deck_cells (cell, w, s, e, n, box)
+      VALUES (${[w, s, e, n].join(',')}, ${w}, ${s}, ${e}, ${n},
+              ST_MakeEnvelope(${toDegrees(w)}, ${toDegrees(s)}, ${toDegrees(e)}, ${toDegrees(n)}, 4326))
+      ON CONFLICT (cell) DO NOTHING`
+  return deleted
 }
 
 /** The recorded build cells a box overlaps, clipped to it: where an update may write. */

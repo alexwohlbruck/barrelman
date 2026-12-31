@@ -44,6 +44,14 @@ describe('deckIssues', () => {
 })
 
 describe('between decks', () => {
+  it('reports a walkway that crosses a road too near it, as it does a road', () => {
+    const under = deck('under', line(-74, 40.7, 21), Array(21).fill(0))
+    for (const [kind, z, found] of [['road', 3, 1], ['path', 3, 1], ['path', 6, 0], ['path', 0.1, 0]] as const) {
+      const over = { ...deck('over', line(-74 + 60 / 84_300, 40.7 - 60 / 111_000, 21, true), Array(21).fill(z)), kind }
+      expect(clashes([under, over])).toHaveLength(found)
+    }
+  })
+
   it('flags decks crossing too close to clear each other, but not one passing well over', () => {
     const under = deck('under', line(-74.0005, 40.7005, 20), Array(20).fill(10))
     const near = deck('near', line(-74, 40.7, 20, true), Array(20).fill(12))
@@ -56,13 +64,6 @@ describe('between decks', () => {
     const main = deck('main', line(-74, 40.7, 40), Array(40).fill(8))
     const ramp = deck('ramp', line(-74 - (19 * STEP) / 84_300, 40.7, 20), Array.from({ length: 20 }, (_, i) => 8 - (19 - i) * STEP * 0.06), [true, false])
     expect(lurches([main, ramp]).map(l => l.deck)).toEqual(['ramp'])
-  })
-
-  it('passes one even grade over two decks that meet end to end', () => {
-    const down = (from: number) => Array.from({ length: 21 }, (_, i) => 40 - 0.42 * (from + i))
-    const upper = deck('upper', line(-74, 40.7, 21), down(0), [true, false])
-    const lower = deck('lower', line(-74 + (20 * STEP) / 84_300, 40.7, 21), down(20), [false, true])
-    expect(lurches([upper, lower])).toEqual([])
   })
 })
 

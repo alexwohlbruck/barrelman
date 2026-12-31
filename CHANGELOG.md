@@ -25,7 +25,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Optional lidar heights for bridges.** Build Bridge Decks and Update Bridge Decks can use measured profiles derived offline from USGS point clouds. Set `BRIDGE_DECKS_LIDAR` in ops to load them. Existing tiles and route clients use the same formats. A deck with a height mapped in OSM keeps it, and a lower roadway measured at the height of the one over it stays as built.
+* **Optional lidar heights for bridges.** Build Bridge Decks and Update Bridge Decks can use measured profiles derived offline from USGS point clouds. `import/roll-out-bridge-decks.ts` swaps them in for an area at once and rolls back exactly, and `BRIDGE_DECKS_LIDAR` in ops names the file. Tile formats do not change. A deck keeps its height where OSM has one, where it would change places with a way it crosses, and where it would leave a new step at its landing. The structure audit now counts walkways among crossings that lack room.
 
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` and `/route/graph` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.

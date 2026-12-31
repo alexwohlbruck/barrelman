@@ -13,6 +13,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { Dem } from '../src/lib/bridge-decks/dem'
 import { grid, toUnits } from '../src/lib/bridge-decks/grid'
+import { sealLidar } from '../src/lib/bridge-decks/lidar'
 import type { Surveyed } from '../src/lib/bridge-decks/surveyed'
 import { storeRoadways } from '../src/services/landmark-import.service'
 import { checkSurveyed } from './check-surveyed-decks'
@@ -128,8 +129,8 @@ run('decks of a surveyed bridge', () => {
     const line = before.coords.map(([lng, lat]: number[], i: number) =>
       [lng, lat, GROUND + 8 * Math.sin(Math.PI * i / (before.coords.length - 1))])
     const path = join(meshDirectory, 'lidar.jsonl')
-    writeFileSync(path, JSON.stringify({ id: before.id, ways: before.ways, kind: before.kind, layer: before.layer,
-      datum: 'NAVD88', survey: 'test', year: 2020, seen: line.length, line }))
+    writeFileSync(path, sealLidar(JSON.stringify({ id: before.id, ways: before.ways, kind: before.kind, layer: before.layer,
+      datum: 'NAVD88', survey: 'test', year: 2020, seen: line.length, line })))
     const saved = process.env.BRIDGE_DECKS_LIDAR
     try {
       process.env.BRIDGE_DECKS_LIDAR = path

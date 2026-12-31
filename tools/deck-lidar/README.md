@@ -8,13 +8,14 @@ Keep lidar and the progress database off the serving machine.
 
 1. Use a recent local copy with decks already built. Pick a contiguous area
    inside one or more [USGS 3DEP EPT surveys](https://registry.opendata.aws/usgs-lidar/).
-   Check its acquisition metadata for NAVD88 heights **in metres**, and use
-   only conterminous US projects. EPT often records only the horizontal
-   reference. Project names and publication years do not date the returns.
+   Use only conterminous US projects. A survey must state NAVD88 heights in
+   metres, in its own header or those of its files. One that states nothing is
+   taken only beside one that does and overlaps it; one that states anything
+   else is refused. Project names and publication years do not date the returns.
    Include connecting ramps. Where the area reaches past a survey's edge, name
    the next one after a comma: a deck is read from the first that shows it.
-   A second survey is used only if five decks that both show differ by 0.5 m
-   at most, in the median. This example covers two 0.025° cells in Brooklyn.
+   A second survey is used only if five decks that both show, and four in five
+   of them, lie within 0.5 m of each other, up or down. This example covers two 0.025° cells in Brooklyn.
 2. From the checkout root, with psql configured for that copy and Python
    3.11 or newer, run the following. Use a new working directory per export
    and survey, one reader at a time. Export again after upgrading the
@@ -88,86 +89,67 @@ the old meshes, run one area at a time and stop before the next area if there
 is insufficient headroom for its measured growth and rollback. Avoid a
 country-wide build or a database clone on the server.
 
-## Trial and rollout
+## What the import checks
 
-First rehearse both directions below on an isolated copy with a separate mesh
-directory. Use the same OSM snapshot, terrain and landmark inputs before and
-after. Compare deck IDs, ways, geometry, heights, neighbouring joins and
-crossings. Inspect both road and deck tiles, decoded meshes, route profiles
-and tunnel mouths. Do not proceed with a new unexplained defect.
+`profiles.jsonl` starts with its number of decks and a checksum. A file that is
+missing, cut off, edited or over 64 MiB stops a build or an update before it
+reads the queue, so no entry loses a try and no cell is written. To cover
+several regions, export and read them in one run rather than joining files.
 
-Pause replication, other deck writers and mesh cleanup. Keep the old environment
-and profile file. Save the affected rows under a unique dated name **before**
-writing. The example assumes a rehearsal confirmed no additional cells are
-taken in for moving decks or conflicting IDs. Include every additional cell
-in both save and restore predicates if the build expands. Keep a database
-backup off-host in case the snapshot differs. Do not run against an evolving
-map. Use psql with `ON_ERROR_STOP=1`.
+Each deck is matched on the present map: ways, line, kind, layer, cover and
+dates. Landmark surveys win, and so does a height in OSM (`ele`) on a node or
+way of the deck or on its bridge. Readings are eased into neighbours that have
+none. A reading keeps the ordinary height around a place, and the whole deck
+does if that does not help, where it would
 
-```sql
-BEGIN;
-SELECT pg_advisory_xact_lock(5393739, 1);
-CREATE TABLE decks_before_20261229 AS SELECT * FROM bridge_decks
- WHERE anchor_x >= -740000000 AND anchor_x < -739750000
-   AND anchor_y >= 406750000 AND anchor_y < 407250000;
-CREATE TABLE cells_before_20261229 AS SELECT * FROM bridge_deck_cells
- WHERE w >= -740000000 AND e <= -739750000 AND s >= 406750000 AND n <= 407250000;
-COMMIT;
-```
+- put a deck on the other side of a road, walkway or track it crosses or lies
+  over, or leave less room than what passes under needs (5.3 m for roads and
+  tracks, 4 m for walkways, deck included), or less than there was if that was
+  short already;
+- come down on a way on the ground under it in the same sense;
+- leave a step at a landing that was not there: where the road's heights beyond
+  the deck end, or where the deck ends over 1.5 m above the terrain, from which
+  the MapLibre map lays no road bed;
+- make a step, overlap, sharp bend or steep grade worse.
 
-Copy the complete, versioned file to the ops data volume. Combine disjoint
-outputs first if keeping earlier regions. Verify the checksum after copying.
-Pass the path explicitly for the trial. Run the two commands separately,
-checking each log for skipped lines, clashes and unexpected extra cells.
+Each deck left as it was is logged as `Skipping lidar` with the reason.
+
+## Roll out
+
+Rehearse on a copy first. Then, on the server, with the file in the ops data
+volume:
 
 ```bash
-docker compose cp work/ny/profiles.jsonl barrelman-ops:/data/decks-20261229.jsonl
-docker compose exec -T -e BRIDGE_DECKS_LIDAR=/data/decks-20261229.jsonl barrelman-ops \
-  bun run import/generate-bridge-decks.ts --bbox=-73.999,40.676,-73.976,40.699 --cell=0.025
-docker compose exec -T -e BRIDGE_DECKS_LIDAR=/data/decks-20261229.jsonl barrelman-ops \
-  bun run import/generate-bridge-decks.ts --bbox=-73.999,40.701,-73.976,40.724 --cell=0.025
+docker compose cp work/ny/profiles.jsonl barrelman-ops:/data/decks-ny.jsonl
+R="docker compose exec -T barrelman-ops bun run import/roll-out-bridge-decks.ts"
+$R apply --name ny --bbox=-73.999,40.776,-73.876,40.899 --lidar /data/decks-ny.jsonl --dry-run
+$R apply --name ny --bbox=-73.999,40.776,-73.876,40.899 --lidar /data/decks-ny.jsonl
 ```
 
-Each cell commits separately. Exact membership, sampled centreline, kind,
-layer and dates are checked again. Existing model surveys win, and a deck with
-a height mapped in OSM (`ele`) keeps it. A lower roadway measured at the height
-of the one over it is left as built: the reader saw the upper one. The measured
-side eases into an unmeasured shared end. The build compares grades, bends,
-spikes, steps, overlaps, crossing clearances and changes of grade at joins
-with the ordinary build. It can retain the ordinary segment at a conflict
-and taper back to measurements. If the resulting profile still fails, the
-whole deck keeps its original heights. Capture stderr and inspect each
-`Skipping lidar` entry for the deck ID, rule and any conflicting neighbour.
-Reconcile these with the worker rejections. Budget extra CPU in dense areas. A removed or renumbered deck may simply have no match. Compare
-accepted IDs to stored rows. A previously kept deck can remain protected by
-the ordinary build.
+`--bbox` takes whole 0.025° cells. All of them are built before anything is
+written and then replace the old decks at once. Nothing changes if decks were
+never built somewhere in the area, if a deck has moved out of it or its id is
+held by one outside (take a larger box), if a stored deck's mesh is missing, or
+if two decks would change places. Updates step aside meanwhile and leave
+their queue.
 
-After approval, persist `BRIDGE_DECKS_LIDAR` in the ops environment and
-recreate ops so subsequent builds and updates see the same file. Changing it
-does not queue cells. Leave incremental builds disabled during rollout.
-Restart Martin, wait for health, then restart the API and verify `/health`.
-Invalidate any downstream tile caches and use a fresh client. Compare both
-`bridge_decks` and `osm_roads`, routes twice after warmup, and the original
-views against baseline. Retain backups until sign-off.
+Then set `BRIDGE_DECKS_LIDAR` to the same path in the ops environment and
+recreate ops. Until that is done builds and updates refuse to run, as they would
+undo the rollout a cell at a time. Restart Martin, then the API.
 
 ## Roll back
 
-Stop further builds, restore the previous ops setting and file, and keep
-writers paused. For exactly the same two cells, restore the saved rows and
-their original content-addressed mesh references in one transaction.
-
-```sql
-BEGIN;
-SELECT pg_advisory_xact_lock(5393739, 1);
-DELETE FROM bridge_decks WHERE anchor_x >= -740000000 AND anchor_x < -739750000
- AND anchor_y >= 406750000 AND anchor_y < 407250000;
-INSERT INTO bridge_decks SELECT * FROM decks_before_20261229;
-DELETE FROM bridge_deck_cells WHERE w >= -740000000 AND e <= -739750000
- AND s >= 406750000 AND n <= 407250000;
-INSERT INTO bridge_deck_cells SELECT * FROM cells_before_20261229;
-COMMIT;
+```bash
+$R rollback --name ny
 ```
 
-Repeat cache invalidation and comparisons. Confirm the saved rows match in
-both directions before resuming writers. Retire dated backups and unreferenced
-meshes only after acceptance and the client cache retention period.
+This puts the replaced rows back exactly, in one transaction, and touches no
+other cell. Cells an OSM update rebuilt since the rollout are queued again, so
+that the next Update Bridge Decks brings them up to date with the old heights.
+Then unset `BRIDGE_DECKS_LIDAR`, recreate ops and restart Martin and the API.
+
+Maps may show a tile from their cache for up to a week. The mesh files of both
+generations are therefore held under `rollouts/` in `BRIDGE_MESH_DIR` as well,
+and `finish --name ny` is refused until eight days after the last change. It
+drops the kept rows and the second names, and ends the way back. `status` lists
+rollouts.

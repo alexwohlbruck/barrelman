@@ -109,15 +109,40 @@ def stations(coords):
     )
 
 
+NAVD88 = re.compile(r"NAVD[ _]?(19)?88|North[ _]American[ _]Vertical[ _]Datum", re.I)
+
+
+def states_navd88_metres(get):
+    """Whether a survey states that its heights are NAVD88 metres.
+
+    Older EPT projects leave the vertical reference out of their own header;
+    some keep it in the headers of the files they were built from. One that
+    states another datum or unit is refused, one that states none is False.
+    """
+    vertical = json.loads(get("ept.json"))["srs"].get("vertical")
+    if vertical:
+        if str(vertical) != "5703":
+            raise ValueError("survey does not declare NAVD88 metres")
+        return True
+    try:
+        sources = get("ept-sources/0.json").decode()
+    except urllib.error.HTTPError as err:
+        if err.code not in (403, 404):
+            raise
+        return False
+    stated = re.findall(
+        r'VERT(?:_CS|CRS)\["([^"]*)".*?UNIT\["[^"]*",\s*([0-9.]+)',
+        sources.replace('\\"', '"'),
+    )
+    if any(not NAVD88.search(name) or float(unit) != 1 for name, unit in stated):
+        raise ValueError("survey does not declare NAVD88 metres")
+    return bool(stated)
+
+
 def tile_keys(get, samples, r):
     ept = json.loads(get("ept.json"))
     if str(ept["srs"]["horizontal"]) != "3857" or ept["dataType"] != "laszip":
         raise ValueError("expected USGS Web Mercator LAZ")
-    # Older EPT projects omit the vertical CRS. Operators must verify
-    # NAVD88 metres in the project metadata before choosing such a survey.
-    vertical = ept["srs"].get("vertical")
-    if vertical and str(vertical) != "5703":
-        raise ValueError("survey does not declare NAVD88 metres")
     b = ept["bounds"]
     hierarchy = json.loads(get("ept-hierarchy/0-0-0-0.json"))
 
@@ -487,17 +512,47 @@ def best(records):
 
 
 def disagreement(first, other):
-    """Median height difference of two readings of one deck, where neither was refused."""
+    """How far two readings of one deck lie apart, either way, where neither was refused."""
     if "reason" in first or "reason" in other:
         return None
-    gaps = [b[2] - a[2] for a, b in zip(first["line"], other["line"])]
+    gaps = [abs(b[2] - a[2]) for a, b in zip(first["line"], other["line"])]
     return float(np.median(gaps))
 
 
-# Decks two surveys must both show before one is trusted beside the other, and
-# the most their median difference may be, in metres: feet or another datum
-# are far more. A bridge rebuilt between two flights shows in few of them.
-SHARED, AGREE = 5, 0.5
+# Decks two surveys must both show before one is trusted beside the other, the
+# most a deck may stand apart in them, in metres, and how many of the decks
+# must keep to it: feet or another datum are far more, on every deck. A bridge
+# rebuilt between two flights is one that does not.
+SHARED, AGREE, MOST = 5, 0.5, 0.8
+
+
+def agree(survey, gaps):
+    """Refuse a survey that is not at the heights of the ones before it."""
+    if len(gaps) < SHARED:
+        raise ValueError(
+            f"{survey} shares only {len(gaps)} decks with the surveys before it: add decks both cover"
+        )
+    if sum(g <= AGREE for g in gaps) < MOST * len(gaps):
+        raise ValueError(
+            f"{survey} stands {np.median(gaps):.2f} m off the surveys before it, up or down"
+        )
+
+
+def referenced(stated, shared, used):
+    """Refuse lines whose datum and unit nothing vouches for: every survey used
+    states NAVD88 metres itself, or is held to one that does by the decks both show."""
+    silent = [s for s in used if not stated[s]]
+    # The comparisons chain the surveys: each was held to those before it.
+    if silent and not any(stated[s] for s in stated if s in used or shared.get(s)):
+        raise ValueError(
+            f"{', '.join(silent)}: no vertical datum or unit stated, and no survey that states them to compare with"
+        )
+
+
+def sealed(lines):
+    """The profiles behind a line with their number and checksum, for the import to check."""
+    seal = dict(decks=lines.count(b"\n"), sha256=hashlib.sha256(lines).hexdigest())
+    return json.dumps(seal, separators=(",", ":")).encode() + b"\n" + lines
 
 
 def run(args):
@@ -508,6 +563,15 @@ def run(args):
     def reader(survey):
         return lambda xy, scale, step: read_points(
             lambda path: tiles.get(survey + "/" + path), xy, scale, step
+        )
+
+    stated = {
+        survey: states_navd88_metres(lambda path, s=survey: tiles.get(s + "/" + path))
+        for survey in surveys
+    }
+    if not any(stated.values()):
+        raise ValueError(
+            "no survey here states NAVD88 metres: name one that does and overlaps"
         )
 
     # Resume per input row, survey and algorithm revision. Re-emit only
@@ -570,18 +634,14 @@ def run(args):
             if i % 25 == 0:
                 print(i, "decks,", tiles.downloaded, "bytes fetched", flush=True)
     for survey, gaps in shared.items():
-        # One that no line came from needs no comparison.
-        if survey not in used:
+        # One that no line came from and that vouches for none needs no comparison.
+        if survey not in used and (not gaps or all(stated[s] for s in used)):
             continue
-        if len(gaps) < SHARED:
-            raise ValueError(
-                f"{survey} shares only {len(gaps)} decks with the surveys before it: add decks both cover"
-            )
-        if abs(np.median(gaps)) > AGREE:
-            raise ValueError(
-                f"{survey} stands {np.median(gaps):.2f} m off the surveys before it"
-            )
+        agree(survey, gaps)
         print(survey, f"agrees to {np.median(gaps):.2f} m on {len(gaps)} decks")
+    referenced(stated, shared, used)
+    good = root / "profiles.tmp"
+    good.write_bytes(sealed(good.read_bytes()))
     for name in ("rejected", "profiles"):
         (root / f"{name}.tmp").replace(root / f"{name}.jsonl")
     print("Downloaded", tiles.downloaded, "bytes")
@@ -592,7 +652,7 @@ if __name__ == "__main__":
     parser.add_argument("input", type=Path)
     parser.add_argument(
         "survey",
-        help="USGS EPT projects in NAVD88 metres, comma separated, the preferred first",
+        help="USGS EPT projects, comma separated, the preferred first; one must state NAVD88 metres",
     )
     parser.add_argument("work", type=Path)
     parser.add_argument("--cache-mib", type=int, default=2048)

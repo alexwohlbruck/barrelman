@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 import { buildDecks, type DeckInput } from './build'
-import { pinLidar, readLidar, type Member } from './lidar'
+import { pinLidar, readLidar as read, sealLidar, type Member } from './lidar'
 import { lngLat, mercator, type Point } from './profile'
 
+const readLidar = (rows: string) => read(sealLidar(rows))
 const a = mercator(-74, 40)
 const b = mercator(-73.999, 40)
 const way = { edges: [3, 3] as [number, number], id: 1, kind: 'road' as const, layer: 1, points: [a, b], width: 7 }
@@ -17,10 +18,14 @@ const reading = (id: string, points: Point[]) => JSON.stringify({
 
 test('build pins the exact chain, then honours new cover, reconstruction and geometry changes', async () => {
   const [before] = await buildDecks(base, ground)
-  const profiles = readLidar(reading(before.id, before.points))
+  // Up from the ground at one end and down to it at the other, as the deck must land there.
+  const arch = before.points.map((_, i) => Math.round((2 + 1.5 * Math.sin((Math.PI * i) / (before.points.length - 1))) * 100) / 100)
+  const row = JSON.parse(reading(before.id, before.points))
+  for (const [i, p] of row.line.entries()) p[2] = arch[i]
+  const profiles = readLidar(JSON.stringify(row))
   const build = async (m: Member) => (await buildDecks({ ...base, lidar: { profiles, members: new Map([[1, m]]) } }, ground))[0]
-  expect(before.heights).not.toEqual(before.points.map(() => 7))
-  expect((await build(member)).heights).toEqual(before.points.map(() => 7))
+  expect(before.heights).not.toEqual(arch)
+  expect((await build(member)).heights).toEqual(arch)
   for (const changes of [{ covered: 'arcade' }, { dates: ['2020'] }, { dates: ['2023-10-12'] }, { dates: ['unknown'] }])
     expect(await build({ ...member, ...changes })).toEqual(before)
   profiles.get(before.id)!.line[1][0] += 0.00001
@@ -355,4 +360,107 @@ test('a street under an elevated track does not take a height at or over it, tho
   const track = { ...context, chain: { ...way, kind: 'rail' as const, ways: [2], layer: 2, points }, z: points.map(() => 17), pins: [], on: [] }
   pinLidar([street, track], ['street', 'track'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
   expect(street.z).toEqual(points.map(() => 8.4))
+})
+
+/** A deck and a reading of it at one height, for the crossings below. */
+const flatDeck = (id: number, points: Point[], z: number, over: Record<string, unknown> = {}) =>
+  ({ ...context, grounded: [false, false] as [boolean, boolean], chain: { ...way, ways: [id], points, ...over } as any, z: points.map(() => z), pins: [], on: [] as any[] })
+const readAt = (id: number, points: Point[], z: number, over: Record<string, unknown> = {}) => {
+  const row = { ...JSON.parse(reading(String(id), points)), ways: [id], ...over }
+  for (const p of row.line) p[2] = z
+  return JSON.stringify(row)
+}
+const members = new Map([1, 2, 3].map(n => [n, { ...member, id: String(n) }]))
+const east = (n: number) => Array.from({ length: n }, (_, i) => mercator(-74 + i / 15000, 40))
+const north = (n: number) => Array.from({ length: n }, (_, i) => mercator(-73.99, 39.99 + (i * 0.02) / (n - 1)))
+const pin = (decks: any[], rows: string[], site = {}) => {
+  pinLidar(decks, decks.map(d => String(d.chain.ways[0])), { profiles: readLidar(rows.join('\n')), members }, site)
+  return decks.map(d => d.z)
+}
+
+test.each(['path', 'road', 'rail'] as const)('no reading takes a %s over what it passes under, or brings it too near', kind => {
+  const [low, high] = [east(301), north(301)]
+  for (const [read, stays] of [[12, false], [7.4, false], [4.6, true]] as const) {
+    const [street, bridge] = pin([flatDeck(1, low, 4, { kind }), flatDeck(2, high, 10)], [readAt(1, low, read, { kind })])
+    expect(bridge).toEqual(high.map(() => 10))
+    // Held at the crossing, measured where it is well away from it.
+    expect(street[150]).toBeCloseTo(stays ? read : 4, 1)
+    expect(street[0]).toBeCloseTo(read, 1)
+  }
+})
+
+test('two readings that swap or level a crossing are both held there', () => {
+  const [low, high] = [east(301), north(301)]
+  for (const [a, b] of [[10, 4], [7, 7]]) {
+    const [street, bridge] = pin([flatDeck(1, low, 4), flatDeck(2, high, 10)], [readAt(1, low, a), readAt(2, high, b)])
+    expect(bridge[150] - street[150]).toBeGreaterThan(5.8)
+  }
+})
+
+test.each([3, 4])('a lower deck of %d samples does not rise onto the one over it', n => {
+  const points = east(n)
+  const [lower, upper] = pin([flatDeck(1, points, 4), flatDeck(2, points, 11, { layer: 2 })], [readAt(1, points, 11)])
+  expect(lower).toEqual(points.map(() => 4))
+  expect(upper).toEqual(points.map(() => 11))
+})
+
+test('a reading is not taken down onto a way on the ground', () => {
+  const points = east(61)
+  const site = { under: () => [{ at: 170, level: 2, kind: 'road' as const }] }
+  const [deck] = pin([flatDeck(1, points, 9)], [readAt(1, points, 5)], site)
+  expect(deck[30]).toBeCloseTo(9, 1)
+  expect(deck[0]).toBeCloseTo(5, 1)
+})
+
+test('a reading that leaves a step at a landing keeps the old height there', () => {
+  const points = east(61)
+  const deck = () => ({ ...flatDeck(1, points, 3), grounded: [true, false] as [boolean, boolean] })
+  const steps = (limit: number) => ({ steps: (s: any, _: 0 | 1, heights: (s: any) => number[]) => [Math.max(0, heights(s)[0] - limit)] })
+  const [held] = pin([deck()], [readAt(1, points, 7)], steps(3.2))
+  expect(held[0]).toBeCloseTo(3, 1)
+  expect(held.at(-1)).toBeCloseTo(7, 1)
+  expect(pin([deck()], [readAt(1, points, 7)], steps(6.8))[0]).toEqual(points.map(() => 7))
+})
+
+test('a road is as wide as its own side where a ramp ends beside it', () => {
+  // Three metres on one side, twenty on the other: a ramp ending ten metres off ends on it on one side alone.
+  const road = east(61)
+  const ramp = Array.from({ length: 31 }, (_, i) => mercator(-73.998 + i / 15000, 40 - 0.00009 - i * 0.00001))
+  for (const [edges, met] of [[[3, 20], false], [[20, 3], true]] as const) {
+    const [, z] = pin([flatDeck(1, road, 5, { edges }), flatDeck(2, ramp, 5)], [readAt(2, ramp, 9)])
+    expect(Math.abs(z[0] - 5) < 0.5).toBe(met)
+  }
+})
+
+test('heights in OSM hold, on a node, a way or the bridge itself', async () => {
+  const far = mercator(-73.99, 40)
+  const long = { ...way, points: [a, far] }
+  const [before] = await buildDecks({ ...base, ways: [long] }, ground)
+  const row = JSON.parse(reading(before.id, before.points))
+  for (const [i, p] of row.line.entries()) p[2] = before.heights[i] + 1.5 * Math.sin((Math.PI * i) / (row.line.length - 1))
+  const lidar = { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) }
+  expect((await buildDecks({ ...base, ways: [long], lidar }, ground))[0].heights).not.toEqual(before.heights)
+  const middle = before.points[before.points.length >> 1]
+  const ring = [mercator(-74.0001, 39.9999), mercator(-73.9899, 39.9999), mercator(-73.9899, 40.0001), mercator(-74.0001, 40.0001), mercator(-74.0001, 39.9999)]
+  const forms: Partial<DeckInput>[] = [
+    { ways: [{ ...long, ele: 12 }] },
+    { ways: [{ ...long, points: [a, middle, far], pins: [{ vertex: 1, height: 12 }] }] },
+    { ways: [long], outlines: [{ id: 'way/9', rings: [ring], top: 12 } as any] },
+  ]
+  for (const form of forms) {
+    const [plain] = await buildDecks({ ...base, ...form }, ground)
+    const [read] = await buildDecks({ ...base, ...form, lidar }, ground)
+    expect(plain.heights[plain.heights.length >> 1]).toBeGreaterThan(11)
+    expect(read.heights).toEqual(plain.heights)
+  }
+})
+
+test('a file cut off, changed, unsealed or short of its count is refused', () => {
+  const whole = sealLidar([reading('a', way.points), reading('b', way.points)].join('\n'))
+  expect(read(whole).size).toBe(2)
+  const [seal, one, two] = whole.split('\n')
+  for (const broken of ['', seal, [seal, one, ''].join('\n'), whole.slice(0, -40), whole.replace(',7]', ',8]'), [one, two].join('\n'), '{"decks":2}\n' + one])
+    expect(() => read(broken)).toThrow()
+  const short = sealLidar(one).replace('"decks":1', '"decks":720')
+  expect(() => read(short)).toThrow('says 720 decks and holds 1')
 })

@@ -9,7 +9,28 @@ from unittest.mock import patch
 
 import laspy
 import numpy as np
-from derive import Tiles, derive, flight_year, layers, read_points, reject, run, trace
+from derive import (
+    Tiles,
+    agree,
+    derive,
+    disagreement,
+    flight_year,
+    layers,
+    read_points,
+    reject,
+    run,
+    states_navd88_metres,
+    trace,
+)
+
+STATED = "derive.states_navd88_metres"
+
+
+def profiles(work):
+    """The lines of a finished file, without the line that seals them."""
+    seal, *rows = (work / "profiles.jsonl").read_text().splitlines()
+    assert json.loads(seal)["decks"] == len(rows)
+    return rows
 
 
 class Reader(unittest.TestCase):
@@ -75,33 +96,33 @@ class Reader(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(read(5)))["line"][0][2], 5)
 
     @patch("derive.derive")
-    def test_resume_after_interruption_rechecks_changed_rows(self, measure):
+    @patch(STATED, return_value=True)
+    def test_resume_after_interruption_rechecks_changed_rows(self, _, measure):
         with tempfile.TemporaryDirectory() as root:
             work = Path(root)
             args = SimpleNamespace(
                 input=work / "export", work=work, survey="s", cache_mib=1
             )
             args.input.write_text('{"id":"a"}\n{"id":"b"}\n')
-            measure.side_effect = [{"id": "a"}, OSError("offline")]
+            measure.side_effect = [{"id": "a", "survey": "s"}, OSError("offline")]
             with self.assertRaises(OSError):
                 run(args)
             self.assertFalse((work / "profiles.jsonl").exists())
             measure.side_effect = [{"id": "b", "reason": "covered"}]
             run(args)
-            self.assertEqual(
-                json.loads((work / "profiles.jsonl").read_text()), {"id": "a"}
-            )
+            self.assertEqual([json.loads(r)["id"] for r in profiles(work)], ["a"])
             self.assertEqual(
                 json.loads((work / "rejected.jsonl").read_text())["id"], "b"
             )
             args.input.write_text('{"id":"a","covered":true}\n')
             measure.side_effect = [{"id": "a", "reason": "covered"}]
             run(args)
-            self.assertEqual((work / "profiles.jsonl").read_text(), "")
+            self.assertEqual(profiles(work), [])
             self.assertEqual(measure.call_count, 4)
 
     @patch("derive.derive")
-    def test_a_deck_past_the_edge_of_one_survey_is_read_from_the_next(self, measure):
+    @patch(STATED, return_value=True)
+    def test_a_deck_past_the_edge_of_one_survey_is_read_from_the_next(self, _, measure):
         def scan(d, survey, reader):
             if survey == "east" and d["id"] == "far":
                 return {"id": "far", "reason": "too few returns", "seen": 0}
@@ -128,10 +149,7 @@ class Reader(unittest.TestCase):
                     self.assertFalse((work / "profiles.jsonl").exists())
                     continue
                 run(args)
-                rows = [
-                    json.loads(r)
-                    for r in (work / "profiles.jsonl").read_text().splitlines()
-                ]
+                rows = list(map(json.loads, profiles(work)))
                 self.assertEqual({r["id"]: r["survey"] for r in rows}["far"], "west")
                 self.assertEqual([r["survey"] for r in rows[:8]], ["east"] * 8)
                 # Without a deck that only the other shows, one shared deck is enough.
@@ -143,7 +161,8 @@ class Reader(unittest.TestCase):
                     run(args)
 
     @patch("derive.read_points")
-    def test_resume_rechecks_cover_when_an_open_neighbour_disappears(self, points):
+    @patch(STATED, return_value=True)
+    def test_resume_rechecks_cover_when_an_open_neighbour_disappears(self, _, points):
         def scan(get, xy, scale, step):
             levels = [(9, 8)] if xy[0][0] < 0 else [(9, 8), (15, 60)]
             return (
@@ -186,14 +205,96 @@ class Reader(unittest.TestCase):
             run(args)
             run(args)
             self.assertEqual(points.call_count, 2)
-            rows = (work / "profiles.jsonl").read_text().splitlines()
+            rows = profiles(work)
             self.assertEqual(json.loads(rows[1])["lower"]["peer"], "open")
             args.input.write_text(json.dumps(deck))
             run(args)
-            self.assertEqual((work / "profiles.jsonl").read_text(), "")
+            self.assertEqual(profiles(work), [])
             self.assertEqual(
                 json.loads((work / "rejected.jsonl").read_text())["id"], "d"
             )
+
+    def test_surveys_that_differ_up_and_down_do_not_agree(self):
+        flat = {"line": [[0, 0, 5]] * 5}
+        split = {"line": [[0, 0, 5 + d] for d in (-10, -10, 0, 10, 10)]}
+        self.assertEqual(disagreement(flat, split), 10)
+        with self.assertRaisesRegex(ValueError, "off the surveys"):
+            agree("s", [10, 10, 0, 10, 10])
+        with self.assertRaisesRegex(ValueError, "off the surveys"):
+            agree("s", [0, 0, 0, 10, 10])
+        # One bridge of five rebuilt between the flights.
+        agree("s", [0.1, 0, 0.3, 0.2, 9])
+
+    def test_a_survey_states_its_datum_and_unit_in_its_header_or_its_files(self):
+        def survey(vertical=None, name=None, unit="1.0"):
+            srs = {"horizontal": "3857", **({"vertical": vertical} if vertical else {})}
+            wkt = (
+                f'COMPD_CS["x",VERT_CS["{name}",VERT_DATUM["u",2005],UNIT["m",{unit}]]]'
+            )
+            files = {
+                "ept.json": json.dumps({"srs": srs}).encode(),
+                "ept-sources/0.json": json.dumps(
+                    {"a.laz": {"srs": {"wkt": wkt if name else "PROJCS[]"}}}
+                ).encode(),
+            }
+            return lambda path: files[path]
+
+        self.assertTrue(states_navd88_metres(survey(vertical="5703")))
+        self.assertTrue(states_navd88_metres(survey(name="NAVD88 - Geoid12A (Meters)")))
+        self.assertFalse(states_navd88_metres(survey()))
+        for wrong in (
+            survey(vertical="6360"),
+            survey(name="NAVD88 - Geoid12A (Feet)", unit="0.3048006096"),
+            survey(name="EGM96 height"),
+        ):
+            with self.assertRaisesRegex(ValueError, "does not declare NAVD88 metres"):
+                states_navd88_metres(wrong)
+
+        def missing(path):
+            if path == "ept.json":
+                return b'{"srs":{}}'
+            raise urllib.error.HTTPError(path, 403, "no such key", {}, None)
+
+        self.assertFalse(states_navd88_metres(missing))
+
+    @patch("derive.derive")
+    def test_a_survey_that_states_no_datum_needs_one_that_does_beside_it(self, measure):
+        def scan(d, survey, reader):
+            z = {"silent": 8, "stated": 8.1 + self.off}[survey]
+            if d["id"] == "lone" and survey == "stated":
+                return {"id": "lone", "reason": "too few returns"}
+            return {
+                "id": d["id"],
+                "kind": "road",
+                "line": [[0, 0, z]],
+                "survey": survey,
+            }
+
+        measure.side_effect = scan
+        for names, decks, self.off, error in (
+            ("silent", 6, 0, "no survey here states"),
+            ("silent,stated", 6, 0, None),
+            ("silent,stated", 6, 3, "off the surveys"),
+            ("silent,stated", 0, 0, "no vertical datum"),
+            ("silent,stated", 3, 0, "shares only 3"),
+        ):
+            with (
+                tempfile.TemporaryDirectory() as root,
+                patch(STATED, side_effect=[n == "stated" for n in names.split(",")]),
+            ):
+                work = Path(root)
+                args = SimpleNamespace(
+                    input=work / "export", work=work, survey=names, cache_mib=1
+                )
+                ids = [f"d{i}" for i in range(decks)] + ["lone"]
+                args.input.write_text("\n".join(json.dumps({"id": i}) for i in ids))
+                if not error:
+                    run(args)
+                    self.assertEqual(len(profiles(work)), 7)
+                    continue
+                with self.assertRaisesRegex(ValueError, error):
+                    run(args)
+                self.assertFalse((work / "profiles.jsonl").exists())
 
     def test_checks(self):
         d = {

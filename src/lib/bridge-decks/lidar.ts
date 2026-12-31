@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { clashes, lurches } from '../structure-audit/decks'
+import { gapOf, LEVEL, overs, ROOM, wronged } from '../structure-audit/order'
 import type { Deck } from './build'
 import { deckDefects } from './continuity'
 import { CHORD, GRADE, profileIssues, round } from '../structure-audit/profile'
-import { along, beside, box, covers, fair, grow, PINNED, lngLat, mercator, metresPerUnit, MAX_GRADE, meet, type Chain, type Point } from './profile'
+import { along, beside, box, covers, fair, grow, PINNED, lngLat, mercator, metresPerUnit, MAX_GRADE, meet, sideAt, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
 type Lower = { ways: number[]; open: number; paired: number; peer?: string }
@@ -11,10 +13,27 @@ export type Member = { id: string; covered: string | null; dates: (string | null
 type Tunnel = { a: Point; b: Point; length: number }
 export type Lidar = { tunnels?: Tunnel[]; profiles: Map<string, Reading>; members: Map<number, Member> }
 
-/** Fail the build before writing any cells if the survey file is broken. */
+/** Largest profile file read: about fifty thousand decks. */
+export const LIDAR_BYTES = 64 * 1024 * 1024
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/** Profiles behind the line that says how many there are and what they hash to, as the reader writes them. */
+export const sealLidar = (rows: string): string => {
+  const body = rows.trimEnd() ? rows.trimEnd() + '\n' : ''
+  return JSON.stringify({ decks: body.split('\n').length - 1, sha256: sha256(body) }) + '\n' + body
+}
+
+/** The profiles of a file, all or none: one cut off, edited or mixed up is refused before anything is built from it. */
 export function readLidar(text: string): Map<string, Reading> {
   const profiles = new Map<string, Reading>()
-  for (const row of text.split('\n')) {
+  const end = text.indexOf('\n')
+  const body = text.slice(end + 1)
+  let seal: { decks?: unknown; sha256?: unknown } | null = null
+  try { seal = JSON.parse(text.slice(0, end)) } catch { /* Refused below. */ }
+  if (end < 0 || !Number.isInteger(seal?.decks) || typeof seal?.sha256 !== 'string') throw new Error('Lidar file has no line with its count and checksum')
+  if (sha256(body) !== seal.sha256) throw new Error('Lidar file does not match its checksum: cut off or changed')
+  for (const row of body.split('\n')) {
     if (!row.trim()) continue
     const r = JSON.parse(row)
     const parsed = readSurveyed({ datum: r?.datum, roadways: [r] })
@@ -35,6 +54,7 @@ export function readLidar(text: string): Map<string, Reading> {
     profiles.set(r.id, { ...parsed[0], id: r.id, survey: r.survey, year: r.year, lower, alternate })
   }
   if (!profiles.size) throw new Error('Empty lidar file')
+  if (profiles.size !== seal.decks) throw new Error(`Lidar file says ${seal.decks} decks and holds ${profiles.size}`)
   return profiles
 }
 
@@ -47,10 +67,21 @@ type Surface = {
   on: { deck: Surface; at: Point }[]
 }
 
+/** What the deck build knows of the ground around a deck, asked with the very decks it gave. */
+export type Site = {
+  /** Whether OSM gives the deck a height, on a node or way of it or on its bridge. */
+  mapped?: (s: any) => boolean
+  /** The ways on the ground a deck passes over: how far along it, in metres, and their level. */
+  under?: (s: any) => { at: number; level: number; kind: keyof typeof ROOM }[]
+  /** Metres that are left between an end of a deck on the ground and the road beyond, in each map drawn from it. */
+  steps?: (s: any, end: 0 | 1, heights: (s: any) => number[]) => number[]
+}
+
 /** Check each assumption again on the current OSM snapshot. */
-function mismatch(r: Reading, s: Surface, members: Lidar['members']): string | null {
+function mismatch(r: Reading, s: Surface, members: Lidar['members'], mapped = false): string | null {
   const c = s.chain
   if (s.pins.length) return s.pins.some(p => p.surveyed) ? 'landmark survey' : 'height mapped in OSM'
+  if (mapped) return 'height mapped in OSM'
   if (r.kind !== c.kind || r.layer !== c.layer || r.ways.join() !== c.ways.join()) return 'changed kind, layer or ways'
   if (r.line.length !== c.points.length || !c.points.every((p, i) => {
     const [x, y] = lngLat(p)
@@ -132,6 +163,13 @@ const LEVELS = 2.5
 /** Samples, and their share of the deck, at the height of a roadway above from which a reading is of that. */
 const SEEN_ABOVE = { least: 5, share: 0.25 }
 
+/** Metres a point lies outside the edge of a deck on its own side of it, negative within; null past its ends. */
+function outside(o: Surface, p: Point): number | null {
+  const near = beside(o.chain.points, p)
+  return near.alongside ? near.distance - sideAt(o.chain, near.left ? 0 : 1, near.segment - 1, near.t) : null
+}
+const liesOn = (o: Surface, p: Point) => (outside(o, p) ?? 1) <= 0
+
 /** Returns come from the uppermost surface: under another roadway the reader
  * can follow that one from end to end. The ordinary solve keeps the two apart,
  * so a lower deck measured at the upper one's height, or over it, was not seen
@@ -141,11 +179,11 @@ function seenAbove(s: Surface, z: number[], solved: Surface[], measured: Map<Sur
   const area = box(points)
   const over = solved.filter(o => o !== s && o.chain.layer > s.chain.layer && meet(grow(box(o.chain.points), Math.max(...o.chain.edges)), area))
   const hidden = points.filter((p, i) => over.some(o => {
-    const near = beside(o.chain.points, p)
-    if (!near.alongside || near.distance > Math.max(...o.chain.edges)) return false
+    if (!liesOn(o, p)) return false
     return height(o, p) - s.z[i] >= LEVELS && z[i] - height(o, p, measured.get(o)) > -LEVELS / 2
   }))
-  return hidden.length >= SEEN_ABOVE.least && hidden.length >= SEEN_ABOVE.share * points.length
+  // A deck of three or four samples is seen by as many as it has.
+  return hidden.length >= Math.min(SEEN_ABOVE.least, Math.ceil(points.length / 2)) && hidden.length >= SEEN_ABOVE.share * points.length
 }
 
 /** Metres between the edges of roadways that run side by side, and most the ordinary solve has them apart in height. */
@@ -160,11 +198,11 @@ function besideTwin(s: Surface, measured: Map<Surface, number[]>): boolean {
   const off = (o: Surface, h: number[]) => h.reduce((sum, v, i) => sum + Math.abs(v - o.z[i]), 0) / h.length
   for (const [o, h] of measured) {
     if (o === s || o.chain.kind !== kind || o.chain.layer !== layer) continue
-    const reach = Math.max(...edges) + Math.max(...o.chain.edges) + TWINS.apart
+    const own = Math.max(...edges) + TWINS.apart
+    const reach = own + Math.max(...o.chain.edges)
     if (!meet(grow(box(o.chain.points), reach), box(points))) continue
     const twins = points.flatMap((p, i) => {
-      const near = beside(o.chain.points, p)
-      return near.alongside && near.distance <= reach && Math.abs(height(o, p) - s.z[i]) <= TWINS.level ? [Math.abs(height(o, p, h) - z[i])] : []
+      return (outside(o, p) ?? Infinity) <= own && Math.abs(height(o, p) - s.z[i]) <= TWINS.level ? [Math.abs(height(o, p, h) - z[i])] : []
     })
     if (twins.length >= SEEN_ABOVE.least && 2 * twins.length >= points.length &&
         2 * twins.filter(gap => gap >= LEVELS).length > twins.length && off(s, z) > off(o, h)) return true
@@ -214,8 +252,7 @@ function nodesOf(solved: Surface[]): Node[] {
   const bounds = solved.map(s => grow(box(s.chain.points), Math.max(...s.chain.edges)))
   for (const { at, decks, through } of nodes) for (const [i, o] of solved.entries()) {
     if (o.chain.kind !== decks[0].chain.kind || !covers(bounds[i], at) || decks.includes(o)) continue
-    const near = beside(o.chain.points, at)
-    if (near.alongside && near.distance <= Math.max(...o.chain.edges) && Math.abs(height(o, at) - height(decks[0], at)) <= MET) through.push(o)
+    if (liesOn(o, at) && Math.abs(height(o, at) - height(decks[0], at)) <= MET) through.push(o)
   }
   return nodes.filter(n => n.decks.length + n.through.length > 1)
 }
@@ -228,8 +265,7 @@ function follow(s: Surface, at: Point, z: number[], o: Surface, on: number[]) {
   if (points[0] !== at && points[0].join() !== at.join()) order.reverse()
   let last = -1
   for (const i of order) {
-    const near = beside(o.chain.points, points[i])
-    if (!near.alongside || near.distance > Math.max(...o.chain.edges) || Math.abs(height(o, points[i], on) - z[i]) >= LEVELS) break
+    if (!liesOn(o, points[i]) || Math.abs(height(o, points[i], on) - z[i]) >= LEVELS) break
     last = i
   }
   if (last < 0) return
@@ -328,10 +364,12 @@ function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, 
   const changed = bounds.filter((_, i) => measured.has(solved[i]))
   const nearby = new Map<string, Surface>()
   const decks: Deck[] = []
+  const near: Surface[] = []
   for (const [i, s] of solved.entries()) {
     if (!changed.some(b => meet(b, bounds[i]))) continue
     const { points, ways, kind, layer, edges, sides } = s.chain
     nearby.set(ids[i], s)
+    near.push(s)
     decks.push({
       id: ids[i], points, ways, kind, layer, edges, sides: sides ?? null, grounded: s.grounded,
       heights: s.z.map(round), ground: s.g, length: along(points)[points.length - 1],
@@ -347,7 +385,18 @@ function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, 
   const severity = (q: { kind: string; size: number }) => q.kind === 'clash' ? -q.size : q.size
   const worstFirst = (a: { kind: string; size: number }, b: typeof a) => severity(b) - severity(a)
   const before = problems(decks).sort(worstFirst)
+  const places = overs(decks, i => measured.has(near[i]))
   return (conflict: Conflict, proposed: Map<Surface, number[]>) => {
+    for (const o of places) {
+      const [a, b] = [near[o.a], near[o.b]]
+      const [p, q] = [proposed.get(a), proposed.get(b)]
+      if (!p && !q) continue
+      const wrong = wronged(gapOf(o, a.z, b.z), gapOf(o, p ?? a.z, q ?? b.z), [decks[o.a], decks[o.b]], o.crossing)
+      if (!wrong) continue
+      const what = wrong === 'order' ? 'changed places with ' : 'too near '
+      conflict(a, o.at, what + decks[o.b].id)
+      conflict(b, o.at, what + decks[o.a].id)
+    }
     const trial = decks.map(d => {
       const z = proposed.get(nearby.get(d.id)!)
       return z ? { ...d, heights: z.map(round) } : d
@@ -367,16 +416,40 @@ function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, 
   }
 }
 
+/** Metres a step at a landing may grow by before it is one the reading made, and from which one shows. */
+const STEP = { grows: 0.1, shows: 0.5 }
+
+/** Refuse what a reading would do to the ground around its deck: come down on a way it passes over, or end off the road it lands on. */
+function atGround(s: Surface, z: number[], site: Site, heights: (s: Surface) => number[], conflict: Conflict) {
+  const points = s.chain.points
+  const d = along(points)
+  const at = (h: number[], m: number) => {
+    const i = Math.max(1, d.findIndex(v => v >= m))
+    return h[i - 1] + ((h[i] - h[i - 1]) * (m - d[i - 1])) / (d[i] - d[i - 1] || 1)
+  }
+  for (const { at: m, level, kind } of site.under?.(s) ?? []) {
+    const [was, now] = [at(s.z, m) - level, at(z, m) - level]
+    if (was < LEVEL.two || now >= Math.min(was, ROOM[kind]) - STEP.grows) continue
+    const i = Math.max(1, d.findIndex(v => v >= m)), t = (m - d[i - 1]) / (d[i] - d[i - 1] || 1)
+    conflict(s, [points[i - 1][0] + (points[i][0] - points[i - 1][0]) * t, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * t], `too near the ${kind} under it`)
+  }
+  for (const end of [0, 1] as const) {
+    if (!site.steps || !s.grounded[end]) continue
+    const [was, now] = [site.steps(s, end, o => o.z), site.steps(s, end, heights)]
+    if (now.some((v, i) => v > STEP.shows && v > was[i] + STEP.grows)) conflict(s, points[end ? points.length - 1 : 0], 'a step at its landing')
+  }
+}
+
 /** Pin whole measured lines after the ordinary solve, before piers, approaches
  * and meshes. A rejected deck keeps the ordinary solve, even beside a pin. */
-export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
+export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar, site: Site = {}): void {
   const proposed = new Map<Surface, number[]>()
   const skip = (r: Reading, reason: string) => console.warn('Skipping lidar', r.id, reason)
   const readings = new Map<Surface, Reading>()
   solved.forEach((s, i) => {
     const r = lidar.profiles.get(ids[i])
     if (!r) return
-    const reason = mismatch(r, s, lidar.members)
+    const reason = mismatch(r, s, lidar.members, site.mapped?.(s))
     if (reason) return skip(r, reason)
     readings.set(s, r)
   })
@@ -462,7 +535,10 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
       conflict(s, at, 'step to ' + ids[solved.indexOf(o)])
       conflict(o, at, 'step to ' + ids[solved.indexOf(s)])
     }
-    if (!drop.size && !repair.size) check(conflict, proposed)
+    if (!drop.size && !repair.size) {
+      check(conflict, proposed)
+      for (const [s, z] of proposed) atGround(s, z, site, o => proposed.get(o) ?? o.z, conflict)
+    }
     for (const [s, points] of repair) retained.set(s, [...(retained.get(s) ?? []), ...points])
     if (!drop.size && !repair.size) {
       for (const [s, z] of proposed) s.z = z

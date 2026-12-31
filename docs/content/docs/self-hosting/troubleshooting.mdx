@@ -145,7 +145,7 @@ The transaction was rolled back and nothing changed. The guard trips when a swap
 
 **Bridge decks skip a lidar reading**
 
-A skipped line can belong to an older map, a newly covered way or a bridge with a newer opening date. A landmark survey takes priority. A step at a ramp can also disqualify a profile. Re-export the current area including adjacent ramps and derive it again. A malformed, empty or duplicate file fails the build. Check the file inside ops and replace it with a complete output from the [offline reader](/self-hosting/importing-data#deriving-deck-heights).
+A skipped line can belong to an older map, a newly covered way or a bridge with a newer opening date. A landmark survey takes priority. A step at a ramp can also disqualify a profile. Re-export the current area including adjacent ramps and derive it again. A malformed, cut-off, empty or duplicate file stops builds and updates before they write or use up a try of the queue. Check the file inside ops and replace it with a complete output from the [offline reader](/self-hosting/importing-data#deriving-deck-heights).
 
 **Bridge decks clash: `already belong to a deck anchored elsewhere`**
 

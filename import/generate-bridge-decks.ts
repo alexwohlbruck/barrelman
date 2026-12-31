@@ -24,7 +24,7 @@ import { cellsCovering, parseBbox, regionAreas } from '../src/lib/bridge-decks/a
 import { Dem, DEM_TILES, demConfigured } from '../src/lib/bridge-decks/dem'
 import { degreeBox, grid, toUnits, type UnitBox } from '../src/lib/bridge-decks/grid'
 import { missingMessage } from '../src/lib/bridge-decks/queue'
-import { coveredParts, DeckConflict, LOCK, missingTables, rebuildCells } from './bridge-deck-cells'
+import { coveredParts, DeckConflict, lidarFile, lidarMismatch, LOCK, missingTables, rebuildCells } from './bridge-deck-cells'
 
 const args = process.argv.slice(2)
 const flag = (name: string) => argValue(args, name)
@@ -88,6 +88,8 @@ async function main(sql: Sql) {
   const missing = await missingTables(sql)
   if (missing.length) throw new Error(missingMessage(missing))
   if (!demConfigured(DEM_TILES)) throw new Error(`BRIDGE_DECKS_DEM_TILES is "${DEM_TILES}": bridge decks need a terrain source`)
+  const heights = lidarFile()
+  if (heights) console.log(`Measured heights of ${heights.profiles.size} decks from ${heights.path}, sha256 ${heights.sha256}.`)
   const cells = cellsCovering(await areas(), CELL)
 
   const lock = await sql.reserve()
@@ -97,6 +99,8 @@ async function main(sql: Sql) {
     await lock`SELECT pg_advisory_lock(${LOCK[0]}, ${LOCK[1]})`
   }
 
+  const wrong = await lidarMismatch(sql)
+  if (wrong) throw new Error(`${wrong}: nothing was built`)
   const from = flag('from')?.split(',').map(Number) as [number, number] | undefined
   if (from && (from.length !== 2 || !from.every(Number.isFinite))) throw new Error('--from must be the west,south corner of a cell')
   const { total, clashes, built } = await buildArea(sql, new Dem(), cells, CELL, from)

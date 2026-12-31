@@ -471,7 +471,7 @@ export function widen<C extends Pick<Chain, 'points' | 'edges' | 'sides' | 'path
 
 /** Least cosine between a roadway and a walkway running alongside it, about 35 degrees. */
 const ALONGSIDE = 0.82
-/** Most the edge of a walkway, or a cut for one, eases off a sample, in metres, so the edge bends rather than steps. */
+/** Most a cut for a walkway eases off a sample, in metres, so the edge bends rather than steps. */
 const TAPER = 0.6
 
 /** Roadway sides drawn in clear of walkways alongside on their own layer or above, as a promenade between roadways: never inside `lanes`. */
@@ -1466,22 +1466,13 @@ export function closeVerges(decks: GoreDeck[], sameBridge: (path: Chain, road: G
       meet(grow(box(R.chain.points), Math.max(...R.chain.edges) + VERGE_GAP + Math.max(...P.chain.edges)), box(P.chain.points)) && sameBridge(P.chain, R.chain))
     if (!near.length) continue
     const reach: [number[], number[]] = [P.chain.points.map(() => 0), P.chain.points.map(() => 0)]
-    const room: [number[], number[]] = [P.chain.points.map(() => Infinity), P.chain.points.map(() => Infinity)]
     P.chain.points.forEach((_, i) => {
       for (const R of near) {
         const g = gapAt(P, i, R, D => before.get(D)!)
-        if (g) room[g.side][i] = Math.min(room[g.side][i], Math.max(0, g.gap))
         if (g && g.gap > 0 && g.gap <= VERGE_GAP && Math.abs(g.z - P.z[i]) <= GORE_RISE) reach[g.side][i] = Math.max(reach[g.side][i], g.gap)
       }
     })
     if (!reach.flat().some(Boolean)) continue
-    // Where the verge opens again the walk narrows by and by, not from one sample to the next.
-    for (const side of [0, 1] as const) {
-      const r = reach[side]
-      const ease = (i: number, from: number) => { r[i] = Math.max(r[i], Math.min(room[side][i], (r[from] ?? 0) - TAPER)) }
-      for (let i = 1; i < r.length; i++) ease(i, i - 1)
-      for (let i = r.length - 2; i >= 0; i--) ease(i, i + 1)
-    }
     const s = (P.chain.sides ??= [P.chain.points.map(() => P.chain.edges[0]), P.chain.points.map(() => P.chain.edges[1])])
     for (const side of [0, 1] as const) reach[side].forEach((r, i) => (s[side][i] += r))
     P.chain.edges = [Math.max(...s[0]), Math.max(...s[1])]

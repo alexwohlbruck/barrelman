@@ -587,19 +587,6 @@ describe('closeVerges', () => {
     expect(Math.abs(Math.max(...w.edges) - 3.5)).toBeLessThan(0.1)
   })
 
-  it('eases into a verge that closes and out of it again, without a notch in the walk', () => {
-    // The walk nears the road for its middle stretch alone.
-    const road: Chain = { ways: [1], points: resample([east(0), east(120)], 6), kind: 'road', layer: 1, edges: [4, 4] }
-    const points = Array.from({ length: 21 }, (_, i) => east(i * 6, i > 5 && i < 15 ? 7.5 : 12))
-    const w: Chain = { ways: [2], points, kind: 'path', layer: 1, edges: [1.5, 1.5] }
-    closeVerges([{ chain: road, z: road.points.map(() => 100) }, { chain: w, z: points.map(() => 100) }], () => true)
-    const side = w.sides!.find(s => Math.max(...s) > 3)!
-    expect(side[10]).toBeGreaterThan(3.4)
-    for (let i = 1; i < side.length; i++) expect(Math.abs(side[i] - side[i - 1])).toBeLessThanOrEqual(0.6 + 1e-9)
-    // Never beyond the road's edge.
-    expect(Math.max(...side)).toBeLessThan(3.6)
-  })
-
   it('leaves one on another bridge, or at another height', () => {
     const [a, b] = [walk(), walk()]
     closeVerges([{ chain: road, z: road.points.map(() => 100) }, { chain: a, z: a.points.map(() => 100) }], () => false)
