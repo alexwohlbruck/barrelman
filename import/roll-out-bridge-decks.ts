@@ -148,7 +148,7 @@ export async function apply(sql: Sql, dem: Dem, { name, boxes, dryRun = false }:
       const turned = turnedOver(ready, stored)
       if (turned.length) throw new Error(`decks would change places or come too near, nothing was changed: ${turned.slice(0, 20).map(t => `${t.deck} and ${t.other} ${t.was.toFixed(2)} to ${t.now.toFixed(2)} m`).join('; ')}`)
       const mine = ready.flatMap(r => r.mine)
-      const old = new Map(stored.map(r => [r.id, r.heights.join()]))
+      const old = new Map(stored.map(r => [r.id, r.heights.map(Math.fround).join()]))
       const changed = mine.filter(p => old.get(p.d.id) !== p.d.heights.map(Math.fround).join()).length
       const found = { decks: mine.length, before: stored.length, changed }
       if (dryRun) return found
