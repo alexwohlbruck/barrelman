@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Elysia from 'elysia'
-import { createObjectFlagRoutes, flagCredits, flagKeys, type FlagCredit } from './object-flags'
+import { createObjectFlagRoutes, flagKeys } from './object-flags'
 import { createTileRoutes } from './tiles'
 
 const savedApiKey = process.env.BARRELMAN_API_KEY
@@ -75,31 +75,23 @@ test('no flag of another place stands in for one that is not known', () => {
   }
 })
 
-test('credits everybody whose licence asks for it, in plain words', async () => {
-  const res = await get('credits')
-  expect(res.status).toBe(200)
-  expect(res.headers.get('access-control-allow-origin')).toBe('*')
-  const { credits }: { credits: FlagCredit[] } = await res.json()
-  const index: Record<string, { licence: string }> = JSON.parse(readFileSync(file('assets/objects/flags/index.json'), 'utf8'))
-  const asked = Object.keys(index).filter((key) => index[key].licence.startsWith('CC BY'))
-  expect(credits.map((c) => c.key).sort()).toEqual(asked.sort())
-  for (const credit of credits) {
-    for (const text of [credit.title, credit.author, credit.license, credit.changes]) {
+test('the index names whoever has to be credited, in plain words', () => {
+  const index: Record<string, Record<string, string>> = JSON.parse(readFileSync(file('assets/objects/flags/index.json'), 'utf8'))
+  const asked = Object.values(index).filter((flag) => flag.licence.startsWith('CC BY'))
+  expect(asked.length).toBeGreaterThan(20)
+  for (const flag of asked) {
+    for (const text of [flag.title, flag.author, flag.changes]) {
       expect(text).toBeTruthy()
       expect(text).not.toMatch(/[<>]|&\w+;|\n|machine-readable/)
     }
-    expect(credit.licenseUrl).toMatch(/^https:\/\/creativecommons\.org\/licenses\/by(-sa)?\/\d/)
-    expect(credit.source).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/)
+    expect(flag.licenceUrl).toMatch(/^https:\/\/creativecommons\.org\/licenses\/by(-sa)?\/\d/)
+    expect(flag.page).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/)
   }
-  expect(credits.find((c) => c.title === 'Flag of New York City')).toMatchObject({ author: 'Zscout370', license: 'CC BY-SA 3.0' })
-})
-
-test('an index without credits, or none at all, gives an empty list', () => {
-  expect(flagCredits('/nowhere')).toEqual([])
+  expect(asked.find((flag) => flag.title === 'Flag of New York City')).toMatchObject({ author: 'Zscout370', licence: 'CC BY-SA 3.0' })
 })
 
 test('serves no other file', async () => {
-  for (const key of ['ZZ', 'us', 'index', 'index.json', 'US.png', '..%2F..%2FLICENSE.md']) {
+  for (const key of ['ZZ', 'us', 'credits', 'index', 'index.json', 'US.png', '..%2F..%2FLICENSE.md']) {
     const res = await get(key)
     expect(res.status).toBe(404)
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -109,5 +101,4 @@ test('serves no other file', async () => {
 test('needs a key where the server has one', async () => {
   process.env.BARRELMAN_API_KEY = 'secret'
   expect((await get('US')).status).toBe(401)
-  expect((await get('credits')).status).toBe(401)
 })

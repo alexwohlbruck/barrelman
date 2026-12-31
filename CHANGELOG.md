@@ -12,6 +12,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* Updating no longer leaves campus and Indigenous land labels unreadable while their new version is built: the old one is served until then. Map layers that fail to build after an update are tried again, and the log says whether all are current.
+* The daily update gives the database container the scripts it runs there, so an API and worker update does not need a new database container.
 * Offline street and corridor downloads retry interrupted bridge and tunnel height lookups on the next request. The cached graph keeps completed profiles and leaves structures with no known height unprofiled.
 * **Faster street furniture refreshes.** Run Build Map Detail Tile Indexes once after upgrading to limit bike rack clearance checks to buildings and barriers. Other objects skip the wall lookup unless they can turn toward or away from their surroundings. Tile contents are unchanged.
 
@@ -25,7 +27,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Flags on flagpoles.** `street_objects` tiles say in `flag` what a flagpole flies where OpenStreetMap does: `US`, `US-NC` or a Wikidata id, up to three parted by `;`. `GET /tiles/objects/flags/{key}` gives the picture of each, and `GET /tiles/objects/flags/credits` whom to credit for those that ask for it. 475 flags of countries, states, regions and some cities and organisations are known; brands are left out. The field is empty until the next rebuild of `street_objects`, which starts by itself after the update.
+* **Flags on flagpoles.** `street_objects` tiles say in `flag` what a flagpole flies where OpenStreetMap does: `US`, `US-NC` or a Wikidata id, up to three parted by `;`. `GET /tiles/objects/flags/{key}` gives the picture of each. 475 flags of countries, states, regions and some cities and organisations are known; brands are left out. The field is empty until the next rebuild of `street_objects`, which starts by itself after the update.
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` and `/route/graph` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
 

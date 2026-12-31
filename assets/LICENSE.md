@@ -48,7 +48,7 @@ Which flags there are comes from the
 [name-suggestion-index](https://github.com/osmlab/name-suggestion-index)
 (BSD-3-Clause) and [Wikidata](https://www.wikidata.org) (CC0). The drawings are
 from Wikimedia Commons: those marked public domain, CC0 or free for any use, and
-those under CC BY or CC BY-SA, whose authors `/tiles/objects/flags/credits` names.
+those under CC BY or CC BY-SA, whose authors `objects/flags/index.json` names.
 These are scaled down and reduced to a few colours, and stay under the licence
 they came with. A country whose drawing there asks for a credit or more has that of
 [country-flags](https://github.com/hampusborgos/country-flags) (public domain).
