@@ -464,3 +464,17 @@ test('a file cut off, changed, unsealed or short of its count is refused', () =>
   const short = sealLidar(one).replace('"decks":1', '"decks":720')
   expect(() => read(short)).toThrow('says 720 decks and holds 1')
 })
+
+test('one roadway of two side by side is not taken a storey away from the other alone', () => {
+  const line = (north: number) => Array.from({ length: 61 }, (_, i) => mercator(-74 + i / 15000, 40 + north))
+  const pair = () => [flatDeck(1, line(0), 13), flatDeck(2, line(0.0001), 13)]
+  const [one, two] = [readAt(1, line(0), 3.4), readAt(2, line(0.0001), 3.4)]
+  expect(pin(pair(), [one])).toEqual(pair().map(d => d.z))
+  // Both read, they go down together; and a small correction of one alone stays.
+  for (const z of pin(pair(), [one, two])) expect(z).toEqual(z.map(() => 3.4))
+  expect(pin(pair(), [readAt(1, line(0), 12)])[0]).toEqual(line(0).map(() => 12))
+  // Its reading refused at a crossing for most of its length, the other keeps the pair up.
+  const under = { under: (s: any) => (s.chain.ways[0] === 2 ? [80, 170, 260].map(at => ({ at, level: 7, kind: 'road' as const })) : []) }
+  const [left, right] = pin(pair(), [one, two], under)
+  expect(Math.max(...left.map((z: number, i: number) => Math.abs(z - right[i])))).toBeLessThan(2.5)
+})
