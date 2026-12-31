@@ -12,6 +12,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
+* **Dumpster orientation.** The next rebuild of `street_furniture` (v9) adds facing directions for dumpsters and includes small disposal areas that are not buildings. Refresh cached furniture tiles after the rebuild.
+
 * **Waste disposal points in raw road tiles.** Clients laying out parking bays can avoid mapped dumpsters, including nodes outside any way. Rebuild existing road files to include them.
 
 ### Added

@@ -472,17 +472,20 @@ $$;
 -- OSM's own `direction` wins. Under one bench in thirty carries it, so anything
 -- with a front is otherwise turned to face its nearest way: benches, tables,
 -- racks and fountains face a road or path within 14 m; lamps and billboards
--- face a carriageway (25 m and 60 m), lamps falling back to a path. An object
+-- face a carriageway (25 m and 60 m), lamps falling back to a path, and so do
+-- dumpsters (`waste_disposal`, 25 m), for the truck that empties them. An object
 -- standing on its way turns side-on to it, those on one way all to the same
--- side. Bins and bollards have no front and no bearing.
+-- side. Litter bins, recycling and bollards have no front and no bearing.
 --
 -- What is right beside a bench says more than its path does. It has its back to
 -- a building, wall, fence or lawn directly behind it, and looks at water or a
 -- playground directly in front. `beside` below lists these with the distance up
--- to which they agree with benches that have a mapped direction.
+-- to which they agree with benches that have a mapped direction. A dumpster has
+-- its back to a building, wall or fence as near as that.
 --
 -- A bench mapped as a line or an area stands at its middle and faces across its
--- length, to the side the rules above say.
+-- length, to the side the rules above say. So does a dumpster mapped as an area,
+-- unless that is a building of its own.
 --
 -- Stored for the same reason as buildings_3d below: these lookups are joins,
 -- which Martin cannot push its tile envelope into.
@@ -530,8 +533,10 @@ WITH furniture AS MATERIALIZED (
          COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle, tags,
          CASE WHEN tags->>'amenity' = 'fountain' THEN tags END as fountain
   FROM geo_places
-  WHERE (geom_type = 'point' OR (tags->>'amenity' = 'bench'
-           AND (geom_type = 'area' OR GeometryType(geom) = 'LINESTRING')))
+  WHERE (geom_type = 'point'
+         OR (tags->>'amenity' = 'bench' AND (geom_type = 'area' OR GeometryType(geom) = 'LINESTRING'))
+         OR (tags->>'amenity' = 'waste_disposal' AND geom_type = 'area' AND ST_Area(geom::geography) <= 100
+             AND COALESCE(tags->>'building', 'no') = 'no'))
     AND (tags->>'amenity' IN ('bench', 'waste_basket', 'recycling', 'waste_disposal',
                               'drinking_water', 'bicycle_parking', 'fountain')
          OR tags->>'leisure' = 'picnic_table'
@@ -552,7 +557,7 @@ facing AS (
          CASE
            WHEN f.direction IS NOT NULL THEN NULL
            WHEN f.kind IN ('bench', 'picnic_table', 'bicycle_parking', 'bicycle_lockers', 'bicycle_shed', 'drinking_water') THEN 'path'
-           WHEN f.kind IN ('street_lamp', 'billboard') THEN 'road'
+           WHEN f.kind IN ('street_lamp', 'billboard', 'waste_disposal') THEN 'road'
          END as faces,
          -- The bearing a bench's length runs in, where it is longer than wide.
          CASE WHEN f.direction IS NULL AND f.shape IS NOT NULL THEN (
@@ -570,7 +575,7 @@ facing AS (
                    WHERE ST_GeometryType(b.box) = 'ST_Polygon') p
            ) s ON true
          ) END as along,
-         CASE f.kind WHEN 'billboard' THEN 60 WHEN 'street_lamp' THEN 25 ELSE 14 END as reach
+         CASE f.kind WHEN 'billboard' THEN 60 WHEN 'street_lamp' THEN 25 WHEN 'waste_disposal' THEN 25 ELSE 14 END as reach
   FROM furniture f
 )
 SELECT f.fid, f.id, f.centroid,
@@ -627,7 +632,8 @@ LEFT JOIN LATERAL (
     SELECT p, ST_ClosestPoint(ST_Transform(s.geom, 3857), p) as closest
     FROM (SELECT ST_Transform(f.centroid, 3857) as p) q
   ) m
-  WHERE (f.kind = 'bench' OR d.form IN ('wall_loops', 'anchors') AND k.rank <= 2) AND f.direction IS NULL
+  WHERE (f.kind = 'bench' OR d.form IN ('wall_loops', 'anchors') AND k.rank <= 2
+         OR f.kind = 'waste_disposal' AND k.rank <= 3) AND f.direction IS NULL
     AND s.geom_type IN ('line', 'area') AND k.rank IS NOT NULL
     AND ST_DWithin(s.geom, f.centroid, 5 / 111320.0 / cos(radians(ST_Y(f.centroid))))
     -- Touching or around the bench it says nothing about a side.
@@ -729,7 +735,7 @@ WHERE a.geom_type = 'area' AND a.tags->>'amenity' = 'fountain'
   AND COALESCE(a.tags->>'indoor', 'no') = 'no'
   AND COALESCE(a.tags->>'location', '') NOT IN ('indoor', 'underground')
   AND a.area_m2 BETWEEN 1 AND 10000;
-SELECT ensure_stored_layer('street_furniture', 'v8');
+SELECT ensure_stored_layer('street_furniture', 'v9');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
