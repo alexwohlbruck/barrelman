@@ -126,7 +126,9 @@ _openapi:
           the edge they share, and overlap: match by id. Ways carry the tags
           that shape a street (lanes, turns, widths, sidewalks, parking, bridges
           and so on, and `name` and `ref`); nodes carry signals, crossings,
-          signs, kerbs and barriers. Further tags may be added.
+          signs, kerbs and barriers. Waste disposal nodes
+          (`amenity=waste_disposal`) within 250 m are included
+          even when no way uses them. Further tags may be added.
 
 
           **Format.** Version 1. Every number is an unsigned LEB128 varint, and
@@ -156,7 +158,7 @@ _openapi:
           the ways: both may grow within version 1.
 
 
-          `204` where there are no roads, which includes places this instance
+          `204` where there are no features, which includes places this instance
           has no OpenStreetMap data for. `501` on an instance that keeps no raw
           ways and nodes. Needs a key with the `tiles` scope and costs one
           credit. Each tile carries a weak `ETag`.

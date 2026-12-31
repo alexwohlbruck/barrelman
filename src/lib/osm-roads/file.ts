@@ -131,9 +131,12 @@ interface CellWay {
   lat: Float64Array
 }
 
+type CellNode = { id: number; lat: number; lng: number; tags: Record<string, string> }
+
 interface Cell {
+  disposal: CellNode[]
   ways: CellWay[]
-  nodes: Map<number, { id: number; lat: number; lng: number; tags: Record<string, string> }>
+  nodes: Map<number, CellNode>
 }
 
 /** Decoded cells kept, since the tiles of one view share them. A dense city cell takes some 10 MB. */
@@ -228,7 +231,8 @@ export class RoadFile {
       })
       return { ...way, lng, lat, area: isArea(way.tags, closed), fast: roadReach(way.tags, closed) === 'fast' }
     })
-    return { ways, nodes }
+    const disposal = tile.nodes.filter((node) => node.tags.amenity === 'waste_disposal')
+    return { ways, nodes, disposal }
   }
 
   private cell(key: number): Promise<Cell | null> {
@@ -251,12 +255,16 @@ export class RoadFile {
     const scaled = (box: Box): Box => [box[0] * E7, box[1] * E7, box[2] * E7, box[3] * E7]
     const [nearBox, farBox] = [scaled(near), scaled(far)]
     const ways = new Map<number, CellWay>()
-    const nodes = new Map<number, { id: number; lat: number; lng: number; tags: Record<string, string> }>()
+    const nodes = new Map<number, CellNode>()
     for (const cell of cells) {
-      for (const way of cell?.ways ?? []) {
+      if (!cell) continue
+      for (const node of cell.disposal) {
+        if (touches([node.lng], [node.lat], false, nearBox)) nodes.set(node.id, node)
+      }
+      for (const way of cell.ways) {
         if (ways.has(way.id) || !touches(way.lng, way.lat, way.area, way.fast ? farBox : nearBox)) continue
         ways.set(way.id, way)
-        for (const id of way.nodes) nodes.set(id, cell!.nodes.get(id)!)
+        for (const id of way.nodes) nodes.set(id, cell.nodes.get(id)!)
       }
     }
     return {
