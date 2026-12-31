@@ -40,6 +40,7 @@ function boxOf(coords: [number, number][]): Box {
 /** The structures of each edge, in the edges' order, distances from the start of its line. */
 export async function edgeStructures(
   edges: StructureEdge[], source: RouteStructureSource = dbRouteStructureSource, budget = PACKAGE_HEIGHT_MS,
+  retry: (edge: StructureEdge) => void = () => {},
 ): Promise<Array<PathStructure & { edge: number }>> {
   const start = performance.now()
   const deadline = start + budget
@@ -48,34 +49,43 @@ export async function edgeStructures(
   pending.set(source, busy)
   const decks = new Map<string, Carrier>()
   const bridges = edges.filter(e => structureOf(e.tags) === 'bridge')
-  for (let i = 0; i < bridges.length && !busy.decks; i += BATCH) {
+  let i = 0
+  for (; i < bridges.length && !busy.decks; i += BATCH) {
     const remaining = deckDeadline - performance.now()
     if (remaining <= 0) break
     const batch = bridges.slice(i, i + BATCH)
     const ways = [...new Set(batch.map(e => e.way))]
     const boxes = batch.map(e => boxOf(e.coords))
     busy.decks = true
-    const job = Promise.resolve().then(() => source.decks(ways, boxes)).finally(() => { busy.decks = false })
+    const job = Promise.resolve().then(() => source.decks(ways, boxes, () => batch.forEach(retry))).finally(() => { busy.decks = false })
     const rows = await within<Carrier[] | null>(job, null, Math.min(remaining, DECK_BATCH_MS))
     if (!rows) break
     for (const deck of rows) decks.set(deck.id ?? '', deck)
   }
+  // Includes batches skipped while an earlier timed-out read is still running.
+  bridges.slice(i).forEach(retry)
   const byWay = new Map<number, Carrier[]>()
   for (const deck of decks.values()) for (const way of deck.ways) byWay.set(way, [...(byWay.get(way) ?? []), deck])
 
   let tunnelDeadline: number | undefined
-  const tunnels: RouteStructureSource['tunnels'] = async tile => {
+  const tunnels = async (tile: [number, number], edge: StructureEdge) => {
+    const unavailable = () => { retry(edge); return [] }
     tunnelDeadline ??= Math.min(deadline, performance.now() + TERRAIN_MS)
-    const remaining = tunnelDeadline - performance.now()
-    if (remaining <= 0) return []
     const key = tile.join()
+    // A single long edge may cross more tiles than there are slots. Let
+    // later tiles use freed slots within the same shared terrain deadline.
+    while (!busy.tunnels.has(key) && busy.tunnels.size >= CONCURRENCY) {
+      const left = tunnelDeadline - performance.now()
+      if (left <= 0 || !await within(Promise.race(busy.tunnels.values()).then(() => true, () => true), false, left)) return unavailable()
+    }
+    const remaining = tunnelDeadline - performance.now()
+    if (remaining <= 0) return unavailable()
     let read = busy.tunnels.get(key)
     if (!read) {
-      if (busy.tunnels.size >= CONCURRENCY) return []
       read = Promise.resolve().then(() => source.tunnels(tile)).finally(() => busy.tunnels.delete(key))
       busy.tunnels.set(key, read)
     }
-    return within(read, [], remaining)
+    return (await within<Carrier[] | null>(read, null, remaining)) ?? unavailable()
   }
   const out: Array<PathStructure[]> = new Array(edges.length)
   // Complete ready deck profiles before cold tunnel reads can use the remaining time.
@@ -96,11 +106,14 @@ export async function edgeStructures(
       }] : []
       out[i] = plain
       if (kind !== 'tunnel' && !byWay.has(way)) continue
-      if (performance.now() >= (kind === 'tunnel' ? tunnelDeadline ?? deadline : deadline)) continue
+      if (performance.now() >= (kind === 'tunnel' ? tunnelDeadline ?? deadline : deadline)) {
+        retry(edges[i])
+        continue
+      }
       out[i] = await getRouteStructures({ coordinates: coords, distances, details: { osm_way_id: [[0, coords.length - 1, way]] } }, {
         tags: async () => new Map([[way, tags]]),
         decks: async () => byWay.get(way) ?? [],
-        tunnels,
+        tunnels: tile => tunnels(tile, edges[i]),
       }) ?? plain
     }
   }
