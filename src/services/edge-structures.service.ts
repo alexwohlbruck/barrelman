@@ -1,6 +1,7 @@
 /** Heights of the bridges and tunnels in an offline street graph, edge by edge. */
 import type { Carrier, PathStructure } from '../lib/route-structures/profile'
 import { structureOf, type StructureTags } from '../lib/route-structures/tagged'
+import type { StreetWay } from '../lib/offline/street-graph'
 import { haversine } from '../lib/route-hazards/route-path'
 import { dbRouteStructureSource, getRouteStructures, within, type Box, type RouteStructureSource } from './route-structures.service'
 
@@ -24,6 +25,12 @@ const TERRAIN_MS = 60
 // Bound those jobs across builds, not just the number each individual request starts.
 const pending = new WeakMap<RouteStructureSource, { decks: boolean; tunnels: Map<string, Promise<Carrier[]>> }>()
 const PAD = 0.0002
+
+/** Notes the edges on a structure as `buildStreetGraph` makes them. */
+export function structureEdges(): { found: StructureEdge[]; onEdge: (edge: number, way: StreetWay, coords: [number, number][]) => void } {
+  const found: StructureEdge[] = []
+  return { found, onEdge: (edge, { id, tags }, coords) => { if (structureOf(tags)) found.push({ edge, way: Number(id.slice(4)), tags, coords }) } }
+}
 
 function boxOf(coords: [number, number][]): Box {
   const lngs = coords.map(c => c[0]), lats = coords.map(c => c[1])

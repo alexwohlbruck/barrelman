@@ -1,6 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { structureOf } from '../lib/route-structures/tagged'
-import { edgeStructures, type StructureEdge } from './edge-structures.service'
+import { edgeStructures, structureEdges } from './edge-structures.service'
 import { db } from '../db'
 import {
   OFFLINE_PACKAGE_VERSION,
@@ -39,6 +38,8 @@ import { eachZipCsvRow, listZipEntries } from '../lib/offline/zip-stream'
 
 /** About 2 km: each cell's query stays far inside the API's statement timeout. */
 const CELL_DEGREES = 0.02
+/** Larger saved areas may include thousands of bridges. Bound all enrichment together. */
+const MAX_REGION_HEIGHT_MS = 1500
 const gtfsDir = () => process.env.GTFS_DATA_DIR || '/gtfs-zips'
 
 const rows = async <T>(query: ReturnType<typeof sql>): Promise<T[]> => Array.from((await db.execute(query)) as unknown as T[])
@@ -144,7 +145,9 @@ export function buildStreetsPackage(bounds: PackageBounds): Promise<StreetsPacka
       `)
       for (const way of found) if (!ways.has(way.id)) ways.set(way.id, way)
     }
-    return buildStreetGraph([...ways.values()], { bounds })
+    const { found, onEdge } = structureEdges()
+    const graph = buildStreetGraph([...ways.values()], { bounds, onEdge })
+    return { ...graph, structures: await edgeStructures(found, undefined, Math.min(MAX_REGION_HEIGHT_MS, Math.max(380, found.length * 0.3))) }
   })
 }
 
@@ -206,12 +209,11 @@ export function buildCorridorPackage(params: CorridorParams, run: Rows = rows): 
     ))
     const restrictions = await turnRestrictions(run, ways.keys())
     const bounds = expandedBounds(line, Math.max(majorRadius, destinationRadius)).map(round6) as PackageBounds
-    const crossed: StructureEdge[] = []
+    const { found, onEdge } = structureEdges()
     const graph = buildStreetGraph([...ways.values()], {
-      bounds, profile: 'driving', restrictions,
-      onEdge: (edge, way, coords) => { if (structureOf(way.tags)) crossed.push({ edge, way: Number(way.id.slice(4)), tags: way.tags, coords }) },
+      bounds, profile: 'driving', restrictions, onEdge,
     })
-    return { ...graph, structures: await edgeStructures(crossed) }
+    return { ...graph, structures: await edgeStructures(found) }
   })
 }
 

@@ -103,7 +103,9 @@ export function createOfflineRoutes(deps = {
         description:
           'The OSM streets and paths of a region as a graph: junction nodes, edges with length, shape, name, ' +
           'and flags for who may use them (walking, cycling, one-way for bikes, steps, bike lanes, car-free, ' +
-          'busy roads). Ways that cross without a shared node, such as a bridge over a street, are not joined.',
+          'busy roads). Ways that cross without a shared node, such as a bridge over a street, are not joined. ' +
+          '`structures` lists the edges on bridges, in tunnels and under roofs with their heights, as on /route, ' +
+          'in metres from the edge\'s first node.',
       },
     })
     .post('/route/corridor', async ({ body, request, set }) => {

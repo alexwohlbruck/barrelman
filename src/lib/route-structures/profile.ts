@@ -8,7 +8,6 @@ import { metresPerUnit, type Point } from '../bridge-mesh/decks'
 export type StructureKind = 'bridge' | 'tunnel' | 'covered'
 /** `ground`: on no structure, but still coming down from one, or between two that end above the ground. */
 export type StretchKind = StructureKind | 'ground'
-/** What a height was taken from: a survey, or worked out from the ground, layers and clearances. */
 /** As bridge_decks.height_source: read from lidar, an `ele` in OSM, or worked out from what the bridge crosses. */
 export type HeightSourceName = 'surveyed' | 'mapped' | 'estimated'
 
