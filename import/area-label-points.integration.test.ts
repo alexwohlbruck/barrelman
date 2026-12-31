@@ -51,6 +51,10 @@ describe.skipIf(!DATABASE_URL)('where the name of an area stands', () => {
     await park(3, 3, [], { dx: 0.006, name: 'PARK 3' })
     await park(4, 4, [], { dx: 0.006, name: 'Another' })
     await park(5, 5, [['label', 0.5]], { dx: 0.006, name: 'Park 5' })
+    await park(7, 8, [['label', 0.5], ['admin_centre', 0.004]])
+    await park(8, 9, [['label', 0.008], ['label', 0.002]])
+    await park(9, 10, [])
+    await point(99, 10.006, 'Park 9', 'quarter')
     // A way whose number is that of a relation with a label.
     await sql`INSERT INTO geo_places (id, osm_type, osm_id, name, tags, geom, geom_type)
       SELECT 'way/1', 'W', 1, 'Way 1', tags, geom, geom_type FROM geo_places WHERE id = 'relation/1'`
@@ -72,6 +76,24 @@ describe.skipIf(!DATABASE_URL)('where the name of an area stands', () => {
   test('at the place node of the same name', async () => expect(await label(3)).toBe(6))
   test('in the middle beside a node of another name', async () => expect(await label(4)).toBe(10))
   test('not at a label outside the area', async () => expect(await label(5)).toBe(6))
+  test('an outside label yields to a valid centre', async () => expect(await label(7)).toBe(4))
+  test('equal roles prefer the lower node id', async () => expect(await label(8)).toBe(8))
+  test('a matching quarter also qualifies', async () => expect(await label(9)).toBe(6))
+  test('survey displacement from the previous geometric labels across both layers', async () => {
+    const [survey] = await sql`
+      WITH labels AS (
+        SELECT geom, label_point AS pt, campus_label_point(geom) AS old FROM campus_labels
+        UNION ALL
+        SELECT geom, label, (ST_MaximumInscribedCircle(geom)).center FROM aboriginal_lands
+      )
+      SELECT count(*)::int AS total, count(*) FILTER (WHERE NOT ST_Equals(pt, old))::int AS moved,
+             bool_and(ST_Covers(geom, pt)) AS covered,
+             round(max(ST_Distance(pt::geography, old::geography)))::int AS max_metres
+      FROM labels`
+    expect(survey).toMatchObject({ total: 11, moved: 8, covered: true })
+    expect(survey.max_metres).toBeGreaterThan(1100)
+    expect(survey.max_metres).toBeLessThan(1200)
+  })
   test('a way does not take the label of the relation with its number', async () => {
     const [{ dx }] = await sql`SELECT ST_X(label_point) - 1 AS dx FROM campus_labels WHERE id = 'way/1'`
     expect(Number(dx)).toBeCloseTo(0.01, 4)

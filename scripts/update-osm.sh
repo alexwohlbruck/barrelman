@@ -414,7 +414,7 @@ fi
 
 # Before any diff: from here on the diffs keep the table current.
 db_exec -e DATABASE_URL="$DB_URL" barrelman-db bash /app/scripts/backfill-area-label-nodes.sh "$PBF_FILE" \
-  || echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: could not read where areas want their labels (see above); the next run retries." >&2
+  || { echo "Area label backfill failed. Stopping before diffs so the next run can retry." >&2; exit 1; }
 
 if [ "$HAS_MIDDLE" != "t" ]; then
   # No middle tables: follow the diffs through the extract instead. See the
