@@ -1226,6 +1226,15 @@ update, and the API in the background on startup if one is still empty, so an
 instance upgrading without a re-import fills them once.
 `scripts/refresh-view.sh <layer>` refreshes one by hand.
 
+On an existing database, the first OSM Update with diffs reads the local
+extract once to fill `area_label_nodes`. A read failure stops the update before
+diffs so you can fix the extract and retry. If the extract is absent, updates
+with middle tables can still proceed, but older relation members may be missing.
+After refresh, `campus_labels` and each parcel in `aboriginal_lands` prefer a
+mapped `label`, then an `admin_centre`, then a same-name quarter or neighbourhood.
+Only nodes present in `geo_places` and covered by the area qualify. Otherwise
+the previous geometric placement applies.
+
 Changing a materialized view's definition needs `DROP MATERIALIZED VIEW <view>`
 first — they are created `IF NOT EXISTS`, so that a restart cannot blank a
 populated view.

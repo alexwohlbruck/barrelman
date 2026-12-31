@@ -16,6 +16,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
+* **Names of areas stand where OpenStreetMap puts them.** `campus_labels` and `aboriginal_lands` read a relation's `label` member, then its `admin_centre`, then a quarter or neighbourhood node of the same name, each only if it lies inside the area. Only without any of them is the name at the middle of the area's widest part, as before. No new import is needed: the next OSM Update fills the new `area_label_nodes` table from the extract it follows.
+
 * **Dumpster orientation.** The next rebuild of `street_furniture` (v9) adds facing directions for dumpsters and includes small disposal areas that are not buildings. Refresh cached furniture tiles after the rebuild.
 
 * **Waste disposal points in raw road tiles.** Clients laying out parking bays can avoid mapped dumpsters, including nodes outside any way. Rebuild existing road files to include them.
