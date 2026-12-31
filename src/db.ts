@@ -1,3 +1,4 @@
+import { fillMapLayers } from './lib/map-layer-fill'
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { readFileSync } from 'fs'
@@ -347,6 +348,9 @@ async function ensureDetailViews() {
   }
 }
 
+/** Materialized views of the map, each with a unique index. */
+const MAP_VIEWS = ['sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']
+
 /** Layers stored as tables by `refresh_stored_layer` (import/create-detail-views.sql). */
 const STORED_LAYERS = [
   'buildings_3d', 'coaster_tracks', 'parking_areas', 'street_trees', 'tree_rows', 'woods',
@@ -369,32 +373,9 @@ const STORED_LAYERS = [
 async function populateMaterializedViews() {
   const client = maintenanceConnection()
   try {
-    for (const view of ['sport_pitches', 'indoor_features', 'fixtures', 'aboriginal_lands', 'campus_labels']) {
-      try {
-        const rows = await client<{ populated: boolean }[]>`
-          SELECT relispopulated AS populated FROM pg_class WHERE relname = ${view} AND relkind = 'm'
-        `
-        if (rows.length === 0 || rows[0].populated) continue
-        await client.unsafe(`REFRESH MATERIALIZED VIEW ${view}`)
-      } catch (err) {
-        // A failure costs that one layer; throwing from an un-awaited task
-        // would take the process down.
-        console.error(`[schema] could not populate ${view}:`, err)
-      }
-    }
-    for (const layer of STORED_LAYERS) {
-      try {
-        const [row] = await client<{ stale: boolean }[]>`
-          SELECT (c.relkind = 'r' AND obj_description(c.oid, 'pg_class')
-                    IS DISTINCT FROM obj_description(to_regclass(${layer + '_live'}), 'pg_class'))
-                 OR (c.relkind = 'm' AND NOT c.relispopulated) AS stale
-          FROM pg_class c WHERE c.oid = to_regclass(${layer})
-        `
-        if (row?.stale) await client`SELECT refresh_stored_layer(${layer})`
-      } catch (err) {
-        console.error(`[schema] could not build ${layer}:`, err)
-      }
-    }
+    const failed = await fillMapLayers((text) => client.unsafe(text), { views: MAP_VIEWS, layers: STORED_LAYERS })
+    if (failed.length) console.error(`[schema] map layers NOT current: ${failed.join(', ')}. They keep what they served; run their refresh.`)
+    else console.log('[schema] map layers current')
   } finally {
     await client.end({ timeout: 5 })
   }

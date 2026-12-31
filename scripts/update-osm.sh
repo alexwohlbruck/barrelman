@@ -102,6 +102,11 @@ db_exec() { docker exec -e PGPASSWORD="$DB_PASS" "$@"; }
 # shellcheck source=bounded-jobs-lib.sh
 . "$SCRIPT_DIR/bounded-jobs-lib.sh"
 
+# shellcheck source=db-files-lib.sh
+. "$SCRIPT_DIR/db-files-lib.sh"
+send_db_files "$PROJECT_DIR" \
+  || { echo "ERROR: could not give barrelman-db the scripts of this version. Nothing was changed." >&2; exit 1; }
+
 # What a replicated change still owes, kept in the database until it is done:
 # a run that dies after applying diffs leaves its views and rebuilds to the next
 # run, which would otherwise find nothing new and skip them. Holds the extract's

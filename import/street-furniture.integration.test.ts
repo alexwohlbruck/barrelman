@@ -228,6 +228,13 @@ run('street_furniture benches', () => {
       [type('regional', { 'flag:name': 'Georgia', country: 'US' }), 'US-GA'],
       // Each of several by its own type.
       [type('national;regional', { 'flag:name': 'United States; Texas', country: 'US' }), 'US;US-TX'],
+      // Lists as long as each other go by place; one with a gap keeps its places.
+      [type('military;national', { 'flag:name': 'Army;United States', country: 'FR;US' }), 'US'],
+      [type('military;national', { 'flag:name': 'Army;United States', country: 'US;US' }), 'Q5456898;US'],
+      [type('national;;military', { 'flag:name': 'France;;Army', country: 'FR;;US' }), 'FR;Q5456898'],
+      // Of others a scoped name needs the only country there is.
+      [type('military', { 'flag:name': 'Army', country: 'FR;US' }), null],
+      [type('military;national', { 'flag:name': 'Army;United States', country: 'US' }), 'Q5456898;US'],
       // Another country than the name's.
       [type('national', { 'flag:name': 'France', country: 'BE' }), null],
     ])

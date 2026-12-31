@@ -108,6 +108,71 @@ BEGIN
 END
 $$;
 
+-- ─── Materialized views with a version ───────────────────────────────────────
+--
+-- A new definition is built as `<view>_next` beside the one being served, which
+-- `finish_view` replaces once it is filled. Around the definition stand
+-- `begin_view` and `settle_view`: a served view of another version steps aside for
+-- as long as the statements between them take.
+CREATE OR REPLACE FUNCTION rename_view(view text, name text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  owned record;
+BEGIN
+  FOR owned IN SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = to_regclass(view) LOOP
+    EXECUTE format('ALTER INDEX %I RENAME TO %I', owned.relname, name || substr(owned.relname, length(view) + 1));
+  END LOOP;
+  EXECUTE format('ALTER MATERIALIZED VIEW %I RENAME TO %I', view, name);
+END
+$$;
+
+CREATE OR REPLACE FUNCTION begin_view(view text, version text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  served regclass;
+BEGIN
+  -- One that broke off between the two.
+  IF to_regclass(view || '_before') IS NOT NULL THEN
+    EXECUTE format('DROP MATERIALIZED VIEW IF EXISTS %I', view);
+    PERFORM rename_view(view || '_before', view);
+  END IF;
+  served := to_regclass(view);
+  IF served IS NULL OR obj_description(served, 'pg_class') = version THEN RETURN; END IF;
+  IF NOT (SELECT relispopulated FROM pg_class WHERE oid = served) THEN
+    EXECUTE format('DROP MATERIALIZED VIEW %I', view);
+  ELSIF obj_description(to_regclass(view || '_next'), 'pg_class') IS DISTINCT FROM version THEN
+    EXECUTE format('DROP MATERIALIZED VIEW IF EXISTS %I', view || '_next');
+    PERFORM rename_view(view, view || '_before');
+  END IF;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION settle_view(view text, version text) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF to_regclass(view || '_before') IS NOT NULL THEN
+    EXECUTE format('COMMENT ON MATERIALIZED VIEW %I IS %L', view, version);
+    PERFORM rename_view(view, view || '_next');
+    PERFORM rename_view(view || '_before', view);
+  ELSIF obj_description(to_regclass(view), 'pg_class') IS NULL THEN
+    EXECUTE format('COMMENT ON MATERIALIZED VIEW %I IS %L', view, version);
+  END IF;
+END
+$$;
+
+-- Fills the next version of a view and serves it; false where there is none.
+CREATE OR REPLACE FUNCTION finish_view(view text) RETURNS boolean
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('finish_view'), hashtext(view));
+  IF to_regclass(view || '_next') IS NULL THEN RETURN false; END IF;
+  EXECUTE format('REFRESH MATERIALIZED VIEW %I', view || '_next');
+  EXECUTE format('DROP MATERIALIZED VIEW %I', view);
+  PERFORM rename_view(view || '_next', view);
+  RETURN true;
+END
+$$;
+
 -- Rows are stored along a Hilbert curve (PostGIS orders geometry that way), so
 -- a tile reads neighbouring pages. The sort spills about one more copy of the
 -- layer to disk; `sorted => false` builds in scan order where that will not fit.
@@ -205,13 +270,7 @@ CREATE INDEX IF NOT EXISTS area_label_nodes_relation_id_idx ON area_label_nodes 
 -- name in an Indigenous language where one is tagged, shown over `name`.
 -- MATERIALIZED so a tile does not dump and label every parcel in view on each
 -- request.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'aboriginal_lands' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('aboriginal_lands'), 'pg_class'), '') <> 'v2' THEN
-    DROP MATERIALIZED VIEW aboriginal_lands;
-  END IF;
-END $$;
+SELECT begin_view('aboriginal_lands', 'v2');
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS aboriginal_lands AS
 WITH lands AS MATERIALIZED (
@@ -258,10 +317,10 @@ SELECT fid, id, name,
 FROM parcels LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW aboriginal_lands IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS aboriginal_lands_fid_idx ON aboriginal_lands (fid);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_geom_idx ON aboriginal_lands USING GIST (geom);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_label_idx ON aboriginal_lands USING GIST (label);
+SELECT settle_view('aboriginal_lands', 'v2');
 
 -- Parking: the paved surface, as a polygon. Non-surface lots (multi-storey,
 -- underground, rooftop, sheds, carports, garage boxes) are dropped here rather
@@ -771,13 +830,7 @@ SELECT ensure_stored_layer('street_furniture', 'v9');
 -- square signs. A building's entrances and exits, a station's stairs down, a
 -- lift up to the street. Indoor ones belong to floor plans (indoor_features).
 -- A house's own front door (`entrance=home`) is not a way into a public place.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'fixtures' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('fixtures'), 'pg_class'), '') <> 'v2' THEN
-    DROP MATERIALIZED VIEW fixtures;
-  END IF;
-END $$;
+SELECT begin_view('fixtures', 'v2');
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS fixtures AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS fid,
@@ -798,9 +851,9 @@ WHERE geom_type = 'point'
   AND COALESCE(tags->>'access', '') NOT IN ('private', 'no')
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW fixtures IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
+SELECT settle_view('fixtures', 'v2');
 
 -- Campus labels: the name of a place whose grounds are big enough to read as an
 -- area, where OSM puts it or else centred on them. `fid`, served again as
@@ -823,13 +876,7 @@ EXCEPTION WHEN OTHERS THEN
   RETURN ST_PointOnSurface(g);
 END $$;
 
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v5' THEN
-    DROP MATERIALIZED VIEW campus_labels;
-  END IF;
-END $$;
+SELECT begin_view('campus_labels', 'v5');
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
 WITH areas AS (
@@ -884,10 +931,10 @@ SELECT fid, fid AS poi_id, id, name, class, label_zoom,
 FROM grounds LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW campus_labels IS 'v5';
 CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
 CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
 CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (geom);
+SELECT settle_view('campus_labels', 'v5');
 
 -- Lines a client draws as standing objects: fences, walls, hedges and guard
 -- rails, power lines on their towers and poles, and the overhead wire over
@@ -2710,10 +2757,12 @@ WITH listed AS (
 )
 INSERT INTO flag_names SELECT * FROM listed ON CONFLICT DO NOTHING;
 
--- The parts of a tag with several values, without the spaces around them.
+-- The parts of a tag with several values, without the spaces around them. An empty
+-- one between two others stays, so that lists of a pole's flags line up.
 CREATE OR REPLACE FUNCTION osm_list(value text) RETURNS text[]
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT array_agg(trim(word) ORDER BY n) FROM regexp_split_to_table(value, ';') WITH ORDINALITY AS w(word, n) WHERE trim(word) <> ''
+  SELECT array_agg(trim(word) ORDER BY n)
+  FROM regexp_split_to_table(NULLIF(regexp_replace(value, '[;\s]+$', ''), ''), ';') WITH ORDINALITY AS w(word, n)
 $$;
 
 -- The flags a pole flies, as keys of the pictures under /tiles/objects/flags: up
@@ -2721,7 +2770,8 @@ $$;
 -- than none: only the first of the flag's id, its name, whose it is and `country`
 -- that is there is read. All but the id must fit the kind of flag in `flag:type`
 -- and leave one flag alone. A name that belongs to one country counts only with that
--- `country`, and another name for a flag only with a type. `country` alone is the
+-- `country`, and another name for a flag only with a type. Lists as long as that of
+-- the flags are read by place; of others a country counts only if it is the only one. `country` alone is the
 -- national flag. Where a pole stands is never asked.
 CREATE OR REPLACE FUNCTION pole_flags(tags jsonb) RETURNS text
 LANGUAGE plpgsql STABLE STRICT PARALLEL SAFE SET plan_cache_mode = force_generic_plan AS $$
@@ -2764,7 +2814,7 @@ BEGIN
       SELECT n, (
         -- One that may be meant, but lacks its country or type, stands in the way of the others.
         SELECT CASE WHEN count(DISTINCT m.key) = 1 THEN min(m.key) END FROM (
-          SELECT CASE WHEN said = 'name' AND (f.scoped AND (codes = '{}' OR f.places = '') OR f.alias AND kinds = '{}')
+          SELECT CASE WHEN said = 'name' AND (f.scoped AND (cardinality(own) <> 1 OR f.places = '') OR f.alias AND kinds = '{}')
                       THEN '' ELSE f.key END AS key
           FROM flag_names f
           WHERE f.what = said AND f.name = CASE said WHEN 'name' THEN flag_word(word) ELSE word END
@@ -2772,11 +2822,14 @@ BEGIN
               WHEN kinds = '{}' THEN said <> 'code' OR f.kind = 'national'
               WHEN cardinality(kinds) = cardinality(words) THEN f.kind = kinds[n]
               ELSE f.kind = ANY (kinds) END)
-            AND (said <> 'name' OR codes = '{}' OR f.places = ''
-                 OR EXISTS (SELECT 1 FROM unnest(codes) AS c WHERE split_part(c, '-', 1) = ANY (string_to_array(f.places, ' '))))
+            AND (said <> 'name' OR own = '{}' OR f.places = '' OR own && string_to_array(f.places, ' '))
         ) m
       ) AS key
       FROM unnest(words) WITH ORDINALITY AS one(word, n)
+      -- The countries that may be this one's.
+      CROSS JOIN LATERAL (SELECT ARRAY(
+        SELECT DISTINCT split_part(c, '-', 1) FROM unnest(codes) WITH ORDINALITY AS u(c, i)
+        WHERE cardinality(codes) <> cardinality(words) OR i = n)) AS o(own)
     ) k
     WHERE key <> '' AND key <> ALL (denied)
     GROUP BY key ORDER BY nth LIMIT 3
