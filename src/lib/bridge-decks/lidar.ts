@@ -134,7 +134,8 @@ const SEEN_ABOVE = { least: 5, share: 0.25 }
 
 /** Returns come from the uppermost surface: under another roadway the reader
  * can follow that one from end to end. The ordinary solve keeps the two apart,
- * so a lower deck measured at the upper one's height was not seen itself. */
+ * so a lower deck measured at the upper one's height, or over it, was not seen
+ * itself. */
 function seenAbove(s: Surface, z: number[], solved: Surface[], measured: Map<Surface, number[]>): boolean {
   const points = s.chain.points
   const area = box(points)
@@ -142,7 +143,7 @@ function seenAbove(s: Surface, z: number[], solved: Surface[], measured: Map<Sur
   const hidden = points.filter((p, i) => over.some(o => {
     const near = beside(o.chain.points, p)
     if (!near.alongside || near.distance > Math.max(...o.chain.edges)) return false
-    return height(o, p) - s.z[i] >= LEVELS && Math.abs((height(o, p, measured.get(o)) - z[i])) < LEVELS / 2
+    return height(o, p) - s.z[i] >= LEVELS && z[i] - height(o, p, measured.get(o)) > -LEVELS / 2
   }))
   return hidden.length >= SEEN_ABOVE.least && hidden.length >= SEEN_ABOVE.share * points.length
 }

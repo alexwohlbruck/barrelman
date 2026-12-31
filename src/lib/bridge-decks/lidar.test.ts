@@ -346,3 +346,13 @@ test('levels that end at one point of the map are joined each for itself', () =>
   expect(decks[1].z[0]).toBeCloseTo(14, 2)
   expect(decks[2].z.at(-1)).toBeCloseTo(15.4, 2)
 })
+
+test('a street under an elevated track does not take a height at or over it, though the track stands wrong itself', () => {
+  const points = Array.from({ length: 40 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const row = JSON.parse(reading('street', points))
+  for (const p of row.line) p[2] = 23.6
+  const street = { ...context, chain: { ...way, ways: [1], points }, z: points.map(() => 8.4), pins: [], on: [] }
+  const track = { ...context, chain: { ...way, kind: 'rail' as const, ways: [2], layer: 2, points }, z: points.map(() => 17), pins: [], on: [] }
+  pinLidar([street, track], ['street', 'track'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
+  expect(street.z).toEqual(points.map(() => 8.4))
+})
