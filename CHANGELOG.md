@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* **Faster street furniture refreshes.** Run Build Map Detail Tile Indexes once after upgrading to limit bike rack clearance checks to buildings and barriers. Other objects skip the wall lookup unless they can turn toward or away from their surroundings. Tile contents are unchanged.
+
 ### Changed
 
 * **Dumpster orientation.** The next rebuild of `street_furniture` (v9) adds facing directions for dumpsters and includes small disposal areas that are not buildings. Refresh cached furniture tiles after the rebuild.

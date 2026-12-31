@@ -76,6 +76,14 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_highway_lines_geom_idx
   ON geo_places USING gist (geom)
   WHERE geom_type = 'line' AND tags ? 'highway';
 
+-- Only obstacles can shorten a rack row. The full geometry index also
+-- visits every large route and boundary whose box covers the rack.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_rack_obstacles_geom_idx
+  ON geo_places USING gist (geom)
+  WHERE geom_type IN ('line', 'area')
+    AND (COALESCE(tags->>'building', 'no') NOT IN ('no', 'roof')
+         OR tags->>'barrier' IN ('wall', 'retaining_wall', 'city_wall', 'fence', 'hedge'));
+
 CREATE INDEX CONCURRENTLY IF NOT EXISTS geo_places_pitches_geom_idx
   ON geo_places USING gist (geom)
   WHERE geom_type = 'area' AND tags->>'leisure' = 'pitch';
