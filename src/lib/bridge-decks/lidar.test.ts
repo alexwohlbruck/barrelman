@@ -317,3 +317,32 @@ test('two ramps that end along the middle of a road follow it, not each other', 
   expect(two.z[0]).toBeCloseTo(5, 2)
   expect(one.z.at(-1)).toBeCloseTo(11, 2)
 })
+
+test('a measured ramp lies in the road it leaves for as long as it runs within it', () => {
+  const road = Array.from({ length: 81 }, (_, i) => mercator(-74 + (i - 20) / 15000, 40))
+  // Leaves by one metre in thirty: within the road for most of its first hundred metres.
+  const ramp = Array.from({ length: 51 }, (_, i) => mercator(-74 + i / 15000, 40 + i * 0.0000018))
+  const other = { ...JSON.parse(reading('ramp', ramp)), ways: [2] }
+  for (const p of other.line) p[2] = 7.4
+  const members = new Map([[1, member], [2, { ...member, id: '2' }]])
+  const main = { ...context, chain: { ...way, ways: [1], points: road }, z: road.map(() => 5), pins: [], on: [] }
+  const own = { ...context, chain: { ...way, ways: [2], points: ramp }, z: ramp.map(() => 5), pins: [], on: [{ deck: main, at: ramp[0] }] }
+  pinLidar([main, own], ['road', 'ramp'], { profiles: readLidar(reading('road', road) + '\n' + JSON.stringify(other)), members })
+  expect(main.z).toEqual(road.map(() => 7))
+  for (const z of own.z.slice(0, 10)) expect(z).toBeCloseTo(7, 2)
+  expect(own.z.at(-1)).toBeCloseTo(7.4, 2)
+})
+
+test('levels that end at one point of the map are joined each for itself', () => {
+  const line = (from: number, slope: number) => Array.from({ length: 31 }, (_, i) => mercator(-74 + (from + i) / 15000, 40 + slope * i))
+  const [below, into, out] = [line(-30, 0), line(-30, 0), line(0, 0.00002)]
+  below[30] = into[30] = out[0] = a
+  const rows = [reading('into', into), JSON.stringify({ ...JSON.parse(reading('out', out)), ways: [2] })].map(r => { const row = JSON.parse(r); for (const p of row.line) p[2] = row.id === 'into' ? 14 : 15.4; return JSON.stringify(row) })
+  const deck = (ways: number[], points: Point[], z: number, layer = 1) => ({ ...context, chain: { ...way, ways, points, layer }, z: points.map(() => z), pins: [], on: [] })
+  const decks = [deck([3], below, 4), deck([1], into, 12), deck([2], out, 12)]
+  pinLidar(decks, ['below', 'into', 'out'], { profiles: readLidar(rows.join('\n')), members: new Map([1, 2].map(n => [n, { ...member, id: String(n) }])) })
+  expect(decks[0].z).toEqual(below.map(() => 4))
+  expect(decks[1].z.at(-1)).toBeCloseTo(decks[2].z[0], 2)
+  expect(decks[1].z[0]).toBeCloseTo(14, 2)
+  expect(decks[2].z.at(-1)).toBeCloseTo(15.4, 2)
+})

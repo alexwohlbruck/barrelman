@@ -200,20 +200,42 @@ const MET = 0.3
  * on past it are `through`. */
 type Node = { at: Point; decks: Surface[]; through: Surface[] }
 function nodesOf(solved: Surface[]): Node[] {
-  const ends = new Map<string, Node>()
+  const ends = new Map<string, Node[]>()
   for (const s of solved) for (const at of [s.chain.points[0], s.chain.points[s.chain.points.length - 1]]) {
     const key = s.chain.kind + at.join()
-    const node = ends.get(key) ?? { at, decks: [], through: [] }
-    ends.set(key, node)
-    if (!node.decks.includes(s) && node.decks.every(o => Math.abs(height(o, at) - height(s, at)) <= MET)) node.decks.push(s)
+    const levels = ends.get(key) ?? []
+    ends.set(key, levels)
+    const level = levels.find(n => n.decks.every(o => Math.abs(height(o, at) - height(s, at)) <= MET))
+    if (!level) levels.push({ at, decks: [s], through: [] })
+    else if (!level.decks.includes(s)) level.decks.push(s)
   }
+  const nodes = [...ends.values()].flat()
   const bounds = solved.map(s => grow(box(s.chain.points), Math.max(...s.chain.edges)))
-  for (const { at, decks, through } of ends.values()) for (const [i, o] of solved.entries()) {
+  for (const { at, decks, through } of nodes) for (const [i, o] of solved.entries()) {
     if (o.chain.kind !== decks[0].chain.kind || !covers(bounds[i], at) || decks.includes(o)) continue
     const near = beside(o.chain.points, at)
     if (near.alongside && near.distance <= Math.max(...o.chain.edges) && Math.abs(height(o, at) - height(decks[0], at)) <= MET) through.push(o)
   }
-  return [...ends.values()].filter(n => n.decks.length + n.through.length > 1)
+  return nodes.filter(n => n.decks.length + n.through.length > 1)
+}
+
+/** From where it ends on another deck, a deck lies in that one for as long as
+ * its line runs within it, and eases to its own height from there on. */
+function follow(s: Surface, at: Point, z: number[], o: Surface, on: number[]) {
+  const points = s.chain.points
+  const order = points.map((_, i) => i)
+  if (points[0] !== at && points[0].join() !== at.join()) order.reverse()
+  let last = -1
+  for (const i of order) {
+    const near = beside(o.chain.points, points[i])
+    if (!near.alongside || near.distance > Math.max(...o.chain.edges) || Math.abs(height(o, points[i], on) - z[i]) >= LEVELS) break
+    last = i
+  }
+  if (last < 0) return
+  const within = order.slice(0, order.indexOf(last) + 1)
+  const heights = within.map(i => height(o, points[i], on))
+  join(s, points[last], z, heights[heights.length - 1])
+  for (const [k, i] of within.entries()) z[i] = heights[k]
 }
 
 function joinLines(solved: Surface[], nodes: Node[], proposed: Map<Surface, number[]>) {
@@ -228,6 +250,8 @@ function joinLines(solved: Surface[], nodes: Node[], proposed: Map<Surface, numb
     const z = still ? height(still, at) : through.length ? height(through[0], at, proposed.get(through[0])) : heights.reduce((sum, h) => sum + h, 0) / heights.length
     if (!still && heights.some(h => Math.abs(h - z) >= LEVELS / (through.length ? 1 : 2))) continue
     for (const s of [...read, ...through.filter(o => still && proposed.has(o))]) join(s, at, proposed.get(s)!, z)
+    const [main, ...rest] = [...through, ...decks]
+    for (const s of rest) if (proposed.has(s) && decks.includes(s)) follow(s, at, proposed.get(s)!, main, proposed.get(main) ?? main.z)
   }
   for (const s of solved) for (const { deck, at } of s.on) {
     if (joined.has(s.chain.ways.join() + '@' + at.join())) continue
