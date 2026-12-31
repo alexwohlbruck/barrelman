@@ -47,17 +47,29 @@ test('gives a flag in its own proportions', async () => {
 
 test('every key a tile may name has a picture with its source and licence', () => {
   const sql = readFileSync(file('import/create-detail-views.sql'), 'utf8')
-  const names: Record<string, string> = JSON.parse(
+  const rows: string[][] = JSON.parse(
     sql.split('-- <flags: written by tools/flags/build.py>\n')[1].split('-- </flags>')[0].trim().slice(1, -1).replaceAll("''", "'"),
   )
+  const named = new Set(rows.map(([, , key]) => key).filter(Boolean))
   const index = JSON.parse(readFileSync(file('assets/objects/flags/index.json'), 'utf8'))
   const keys = flagKeys()
-  expect(new Set(Object.values(names))).toEqual(keys)
+  expect(named).toEqual(keys)
   expect(new Set(Object.keys(index))).toEqual(keys)
-  for (const { licence } of Object.values<{ licence: string }>(index)) {
+  for (const { licence, limits } of Object.values<{ licence: string; limits: string[] }>(index)) {
     expect(['Public domain', 'CC0', 'Copyrighted free use']).toContain(licence)
+    expect(Array.isArray(limits)).toBe(true)
   }
+  expect(index.CA.limits).toContain('trademarked')
   for (const key of keys) sizeOf(readFileSync(file(`assets/objects/flags/${key}.png`)))
+})
+
+test('no flag of another place stands in for one that is not known', () => {
+  const pictures = new Map<string, string>()
+  for (const key of flagKeys()) {
+    const bytes = readFileSync(file(`assets/objects/flags/${key}.png`)).toString('base64')
+    expect([key, pictures.get(bytes)]).toEqual([key, undefined])
+    pictures.set(bytes, key)
+  }
 })
 
 test('serves no other file', async () => {

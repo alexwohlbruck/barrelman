@@ -25,7 +25,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Flags on flagpoles.** `street_objects` tiles say in `flag` what a flagpole flies where OpenStreetMap does: `US`, `US-NC` or a Wikidata id, up to three parted by `;`. `GET /tiles/objects/flags/{key}` gives the picture of each. 456 flags of countries, states, regions and some cities and organisations are known; brands are left out. The field is empty until the next rebuild of `street_objects`, which starts by itself after the update.
+* **Flags on flagpoles.** `street_objects` tiles say in `flag` what a flagpole flies where OpenStreetMap does: `US`, `US-NC` or a Wikidata id, up to three parted by `;`. `GET /tiles/objects/flags/{key}` gives the picture of each. 450 flags of countries, states, regions and some cities and organisations are known; brands are left out. The field is empty until the next rebuild of `street_objects`, which starts by itself after the update.
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` and `/route/graph` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
 

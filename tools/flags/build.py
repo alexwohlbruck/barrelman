@@ -13,6 +13,12 @@ Writes `assets/objects/flags/<key>.png`, `assets/objects/flags/index.json` with
 the source and licence of each, and the lookup between the marks in
 `import/create-detail-views.sql`. Nothing here is written by hand: to add a flag,
 add it to the name-suggestion-index. Downloads are kept in `--cache`.
+
+A wrong flag is worse than none, so the lookup says of each name what kind of flag
+it means and where, and `pole_flags` takes only what the tags settle. A flag that
+Wikidata does not give as the one its subject flies today is found by its own id
+alone. `index.json` repeats the limits Commons states on use beyond copyright;
+`--without insignia` leaves out all flags with that one.
 """
 
 import argparse
@@ -83,18 +89,23 @@ def batches(items, size=50):
 
 
 def entities(ids, cache):
-    """The flag pictures and ISO codes Wikidata has for each id."""
+    """What Wikidata says today of each id: its pictures, its flags, its ISO codes and whether it still exists."""
     out = {}
     for some in batches(ids):
         answer = ask(WIKIDATA, cache, action="wbgetentities", ids="|".join(some), props="claims", format="json")
         for name, entity in answer["entities"].items():
 
-            def values(prop):
+            def values(prop, best=True):
                 claims = [c for c in entity.get("claims", {}).get(prop, []) if c["rank"] != "deprecated" and "datavalue" in c["mainsnak"]]
-                best = [c for c in claims if c["rank"] == "preferred"] or claims
-                return [c["mainsnak"]["datavalue"]["value"] for c in best]
+                claims = [c for c in claims if "P582" not in c.get("qualifiers", {})]
+                preferred = [c for c in claims if c["rank"] == "preferred"]
+                return [c["mainsnak"]["datavalue"]["value"] for c in (best and preferred) or claims]
 
-            out[name] = {"P18": (values("P18") or [None])[0], "P41": (values("P41") or [None])[0], "codes": values("P297") + values("P300")}
+            drawings = {prop: [f for f in values(prop) if f.lower().endswith((".svg", ".png"))] for prop in ("P18", "P41")}
+            out[name] = {
+                "image": drawings["P18"], "flag image": drawings["P41"], "flags": {v["id"] for v in values("P163")},
+                "codes": values("P297") + values("P300"), "gone": bool(values("P576", best=False)),
+            }
     return out
 
 
@@ -111,8 +122,10 @@ def pictures(files, cache):
             info = (page.get("imageinfo") or [None])[0]
             if info:
                 meta = {k: v["value"] for k, v in info["extmetadata"].items()}
-                out[names.get(page["title"], page["title"])[5:]] = {
-                    "url": info["thumburl"], "sha1": info["sha1"], "licence": meta.get("LicenseShortName"),
+                asked = names.get(page["title"], page["title"])[5:]
+                out[asked] = {
+                    # A file that was replaced by another gives that one's address.
+                    "leads on": f"/{asked.replace(' ', '_')}/" not in urllib.parse.unquote(info["thumburl"]), "url": info["thumburl"], "sha1": info["sha1"], "licence": meta.get("LicenseShortName"),
                     "limits": set(filter(None, (meta.get("Restrictions") or "").split("|"))),
                 }
     return out
@@ -127,7 +140,8 @@ def plain(name):
 
 
 def keyed(items, known):
-    """Each flag under its ISO code where it is the flag of that place, else its Wikidata id."""
+    """Each flag under its ISO code where it is the flag of that place, else its Wikidata id.
+    Two entries of one flag have one key."""
     coded, places = {}, {"national", "regional", "governmental"}
     for item in items:
         code = re.match(r"([A-Z]{2}(-[A-Z0-9]{1,3})?) - ", item["displayName"])
@@ -138,7 +152,24 @@ def keyed(items, known):
         named = [i for i in own if code in known.get(i["tags"].get("subject:wikidata"), {}).get("codes", [])]
         if len(named or own) == 1:
             keys[(named or own)[0]["id"]] = code
-    return [(keys.get(i["id"]) or i["tags"].get("flag:wikidata"), i) for i in items if i["id"] in keys or "flag:wikidata" in i["tags"]]
+    same = {i["tags"]["flag:wikidata"]: keys[i["id"]] for i in items if i["id"] in keys and "flag:wikidata" in i["tags"]}
+    return [(keys.get(i["id"]) or same.get(i["tags"].get("flag:wikidata")) or i["tags"].get("flag:wikidata"), i) for i in items]
+
+
+def drawing(item, known):
+    """The file that shows a flag: its own flag image, or the one image that names too, else that of its subject."""
+    flag, subject = (known.get(item["tags"].get(k), {}) for k in ("flag:wikidata", "subject:wikidata"))
+    own, image = flag.get("flag image", []), flag.get("image", [])
+    both = [f for f in image if f in own]
+    return next(iter(both or own or image or subject.get("flag image", [])), None)
+
+
+def flown(item, known):
+    """Whether the subject still exists and flies this flag today, by its flag or by its picture."""
+    subject = known.get(item["tags"].get("subject:wikidata"), {})
+    if not subject or subject["gone"]:
+        return False
+    return item["tags"].get("flag:wikidata") in subject["flags"] or drawing(item, known) in subject["flag image"]
 
 
 def shrunk(body):
@@ -187,56 +218,92 @@ def few(picture):
     return picture.quantize(SHADES, method=Image.Quantize.MEDIANCUT, kmeans=2, dither=Image.Dither.NONE).convert("RGB")
 
 
-def lookup(flags):
-    """Names, codes and ids to keys. What means two flags is left out, unless only one of them has a code."""
-    found = {}
-    for key, item in flags:
+def country(item):
+    """The country in front of an entry's name, as in `US-NC - North Carolina`."""
+    code = re.match(r"([A-Z]{2})(-[A-Z0-9]{1,3})? - ", item["displayName"])
+    return code and code[1]
+
+
+def lookup(items, keys, known, shown):
+    """What may be said of a flag, and its key: rows of what is said, the words, the key, the kind
+    of flag, the countries it belongs to, whether one of them has to be named, and whether the
+    words are only another name for it. An entry that may not be found that way has an empty
+    key, and so keeps others from being taken for it."""
+
+    def names(item):
         tags = item["tags"]
-        names = [tags[k] for k in ("flag:name", "flag:name:en", "subject", "subject:en") if k in tags] + item.get("matchNames", [])
-        for name in {plain(n) for n in names} - {""}:
-            found.setdefault(name, set()).add(key)
-        found.setdefault(tags.get("flag:wikidata", ""), set()).add(key)
-        found.setdefault("of " + tags.get("subject:wikidata", ""), set()).add(key)
-        if not key.startswith("Q"):
-            found.setdefault("=" + key, set()).add(key)
-    out = {}
-    for name, keys in sorted(found.items()):
-        coded = [k for k in keys if not k.startswith("Q")]
-        if name not in ("", "of ") and (len(keys) == 1 or (len(coded) == 1 and name.startswith("of "))):
-            out[name] = (coded or list(keys))[0]
+        return {plain(tags[k]) for k in ("flag:name", "flag:name:en", "subject", "subject:en") if k in tags} - {""}
+
+    def rival(item):
+        """Whether another flag of the same country and kind goes by one of its names."""
+        others = (o for o in items if o is not item and country(o) and country(o) == country(item))
+        alike = (o for o in others if o["tags"]["flag:type"] == item["tags"]["flag:type"])
+        return any(names(item) & (names(o) | {plain(n) for n in o.get("matchNames", [])}) for o in alike)
+
+    rows = set()
+    for item in items:
+        tags, key = item["tags"], keys.get(item["id"], "")
+        kind, key = tags["flag:type"], key if key in shown else ""
+        if key and "flag:wikidata" in tags:
+            rows.add(("flag", tags["flag:wikidata"], key, "", "", False, False))
+        sure = key if flown(item, known) and not rival(item) else ""
+        scope = [str(p) for p in item["locationSet"]["include"]]
+        wide = scope == ["001"]
+        places = {country(item)} - {None} if wide else {p[:2].upper() for p in scope if p[:2].isalpha()}
+        about = (kind, " ".join(sorted(places)), not wide)
+        if "subject:wikidata" in tags:
+            rows.add(("subject", tags["subject:wikidata"], sure, *about, False))
+        if key and not key.startswith("Q"):
+            rows.add(("code", key, sure, *about, False))
+        rows |= {("name", name, sure, *about, False) for name in names(item)}
+        rows |= {("name", name, sure, *about, True) for name in {plain(n) for n in item.get("matchNames", [])} - names(item) - {""}}
+    return sorted(rows)
+
+
+def settled(pictures, sources):
+    """Keys whose picture is another's, and the key it goes by: one flag under two ids is one. A place whose
+    drawing leads to the flag of another, or that is a part of a country and has the flag of the whole, has no
+    known flag of its own, which is None. Two places that do share a flag both keep it."""
+    alike, out = {}, {}
+    for key, picture in pictures.items():
+        alike.setdefault((picture.size, picture.tobytes()), []).append(key)
+    for keys in alike.values():
+        first = min(keys, key=lambda k: (k.startswith("Q"), sources[k]["leads on"], len(k), k))
+        for key in set(keys) - {first}:
+            if key.startswith("Q"):
+                out[key] = first
+            elif key.startswith(first + "-") or sources[key]["leads on"]:
+                out[key] = None
     return out
 
 
 def main():
     options = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     options.add_argument("--cache", type=Path, default=Path("/tmp/flags"))
-    cache = options.parse_args().cache
+    options.add_argument("--without", action="append", default=[], metavar="LIMIT", help="leave out flags whose file Commons states this limit for")
+    options = options.parse_args()
+    cache = options.cache
     cache.mkdir(parents=True, exist_ok=True)
 
-    items = [i for i in json.loads(fetch(INDEX, cache))["items"] if i["tags"]["flag:type"] not in BRANDS]
-    ids = {i["tags"][k] for i in items for k in ("flag:wikidata", "subject:wikidata") if k in i["tags"]}
-    known = entities({one for some in ids for one in some.split(";")}, cache)
-    found = keyed(items, known)
-
-    def of(item):
-        """The drawing of a flag, else the flag of whose it is. A photograph is no picture of one."""
-        for tag, prop in (("flag:wikidata", "P18"), ("subject:wikidata", "P41")):
-            file = known.get(item["tags"].get(tag), {}).get(prop)
-            if file and file.lower().endswith((".svg", ".png")):
-                return file
-        return None
-
-    files = pictures({of(i) for _, i in found} - {None}, cache)
+    listed = json.loads(fetch(INDEX, cache))["items"]
+    ids = {one for i in listed for k in ("flag:wikidata", "subject:wikidata") for one in i["tags"].get(k, "").split(";") if one}
+    known = entities(ids, cache)
+    found = [(k, i) for k, i in keyed([i for i in listed if i["tags"]["flag:type"] not in BRANDS], known) if k]
+    files = pictures({drawing(i, known) for _, i in found} - {None}, cache)
 
     sources, without = {}, []
     for key, item in found:
-        file = files.get(of(item))
-        country = re.fullmatch("[A-Z]{2}", key) and item["tags"]["flag:type"] == "national"
-        if file and file["licence"] in FREE and (country or not file["limits"] & PROTECTED):
-            sources[key] = {"file": of(item), "licence": file["licence"], "sha1": file["sha1"], "url": file["url"]}
-        elif country:
-            sources[key] = {"file": f"country-flags/{key.lower()}", "licence": "Public domain", "url": COUNTRY_FLAGS.format(key.lower())}
-        else:
+        name = drawing(item, known)
+        file = files.get(name)
+        nation = re.fullmatch("[A-Z]{2}", key) and item["tags"]["flag:type"] == "national"
+        if file and file["limits"] & set(options.without):
+            without.append(f"{item['displayName']}: left out, {', '.join(sorted(file['limits']))}")
+        elif file and file["licence"] in FREE and (nation or not file["limits"] & PROTECTED):
+            sources[key] = {"file": name, "licence": file["licence"], "sha1": file["sha1"], "limits": sorted(file["limits"]), "url": file["url"], "leads on": file["leads on"]}
+        elif nation:
+            limits = sorted(file["limits"]) if file else []
+            sources[key] = {"file": f"country-flags/{key.lower()}", "licence": "Public domain", "limits": limits, "url": COUNTRY_FLAGS.format(key.lower()), "leads on": False}
+        elif key not in sources:
             without.append(f"{item['displayName']}: {file['licence'] if file else 'no picture'}")
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         bodies = dict(zip(sources, pool.map(lambda s: fetch(s["url"], cache), sources.values())))
@@ -244,31 +311,35 @@ def main():
         without.append(f"{key}: nothing at {sources[key]['file']}")
         del bodies[key], sources[key]
 
+    with concurrent.futures.ProcessPoolExecutor(3) as pool:
+        drawn = dict(zip(bodies, pool.map(shrunk, bodies.values(), chunksize=16)))
+    twins = settled(drawn, sources)
+    for key, other in twins.items():
+        without.append(f"{key}: the same picture as {other}" if other else f"{key}: only the flag of another place")
+        del drawn[key], sources[key]
     PICTURES.mkdir(parents=True, exist_ok=True)
     for old in PICTURES.glob("*.png"):
         old.unlink()
-    with concurrent.futures.ProcessPoolExecutor(3) as pool:
-        for key, picture in zip(bodies, pool.map(shrunk, bodies.values(), chunksize=16)):
-            picture.save(PICTURES / f"{key}.png", optimize=True)
-    index = {k: {n: v for n, v in s.items() if n != "url"} for k, s in sorted(sources.items())}
+    for key, picture in drawn.items():
+        picture.save(PICTURES / f"{key}.png", optimize=True)
+    index = {k: {n: v for n, v in s.items() if n not in ("url", "leads on")} for k, s in sorted(sources.items())}
     (PICTURES / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1) + "\n")
 
-    names = lookup([(k, i) for k, i in found if k in sources])
-    rows, line = [], ""
-    for name, key in names.items():
-        one = f"{json.dumps(name, ensure_ascii=False)}:{json.dumps(key)},".replace("'", "''")
-        if len(line) + len(one) > 150:
-            rows.append(line)
-            line = ""
-        line += one
-    rows.append(line.rstrip(","))
-    body = "'{\n" + "\n".join(rows) + "}'\n"
+    keys = {i["id"]: twins.get(k, k) or "" for k, i in found}
+    rows = [json.dumps(row, ensure_ascii=False, separators=(",", ":")).replace("'", "''") for row in lookup(listed, keys, known, drawn)]
+    lines = []
+    for row in rows:
+        if lines and len(lines[-1]) + len(row) < 150:
+            lines[-1] += "," + row
+        else:
+            lines.append(row)
+    body = "'[\n" + ",\n".join(lines) + "]'\n"
     text = VIEWS.read_text()
     before, rest = text.split(MARKS[0])
     VIEWS.write_text(before + MARKS[0] + body + MARKS[1] + rest.split(MARKS[1])[1])
 
     size = sum(p.stat().st_size for p in PICTURES.glob("*.png"))
-    print(f"{len(sources)} flags, {size} bytes, {len(names)} names; without a picture that is free:", *without, sep="\n  ")
+    print(f"{len(sources)} flags, {size} bytes, {len(rows)} rows; not shown:", *without, sep="\n  ")
 
 
 if __name__ == "__main__":

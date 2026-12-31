@@ -854,8 +854,10 @@ Bike lockers and sheds have a `kind` of their own, `bicycle_lockers` and
 `flag` says what a flagpole flies, where its tags name it: keys such as `US`,
 `US-NC` or a Wikidata id, up to three with the topmost first, parted by `;`.
 `/tiles/objects/flags/<key>` has the picture of each. It comes from
-`flag:wikidata`, else `flag:name`, `subject:wikidata`, `subject` or, on a pole
-for a national flag that says nothing else, `country`. It is never worked out from
+`flag:wikidata`, else `flag:name`, `subject:wikidata`, `subject` or `country`,
+whichever is there first. All but the id must fit `flag:type` and mean one flag:
+the name of a state counts only with its `country`, and an old or disputed flag is
+found by its id alone. What is left open has no `flag`. It is never worked out from
 where the pole stands. The names and pictures are written by
 `tools/flags/build.py` from the name-suggestion-index, Wikidata and Wikimedia
 Commons; brands are left out, and so are drawings whose licence asks for a credit.
