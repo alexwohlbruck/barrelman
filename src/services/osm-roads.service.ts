@@ -110,7 +110,11 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
     ), ways AS MATERIALIZED (
       SELECT w.id, w.nodes, w.tags FROM found JOIN planet_osm_ways w ON w.id = found.osm_id
     ), refs AS (
-      SELECT DISTINCT unnest(nodes) AS id FROM ways
+      SELECT unnest(nodes) AS id FROM ways
+      UNION
+      SELECT g.osm_id FROM geo_places g, near
+      WHERE g.osm_type = 'N' AND g.geom_type = 'point' AND g.geom && near.box
+        AND g.tags @> '{"amenity":"waste_disposal"}'
     )
     SELECT 'w' AS kind, id::float8 AS id, NULL::int AS lat, NULL::int AS lng, to_json(nodes) AS nodes, tags FROM ways
     UNION ALL
@@ -269,11 +273,11 @@ export function readEither(first: ReadRoads, second: ReadRoads, recheckMs = RECH
 
 const EMPTY = new Uint8Array(0)
 
-/** Build one tile from its rows and the decks near it. Empty when no road comes near it. */
+/** Build one tile from its rows and the decks near it. Standalone disposal points can be the only features. */
 export function buildRoadTile(z: number, x: number, y: number, rows: RoadRows, decks: readonly TileDeck[] = []): Uint8Array {
   const ways: RoadWay[] = rows.ways.map((way) => ({ ...way, tags: roadWayTags(way.tags) }))
   const nodes: RoadNode[] = rows.nodes.map((node) => ({ ...node, tags: roadNodeTags(node.tags) }))
-  if (!ways.length && !decks.length) return EMPTY
+  if (!ways.length && !nodes.length && !decks.length) return EMPTY
   const roads = encodeRoadTile({ z, x, y, margin: OSM_ROADS_MARGIN_M, fastMargin: OSM_ROADS_FAST_MARGIN_M, nodes, ways })
   return decks.length ? Buffer.concat([roads, encodeDecks(decks)]) : roads
 }

@@ -277,10 +277,10 @@ function merged(all: PathStructure[]): PathStructure[] {
 /**
  * The ground next to structures that end off it. Between two that both do and
  * are too close for the path to come down, it goes straight from one to the
- * other, as it does between two tunnels that end deep; else it eases to the ground. The ground's own height is not known
+ * other, as it does between deep tunnel segments on a transit ride; else it eases to the ground. The ground's own height is not known
  * here, so an easing stretch says only how far off it the path is.
  */
-function landings(all: PathStructure[], length: number): PathStructure[] {
+function landings(all: PathStructure[], length: number, transit: boolean): PathStructure[] {
   const out: PathStructure[] = []
   const off = (p: ProfilePoint | undefined) => (p && Math.abs(p[2] ?? 0) > LANDED ? p : undefined)
   const add = (profile: ProfilePoint[]) => out.push({
@@ -291,7 +291,7 @@ function landings(all: PathStructure[], length: number): PathStructure[] {
     const [down, up] = [off(before?.profile?.at(-1)), off(after?.profile?.[0])]
     if (to - from > JOINT) {
       const [fall, rise] = [Math.abs(down?.[2] ?? 0) / LANDING_GRADE, Math.abs(up?.[2] ?? 0) / LANDING_GRADE]
-      const buried = (down?.[2] ?? 0) < 0 && (up?.[2] ?? 0) < 0 && to - from <= UNMAPPED
+      const buried = transit && before?.kind === 'tunnel' && after?.kind === 'tunnel' && (down?.[2] ?? 0) < 0 && (up?.[2] ?? 0) < 0 && to - from <= UNMAPPED
       if (down && up && (buried || fall + rise > to - from)) add([[from, down[1], down[2]], [to, up[1], up[2]]])
       else {
         if (down) {
@@ -341,8 +341,8 @@ export function pathStructures(path: PathLine, tagged: TaggedStretch[], carriers
 }
 
 /** Structures in the order they lie along a path so many metres long, joined, eased, thinned and rounded for an answer. */
-export function finished(found: PathStructure[], length: number): PathStructure[] {
-  return landings(joined(merged(found)), length).map(s => ({
+export function finished(found: PathStructure[], length: number, transit = false): PathStructure[] {
+  return landings(joined(merged(found)), length, transit).map(s => ({
     ...s,
     startDistance: round(s.startDistance, 1)!,
     endDistance: round(s.endDistance, 1)!,

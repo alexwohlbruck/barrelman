@@ -33,5 +33,5 @@ export function riddenStructures(path: PathLine, sources: HeightSource[], kinds:
       ways: source.ways, ...(source.deck ? { layer: source.deck.layer, deck: source.deck.id } : { source: 'estimated' as const }), profile,
     })
   }
-  return finished(found, length)
+  return finished(found, length, true)
 }

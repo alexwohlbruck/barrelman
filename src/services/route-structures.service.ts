@@ -81,7 +81,7 @@ export const lineSources = cachedLineSources((z, x, y) => sourcesIn(tileBounds(z
 
 /** Tunnels a path can run through, by tile. */
 const tunnelCarriersIn = cachedLineSources(
-  async (z, x, y) => (await tunnelsAt(z, x, y)).filter(s => s.kind !== 'rail' && s.ways.length === 1).map(tunnelCarrier),
+  async (z, x, y) => (await tunnelsAt(z, x, y)).filter(s => s.kind !== 'rail' && s.ways.length === 1 && s.lifts.every(l => l <= 0)).map(tunnelCarrier),
   { stale: true },
 )
 
