@@ -7,12 +7,14 @@ Keep lidar and the progress database off the serving machine.
 ## Prepare the file on a worker
 
 1. Use a recent local copy with decks already built. Pick a contiguous area
-   inside one [USGS 3DEP EPT survey](https://registry.opendata.aws/usgs-lidar/).
+   inside one or more [USGS 3DEP EPT surveys](https://registry.opendata.aws/usgs-lidar/).
    Check its acquisition metadata for NAVD88 heights **in metres**, and use
    only conterminous US projects. EPT often records only the horizontal
    reference. Project names and publication years do not date the returns.
-   Include connecting ramps. Partition by anchor into disjoint rectangles
-   for different surveys. This example covers two 0.025° cells in Brooklyn.
+   Include connecting ramps. Where the area reaches past a survey's edge, name
+   the next one after a comma: a deck is read from the first that shows it.
+   A second survey is used only if five decks that both show differ by 0.5 m
+   at most, in the median. This example covers two 0.025° cells in Brooklyn.
 2. From the checkout root, with psql configured for that copy and Python
    3.11 or newer, run the following. Use a new working directory per export
    and survey, one reader at a time. Export again after upgrading the
@@ -23,7 +25,8 @@ Keep lidar and the progress database off the serving machine.
 psql -XqAt -v ON_ERROR_STOP=1 -v west=-74 -v south=40.675 \
   -v east=-73.975 -v north=40.725 -f tools/deck-lidar/export.sql > decks.jsonl
 uv run --no-project --with numpy --with 'laspy[lazrs]>=2.5,<3' \
-  python3 tools/deck-lidar/derive.py decks.jsonl NY_NewYorkCity work/ny
+  python3 tools/deck-lidar/derive.py decks.jsonl \
+  NY_NewYorkCity,USGS_Lidar_Point_Cloud_NJ_SdL5_2014_LAS_2015 work/ny
 wc -lc work/ny/{profiles,rejected}.jsonl
 ```
 
