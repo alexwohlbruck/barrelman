@@ -36,6 +36,10 @@ const path = line({ highway: 'footway' }, [-30, -5], [30, -5])
 
 /** The directions of the given benches, in order. */
 async function directions(...features: Feature[]) {
+  return directionsOf('bench', ...features)
+}
+
+async function directionsOf(kind: string, ...features: Feature[]) {
   await sql`TRUNCATE geo_places`
   for (const [i, f] of features.entries()) {
     await sql`INSERT INTO geo_places (id, osm_type, osm_id, tags, geom, geom_type, centroid)
@@ -43,7 +47,7 @@ async function directions(...features: Feature[]) {
              ${f.area ? 'area' : f.at.length > 1 ? 'line' : 'point'}, ST_Centroid(g)
       FROM (SELECT ST_GeomFromText(${wkt(f)}, 4326) AS g) s`
   }
-  const rows = await sql`SELECT direction FROM street_furniture_live WHERE kind = 'bench' ORDER BY fid / 4`
+  const rows = await sql`SELECT direction FROM street_furniture_live WHERE kind = ${kind} ORDER BY fid / 4`
   return rows.map((r) => r.direction as string)
 }
 
@@ -232,6 +236,28 @@ run('street_furniture benches', () => {
     expect(await fields(tags)).toEqual({ kind: 'fountain', material: 'Carrara marble', height: expect.closeTo(3.66), lit: 'yes', colour: '#ffffff' })
     const [row] = await (async () => { await directions(box(0, 0, 8, 8, tags)); await sql`UPDATE geo_places SET area_m2 = 64`; return sql`SELECT * FROM street_furniture_live` })()
     expect([row.kind, row.material, row.colour, row.form]).toEqual(['fountain_basin', 'Carrara marble', '#ffffff', null])
+  })
+
+  test('a dumpster has its back to a wall, else its front to where the truck comes', async () => {
+    const bin = (tags: Tags = {}): Feature => ({ tags: { amenity: 'waste_disposal', ...tags }, at: [[0, 0]] })
+    const alley = line({ highway: 'service' }, [-30, -20], [30, -20])
+    const of = (...f: Feature[]) => directionsOf('waste_disposal', ...f)
+    expect(await of(bin(), alley)).toEqual(['180'])
+    // A carriageway goes before a nearer path, and a wall behind before both.
+    expect(await of(bin(), alley, line({ highway: 'footway' }, [-30, 4], [30, 4]))).toEqual(['180'])
+    for (const tags of [{ barrier: 'wall' }, { barrier: 'fence' }]) {
+      expect(await of(bin(), alley, line(tags, [1.2, -9], [1.2, 9]))).toEqual(['270'])
+    }
+    expect(await of(bin(), alley, box(-9, 1.5, 18, 9, { building: 'yes' }))).toEqual(['180'])
+    // Grass behind says nothing, as it does for a bench.
+    expect(await of(bin(), line({ highway: 'service' }, [-30, 8], [30, 8]), box(-9, 1, 18, 9, { landuse: 'grass' }))).toEqual(['0'])
+    expect(await of(bin({ direction: 'W' }), alley)).toEqual(['W'])
+    expect(await of(bin())).toEqual([''])
+    // One mapped as an area faces across its length; a shed for them is a building.
+    const pen = (tags: Tags = {}) => box(-3, -1, 6, 2, { amenity: 'waste_disposal', ...tags })
+    expect(await of(pen(), alley)).toEqual(['180'])
+    expect(await of(pen({ building: 'shed' }), alley)).toEqual([])
+    expect(await of(box(-30, -9, 60, 18, { amenity: 'waste_disposal' }), alley)).toEqual([])
   })
 
   test('nothing but benches turns its back on what is behind it', async () => {
