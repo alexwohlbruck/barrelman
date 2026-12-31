@@ -493,6 +493,9 @@ damaged file only turns the endpoint back to `501`; the reason is in the API log
 The file is as current as the extract it came from. Build it again after a
 refresh; monthly is enough for most uses.
 
+Parking lots and platforms mapped as multipolygon relations are only in a road
+file. An instance that reads its database serves those mapped as closed ways.
+
 **Building elsewhere.** The script needs Bun, `osmium-tool` and an extract, and no
 database, so a large region need not be built on the serving machine. Copy the
 result next to the live file under another name, check its `sha256sum`, then move
@@ -743,10 +746,11 @@ or zoom range for, so a client drawing them has nowhere else to get them:
 | `neighbourhood_labels` | point | 10–13 | `place=quarter` and `place=neighbourhood` label nodes, for the zooms below z14 where the basemap carries none. `class` is the `place` value; `tier` ranks prominence: `0` a quarter, `1` a neighbourhood with a Wikidata item, `2` any other |
 | `street_trees` | point | 16–17 | Individual trees, with `leaf_type`, genus/species, height and trunk girth where a surveyor recorded them |
 | `tree_rows` | line | 16–17 | Tree-lined streets, which OSM maps as one line rather than a tree per node |
-| `street_furniture` | point | 17 | Benches, bins, recycling, picnic tables, bike racks, drinking water, fountains, street lamps, bollards and billboards. `kind` names the object and `direction` is the bearing it faces. A fountain standing in any body of water (`natural=water`, `water=*`, `waterway=riverbank` or `landuse=reservoir`), or tagged `fountain=nozzle`, is `fountain_jet` |
+| `street_furniture` | point | 17 | Benches, bins, recycling, picnic tables, bike racks, drinking water, fountains, street lamps, bollards and billboards. `kind` names the object and `direction` is the bearing it faces. A fountain standing in any body of water (`natural=water`, `water=*`, `waterway=riverbank` or `landuse=reservoir`), or tagged `fountain=nozzle`, is `fountain_jet`. One mapped as an area is `fountain_basin`, a point at its middle with its corners in `outline`: decimetres east and north of it, as `x,y x,y …`. A point within such an area has `part` = `yes`, and an area that others lie in `part` = `holds`; `tier` is the `level` of one that is raised over others. Fountains carry their tags `fountain`, `lit`, `height` (metres) and `material` |
 | `buildings_3d` | polygon | 14–16 | Building outlines and `building:part`s, with `hide_3d` marking the outlines a 3D client must not draw, wall and roof colour, and the mapped roof |
+| `buildings_3d_whole` | polygon | 14–16 | The same buildings with the same fields, in a layer that is also named `buildings_3d`, but never cut at the edge of a tile: each tile holds the whole outline of every building that reaches into it. For a client that stands buildings on terrain, where the pieces of a cut one would come out at different heights. It has to cut or deduplicate them itself. Tiles are up to 5% larger. Not part of `detail` |
 | `coaster_tracks` | line | 14–16 | Roller coaster tracks (`roller_coaster=track`, and the older `railway=roller_coaster`), with `name`, `colour` and a numeric `layer`. A closed track comes as its ring, not a polygon. `id` is the OSM way (`way/123`), so a client can hide the tracks a 3D landmark replaces |
-| `sport_pitches` | mixed | 14–16 | Every `leisure=pitch`: its surface (`kind=surface`, with `sport` and `surface`), regulation markings for tennis, pickleball, basketball, volleyball, beach volleyball, soccer and American football fitted to the pitch (`kind=lines`), and the nets, hoops and goals on them as points (`kind` names the prop, with `direction` in degrees and `width` in metres) |
+| `sport_pitches` | mixed | 14–16 | Every `leisure=pitch`: its surface (`kind=surface`, with `sport` and `surface`), regulation markings for tennis, pickleball, basketball, volleyball, beach volleyball, soccer and American football fitted to the pitch (`kind=lines`), and the nets, hoops and goals on them as points (`kind` names the prop, with `direction` in degrees and `width` in metres). A single padel or badminton court, a handball, futsal, field hockey or ice hockey field and a table tennis table get their net, goals or table without markings |
 | `object_lines` | line, polygon or point | 16 | Lines a client stands up as objects: `barrier` fences, walls, retaining walls, hedges, guard rails, city walls, jersey, noise and cable barriers, handrails, chains, ropes, ditches and kerbs (a closed one comes as its polygon), flights of steps with a `handrail`, gates as points or lines, `power_line` and `power_minor_line`, and `catenary` over electrified track. `kind` names it, `height` is any tagged height in metres, and `line` is a power line's own `line` tag (`busbar` and `bay` are wiring inside a substation). Barriers also carry `fence_type`, `wall`, `material`, `colour` and `kerb` as mapped, `width`, `layer` and `min_height` as numbers, `metres` (the height with feet converted), `area` where the polygon is solid, and `sides` for a handrail on steps |
 | `stairs` | line or polygon | 14–16 | Outdoor flights of steps (`highway=steps`, and areas tagged `area:highway=steps`), for a client that builds them: `step_count`, `width` in metres, `incline`, `surface`, `handrail`, `handrail_left`, `handrail_right`, `ramp` (`wheelchair`, `stroller`, `bicycle` or `yes`), `conveying`, `bridge`, `layer` and `level`, each only where mapped. Steps in tunnels and indoors are left out. Not in the `detail` bundle: ask for it by name |
 | `road_surfaces` | polygon | 16 | Carriageways at their real width (from `width`, else `lanes` at a lane width per class), with kerb corners rounded where roads meet. A `highway=turning_circle` on a road's node is a round bulb, half its `diameter` across (6 to 20 m) or 11 m on a street and 8 m on a service road, its kerb flaring in from the road; a `highway=turning_loop` is the same ring round an island, the small area mapped under the node or a disc. `bridge` marks the ones above ground. `kind` is `island` on a loop's island, which a client draws over the basemap road running into it, and empty on a carriageway |
@@ -755,9 +759,16 @@ or zoom range for, so a client drawing them has nowhere else to get them:
 | `bridge_decks` | line | 14–16 | One line per bridge deck, whole in every tile it crosses: `id` (the deck, by where it lies and which way it runs), `bridge` (its `man_made=bridge` outline, its wikidata item, or where it lies), `kind` (`road`, `rail` or `path`), `layer`, `left_edge` and `right_edge` in metres from the centreline, whether each end lands on the ground (`start_grounded`, `end_grounded`), `heights` and `ground` every `step` metres along its `length`, and `piers` as distances along it, all in decimetres joined by commas, and `line`, the samples' exact positions (the first as lng,lat and each after as the step from the last, in 1e-7°), since a tile's own geometry is simplified differently at each zoom. Heights are metres above sea level as Mapterhorn gives them. `format` is 2 from rows built since decks follow their outlines (1 before); a road deck lying in a `man_made=bridge` outline then also has `left_edges` and `right_edges`, each side's edge at every sample, and `caps`, how far each side stops short of the start and end (start left, start right, end left, end right; negative where it runs on past), all in decimetres joined by commas, and other decks leave all three out. `left_edge` and `right_edge` are then the widest each side reaches |
 | `tunnel_cuts` | line | 14–16 | The cut dug down to each tunnel portal, whole in every tile it nears: `id` (the portal, by where it lies), `kind` (`road`, `rail` or `path`), and `line`, its samples' exact positions every 3 m from just before the cut opens, through the portal, into the bore (as `bridge_decks` gives them). `at` is the portal's sample and `open` the one the cut opens at, out from which the road is at grade. `floor`, `wall_left` and `wall_right` are the road's height and each retaining wall's top at every sample, in decimetres joined by commas; `left_edge` and `right_edge` are the carriageway's half-widths in metres, running in; `crown` is the headwall's top, `headroom` the bore's clear height and `base` the lowest ground beside the portal, in metres; `face` is the direction a headwall mapped across the bore runs, and `piers` the walls between carriageways' bores (from, to, in decimetres left of the centreline), where there are any. `under` marks an underpass, `cover` is the ground over the bore from the portal in (decimetres, raised to the bore's roof where the terrain dips below it), and `shared` names the cut leading the portals that stand side by side in one headwall. Heights are in the terrain's own datum, like `bridge_decks` |
 | `object_areas` | polygon or point | 14–16 | Areas and points a client plants with objects: ground-mounted solar arrays and farms (`solar`), `flowerbed`, `scrub`, planted `shrubbery` (with its `shrubbery:shape` as `shape`), and single mapped `shrub`s. Rooftop solar is left out |
+| `play_seating` | mixed | 14–16 | Playgrounds and outdoor seating, for a client that stands equipment and tables: `kind` is `playground` or `seating` for a mapped place, `venue` for a café or the like with `outdoor_seating=*`, and `equipment` for one piece, with its `playground=*` value as `item`. `place` is where a venue's tables stand (`sidewalk`, `patio`, …), `covered` is set under a roof and `direction` is a mapped bearing. `surface` is what a playground's ground is made of. Outlines come whole in every tile they touch. What is indoors or on a roof is left out. Not part of the `detail` bundle |
+| `wind_turbines` | point | 10–14 | Wind turbines (`kind=turbine`), old windmills (`windmill`) and wind pumps (`windpump`), one point each, for a client that stands models of them. `height`, `hub` (the hub's height) and `rotor` (its diameter) are in metres and `output` in kilowatts, each where it is mapped, and `axis` is `vertical` for a rotor that turns around an upright axis. What stands on a roof is left out. Not part of the `detail` bundle |
+| `street_objects` | point | 15–16 | Small things along streets that `street_furniture` leaves out, for a client that stands models of them: `kind` is `hydrant`, `post_box`, `flagpole`, `bike_share`, `bus_shelter`, `gantry` or `bleachers`. `direction` is a mapped bearing, else for post boxes and bike docks that of the nearest road within 25 m. Bus shelters are those mapped by themselves and the stops tagged `shelter=yes`, always turned to the nearest road. A sign gantry, mapped as a line over a road, is the point at its middle, `width` metres wide and facing that road's traffic. Bleachers are a point with `width` along their rows and `depth` across, facing the nearest pitch or track. `height` is in metres and `capacity` the bikes a dock holds, where mapped. Not part of the `detail` bundle |
+| `tall_structures` | point | 10–14 | What rises above its surroundings and is not mapped as a building: radio masts and towers (`kind=mast`), `chimney` and `water_tower`, one point each, for a client that stands models of them. `height` and `width` are in metres, the width that of a circle as large as the mapped outline, each where it is mapped. `construction` is `lattice`, `guyed` or `monopole` for a mast that says so. Not part of the `detail` bundle |
+| `substations` | mixed | 13–15 | Electrical substations in the open: `kind=yard` is the outline, whole in every tile it touches, with `type` (the `substation` value), `voltage` in volts (several joined by `;`) and `barrier` (`fence` or `wall`). `cabinet` is a minor distribution substation mapped as a point. `transformer`, `portal`, `switch` and `compensator` are the equipment mapped inside a yard, and `entry` is the point of its outline nearest to a service road, where one comes within 6 m. Not part of the `detail` bundle |
 | `golf_features` | mixed | 14–16 | Golf courses: tees, fairways, greens, rough, bunkers and driving ranges as polygons, each hole's line from tee to green, and pins as points. `kind` is the `golf` value (`heavy_rough` is `rough`). A numbered hole also comes as a point at its tee (`kind=hole`, with `ref` and `par`), for labelling it once. Disc golf holes come the same way, and its baskets as `kind=basket`. Cart paths and water hazards are left to the basemap, which draws them as paths and water |
 | `ski_features` | mixed | 13–16 | Ski areas: `landuse=winter_sports` outlines (`kind=ski_area`), lift pylons (`pylon`), and pistes: `piste` lines, `piste_area` polygons where the way says `area=yes` or is a multipolygon, `route` for a `route=piste` relation whose ways carry no piste tags (so it alone draws the trail) and `route_name` for one whose ways do (for its name). A closed piste way without `area=yes` comes as its polygon with `kind=piste`, for the client to stroke. Pistes carry `piste` (the first `piste:type`), `difficulty`, `grooming` (`classic+skating` where both), `name` (`piste:name`, else `name`) and `scheme`, the signage convention where the piste lies: `na` (North America, Oceania, China, Korea, Mongolia), `jp` or `eu` (everywhere else, South America included). The lifts themselves are the basemap's `class=aerialway` |
-| `sport_tracks` | mixed | 14–16 | Running tracks (`leisure=track` for running, athletics or no sport). `kind` is `oval` for a closed track mapped with its infield inside, served as its outline wound so that a positive line offset lies inside it; `surface` for a track polygon that is the track itself; and `line` for a lane, straight or runway. `lanes` is the tag where it is a plain count, and `scale` how many times longer a metre is on screen there than at 36°N |
+| `sport_tracks` | mixed | 14–16 | Running tracks (`leisure=track` for running, athletics or no sport). `kind` is `oval` for a closed track mapped with its infield inside, served as its outline wound so that a positive line offset lies inside it; `surface` for a track polygon that is the track itself; and `line` for a lane, straight or runway. `lanes` is the tag where it is a plain count, and `scale` how many times longer a metre is on screen there than at 36°N. Other sports use `course` (centreline) or `course_area` (surface with any infield holes). Mountain bike trails use `mtb` with raw `mtb_scale` and `imba` grades kept separate. Mapped skatepark obstacles use `skate_feature` and `obstacle`. Optional fields include `name`, `sport`, `surface`, `width` in metres and `oneway` (1 along the line or −1 against it). Rebuild the stored layer once after upgrading |
+| `airfields` | mixed | 14–16 | The ground of airports. Areas: `runway`, `taxiway`, `apron`, `helipad` and `stopway`. Lines: `runway` (the whole strip between its thresholds, with both ends in `a_lon`/`a_lat`/`b_lon`/`b_lat`, the numbers painted there in `a_ref`/`b_ref`, and `length`), `taxiway`, `taxilane`, `stopway`, `displaced` (before a displaced threshold, running toward it), `stand`, and `hold`, a holding position painted across a taxiway with the runway on its left (`hold` is `runway`, `ils` or `intermediate`). `surface` is the tag and `width` metres, each only where known |
+| `raceways` | mixed | 14–16 | Racing circuits (`highway=raceway`, not in tunnels). `kind` is `line` for a course, along its middle and the way it is driven, a closed lap included, `area` for tarmac mapped as a surface, and `tyres` for a wall of tyres (`barrier=tyres`). `sport` is the first value of the tag, or `karting` where that is another one and the name says kart, `surface` the tag. `width` in metres is the tag, else the usual one for the sport; a kart track is 5 to 8 m by its length, and narrower where stretches lie side by side. `bridge` and `layer` say which stretch passes over which. `pit=true` identifies dedicated pit lanes, entries and exits. A mapped start/finish point has `kind=start_finish`. Rebuild the stored layer once after upgrading. The basemap's `transportation` has the same lines as `class=raceway`, so draw one or the other |
 | `woods` | polygon | 14–16 | Woods and forests tagged with `leaf_type` (or the legacy `wood=*`) or a genus, carrying a normalised `leaf_type` and `genus`. Stored as each polygon's bounding envelope to keep tiles small; the feature id is the basemap landcover feature's own (OSM id × 10, plus 2 for a way and 3 for a relation), so a client looks up what a basemap wood holds by id |
 
 #### Asking for them as one tile
@@ -775,7 +786,7 @@ curl "https://api.barrelman.dev/tiles/buildings_3d,parking_areas/14/4825/6156" -
 ```
 
 `detail` is `buildings_3d`, `parking_areas`, `bicycle_ways`, `street_trees`,
-`tree_rows`, `coaster_tracks`, `sport_pitches`, `object_lines`, `object_areas`, `golf_features`, `ski_features`, `sport_tracks`, the three road layers, `bridge_decks` and `woods` — every overlay a client reads at z≤16. `tunnel_cuts` stays out: a few kilobytes for 2 km of street, it is asked for on its own at z14 and over-zoomed, so a view's cuts arrive well ahead of its detail tiles. The response is one tile
+`tree_rows`, `coaster_tracks`, `sport_pitches`, `object_lines`, `object_areas`, `golf_features`, `ski_features`, `sport_tracks`, `airfields`, `raceways`, the three road layers, `bridge_decks` and `woods` — every overlay a client reads at z≤16. `tunnel_cuts` stays out: a few kilobytes for 2 km of street, it is asked for on its own at z14 and over-zoomed, so a view's cuts arrive well ahead of its detail tiles. The response is one tile
 carrying each source as its own layer, named exactly as it is above, so a style
 that already draws them needs only its `source` changed.
 
@@ -816,8 +827,34 @@ very large tile for something invisible at that scale.
 text with the OSM tag's meaning. A mapped `direction` is kept. Otherwise benches,
 picnic tables, bike racks and drinking water face the nearest road or path
 within 14 m, and street lamps and billboards face the nearest carriageway within
-25 m and 60 m. An object standing on its way turns side-on to it. Objects with no
-way in reach, and bins and bollards, have an empty `direction`.
+25 m and 60 m. An object standing on its way turns side-on to it.
+
+Where OpenStreetMap says more of an object, so does `street_furniture`. A field
+with nothing to add is absent.
+
+| Field | Values |
+|---|---|
+| `material` | `wood`, `metal`, `stone`, `concrete`, `plastic` or `brick`; others are left out. Fountains have it as mapped |
+| `colour` | `#rrggbb`, from hex or a common name |
+| `form` | Bollards: `removable`, `rising`, `foldable`, `flexible`, `block`. Bike racks: `stands`, `wide_stands`, `wave`, `rack`, `wall_loops`, `ground_slots`, `bollard`, `anchors`, `two_tier`, `handlebar_holder`. Lamps: `straight`, `bent` (over the road, arms too), `high`, `wall`, `suspended`, `ceiling`, `ground` |
+| `backrest` | `true` or `false`, benches |
+| `armrest`, `covered` | `true` only |
+| `seats` | Places on a bench |
+| `lights` | Lamps on one mast, from two up |
+| `capacity` | Bikes that fit, for racks, lockers and sheds |
+| `room` | Metres from the middle of a rack, locker or shed to a wall, fence or building beside it, where one is within 7 m |
+| `height` | Metres, lamps, bollards and fountains |
+
+Bike lockers and sheds have a `kind` of their own, `bicycle_lockers` and
+`bicycle_shed`.
+
+`street_objects` has `colour` too, and `cap`, the colour of a hydrant's top.
+
+A bench looks at what is right beside it first: it turns its back to a building
+within 3 m, a wall or fence within 2 m, or grass, a garden or shrubs within 1.5 m,
+and faces water within 5 m or a playground within 3 m. A bench mapped as a line or
+an area is one point at its middle, facing across its length. Objects with nothing
+in reach, and bins and bollards, have an empty `direction`.
 
 The road layers are tables built by the "Build Road Markings" console task
 (`import/build-road-markings.ts`), which works out every road's lanes from
@@ -911,7 +948,9 @@ stand every 30 m where a deck is 4 m up, in one row under twin carriageways.
 Where a road climbing from the ground cannot clear a lesser road it crosses
 within that grade, the lesser road dips under it. An end meeting only ways on
 an `embankment` starts as high as it must, since the bare-earth terrain leaves
-the fill out.
+the fill out. Where the terrain has lost the ground at an end with the bridge,
+down to the river or a shelf of its bank, the end lands on the street past the
+bank, if the deck's other end or a deck beside it stands about as high.
 
 A bridge's own height sets its deck where OSM records it. The most exact is
 `ele` on the nodes of the bridge's highway or railway ways: the roadway's
@@ -940,6 +979,13 @@ crest (an `ele` mapped as the ground's changes little). Towers and anchorages ma
 them, cambered 1 % of the span down to each tower, on no piers. `layer` is not
 a height. Where OSM has none of this, `config/bridge-elevations.json` may give
 a deck height by the bridge's Wikidata item; adding the tag to OSM is better.
+In the US, a bridge over navigable water that OSM gives no height takes the
+clearance the National Bridge Inventory records for it, over the water nearest
+the record's point (`config/bridge-clearances/`; see its README).
+Failing all of these, a road deck leaves room for ships, up to 20 m by the width
+of the water, only where ships pass beneath it: a waterway tagged `ship=yes` or
+`designated`, a `waterway=fairway`, or a channel or route among the seamarks
+(`seamark:type=fairway` and the like). A `maxheight` on the outline rules it out.
 A change to these tags reaches the decks on the next Build Bridge Decks, or
 through replication as below.
 
@@ -947,10 +993,12 @@ Heights surveyed for a landmark come before all of these. Barrelman's own
 landmark dataset sends, with a bridge's model, the line of each roadway, path
 and track on it and its height about every 20 m, read from lidar, which is what
 the model is built round. "Import 3D landmarks" keeps them in `landmark_roadways`,
-and a deck on one is pinned to it every 20 m instead of to its `ele` nodes. A
+and a deck on one is pinned to it every 20 m instead of to its `ele` nodes. An
+`ele` node past the survey still holds, unless the survey beside it rules it
+out: more than 0.5 m away, and farther than 10 % reaches from there. A
 way is found by its OSM id, or, once OSM has renumbered it, by lying along the
-profile. Within 12 m of an end on the ground nothing is pinned, so the deck
-still meets the terrain there. An import that adds, changes or withdraws a
+profile. Within 12 m of an end on the ground the survey pins nothing, so the
+deck still meets the terrain there, or an `ele` tagged at the end. An import that adds, changes or withdraws a
 profile queues the decks near it, and Update Bridge Decks rebuilds them. A
 dataset release imported before Barrelman read these is not read again until
 the next one: run "Import 3D landmarks (full)" once after upgrading.
@@ -1016,8 +1064,10 @@ so the API, the build and SQL always agree which cell a deck is in. A rebuild
 never takes over a deck id another cell holds: it rebuilds the holding cell, or the part of
 it an earlier build recorded, in the same transaction (see
 [Troubleshooting](/self-hosting/troubleshooting#data) if that does not settle
-it). It takes up to `BRIDGE_DECKS_MAX_CELLS` cells a run and leaves the rest
-queued, and drops entries outside the recorded cells. Replication queues
+it). It takes up to `BRIDGE_DECKS_MAX_CELLS` cells a run, the newest changes
+first, and leaves the rest queued, so a changed bridge shows after the next
+update even behind a long backlog. Older entries whose cells a run rebuilds
+anyway are cleared with it. Entries outside the recorded cells are dropped. Replication queues
 nothing until Build Bridge Decks has recorded a cell. Without `bridge_decks` and
 `bridge_deck_cells` the update does nothing. With `BRIDGE_DECKS_DEM_TILES=off`,
 replication still queues, because it runs in `barrelman-db`, which never reads
@@ -1128,7 +1178,9 @@ They are stored in one of two ways.
 
 **Stored layers** are plain tables: `buildings_3d`, `street_trees`,
 `parking_areas`, `object_lines`, `stairs`, `object_areas`, `tree_rows`, `woods`,
-`golf_features`, `ski_features`, `sport_tracks` and `coaster_tracks`. Each has a
+`golf_features`, `ski_features`, `sport_tracks`, `coaster_tracks`,
+`play_seating`, `wind_turbines`, `street_objects`,
+`tall_structures`, `substations`, `airfields`, `raceways` and `street_furniture`. Each has a
 `<layer>_live` view that defines its rows, which nothing reads per tile. A
 refresh builds a new table from that view with its rows in spatial order,
 indexes it, and renames it over the one being served, so the layer is readable
@@ -1164,7 +1216,7 @@ longer. City tiles take about a quarter longer than from a rebuilt layer. The
 fields are as old as the run, like the rest of a layer that OSM Update is told to
 skip, and the next full refresh builds them in and drops the small table.
 
-**Materialized views** are the rest: `street_furniture`, `sport_pitches`,
+**Materialized views** are the rest: `sport_pitches`,
 `fixtures`, `campus_labels`, `aboriginal_lands` and `indoor_features`. These
 come into existence empty.
 
