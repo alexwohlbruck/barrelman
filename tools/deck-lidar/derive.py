@@ -479,13 +479,35 @@ def open_first(source, ends):
             yield d
 
 
+def best(records):
+    """The first survey that yields a line, or the refusal that saw most of the deck."""
+    records = list(records)
+    good = next((r for r in records if "reason" not in r), None)
+    return good or max(records, key=lambda r: r.get("seen", 0))
+
+
+def disagreement(first, other):
+    """Median height difference of two readings of one deck, where neither was refused."""
+    if "reason" in first or "reason" in other:
+        return None
+    gaps = [b[2] - a[2] for a, b in zip(first["line"], other["line"])]
+    return float(np.median(gaps))
+
+
+# Decks two surveys must both show before one is trusted beside the other, and
+# the most their median difference may be, in metres: feet or another datum
+# are far more. A bridge rebuilt between two flights shows in few of them.
+SHARED, AGREE = 5, 0.5
+
+
 def run(args):
     root = args.work
     tiles = Tiles(root / "tiles", args.cache_mib * 1024**2)
+    surveys = args.survey.split(",")
 
-    def reader(xy, scale, step):
-        return read_points(
-            lambda path: tiles.get(args.survey + "/" + path), xy, scale, step
+    def reader(survey):
+        return lambda xy, scale, step: read_points(
+            lambda path: tiles.get(survey + "/" + path), xy, scale, step
         )
 
     # Resume per input row, survey and algorithm revision. Re-emit only
@@ -501,23 +523,35 @@ def run(args):
         )
         version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
         ends = collections.defaultdict(list)
-        for i, d in enumerate(open_first(source, ends), 1):
-            row = json.dumps(d, separators=(",", ":"))
-            key = hashlib.sha256((version + args.survey + row).encode()).hexdigest()
+        shared = {survey: [] for survey in surveys[1:]}
+
+        def measure(d, row, survey):
+            key = hashlib.sha256((version + survey + row).encode()).hexdigest()
             hit = db.execute(
                 "select result from results where key=?", (key,)
             ).fetchone()
             if hit:
-                result = hit[0]
-            else:
-                result = json.dumps(
-                    derive(d, args.survey, reader),
-                    separators=(",", ":"),
-                    allow_nan=False,
-                )
-                db.execute("insert into results values (?,?)", (key, result))
-                db.commit()
-            record = json.loads(result)
+                return json.loads(hit[0])
+            record = derive(d, survey, reader(survey))
+            result = json.dumps(record, separators=(",", ":"), allow_nan=False)
+            db.execute("insert into results values (?,?)", (key, result))
+            db.commit()
+            return json.loads(result)
+
+        for i, d in enumerate(open_first(source, ends), 1):
+            row = json.dumps(d, separators=(",", ":"))
+            records = []
+            for survey in surveys:
+                read = any("reason" not in r for r in records)
+                # Past the first reading only to compare the surveys.
+                if read and (d.get("covered") or len(shared[survey]) >= SHARED):
+                    continue
+                records.append(measure(d, row, survey))
+                if read:
+                    gap = disagreement(best(records[:-1]), records[-1])
+                    if gap is not None:
+                        shared[survey].append(gap)
+            record = best(records)
             if (
                 record.get("kind") == "road"
                 and not d.get("covered")
@@ -526,9 +560,22 @@ def run(args):
                 for end in (0, -1):
                     x, y, z = record["line"][end]
                     ends[x, y].append((d["id"], z))
-            print(result, file=bad if "reason" in record else good)
+            print(
+                json.dumps(record, separators=(",", ":"), allow_nan=False),
+                file=bad if "reason" in record else good,
+            )
             if i % 25 == 0:
                 print(i, "decks,", tiles.downloaded, "bytes fetched", flush=True)
+    for survey, gaps in shared.items():
+        if len(gaps) < SHARED:
+            raise ValueError(
+                f"{survey} shares only {len(gaps)} decks with the surveys before it: add decks both cover"
+            )
+        if abs(np.median(gaps)) > AGREE:
+            raise ValueError(
+                f"{survey} stands {np.median(gaps):.2f} m off the surveys before it"
+            )
+        print(survey, f"agrees to {np.median(gaps):.2f} m on {len(gaps)} decks")
     for name in ("rejected", "profiles"):
         (root / f"{name}.tmp").replace(root / f"{name}.jsonl")
     print("Downloaded", tiles.downloaded, "bytes")
@@ -537,10 +584,15 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
-    parser.add_argument("survey", help="USGS EPT project in NAVD88 metres")
+    parser.add_argument(
+        "survey",
+        help="USGS EPT projects in NAVD88 metres, comma separated, the preferred first",
+    )
     parser.add_argument("work", type=Path)
     parser.add_argument("--cache-mib", type=int, default=2048)
     args = parser.parse_args()
-    if args.cache_mib < 1 or not re.fullmatch(r"[A-Za-z0-9_-]+", args.survey):
+    if args.cache_mib < 1 or not re.fullmatch(
+        r"[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*", args.survey
+    ):
         parser.error("invalid survey or cache size")
     run(args)

@@ -100,6 +100,38 @@ class Reader(unittest.TestCase):
             self.assertEqual((work / "profiles.jsonl").read_text(), "")
             self.assertEqual(measure.call_count, 4)
 
+    @patch("derive.derive")
+    def test_a_deck_past_the_edge_of_one_survey_is_read_from_the_next(self, measure):
+        def scan(d, survey, reader):
+            if survey == "east" and d["id"] == "far":
+                return {"id": "far", "reason": "too few returns", "seen": 0}
+            z = 8 if survey == "east" else 8.1 + self.off
+            return {
+                "id": d["id"],
+                "kind": "road",
+                "line": [[0, 0, z], [1, 0, z]],
+                "survey": survey,
+            }
+
+        measure.side_effect = scan
+        for self.off, agrees in ((0, True), (17, False)):
+            with tempfile.TemporaryDirectory() as root:
+                work = Path(root)
+                args = SimpleNamespace(
+                    input=work / "export", work=work, survey="east,west", cache_mib=1
+                )
+                decks = [{"id": f"d{i}"} for i in range(8)] + [{"id": "far"}]
+                args.input.write_text("\n".join(json.dumps(d) for d in decks))
+                if not agrees:
+                    with self.assertRaisesRegex(ValueError, "west stands 17.10 m off"):
+                        run(args)
+                    self.assertFalse((work / "profiles.jsonl").exists())
+                    continue
+                run(args)
+                rows = [json.loads(r) for r in (work / "profiles.jsonl").read_text().splitlines()]
+                self.assertEqual({r["id"]: r["survey"] for r in rows}["far"], "west")
+                self.assertEqual([r["survey"] for r in rows[:8]], ["east"] * 8)
+
     @patch("derive.read_points")
     def test_resume_rechecks_cover_when_an_open_neighbour_disappears(self, points):
         def scan(get, xy, scale, step):
