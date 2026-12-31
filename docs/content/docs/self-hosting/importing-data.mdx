@@ -921,7 +921,7 @@ A detail tile asked with `?decks=1` at zoom 14–16 carries the decks drawn over
 API and ops must share `BRIDGE_MESH_DIR`. Existing rows have no mesh until rebuilt. Deploy the schema/API before rebuilding and switching clients; older profile-based clients remain compatible. Rebuild bridges after rebuilding road markings. Failed database transactions may leave unreferenced immutable files, which are safe to retain; do not remove files referenced by active clients during rollout.
 
 `bridge_decks` is a table built by the "Build Bridge Decks" console task
-(`import/generate-bridge-decks.ts`), entirely by rule from OSM and the terrain,
+(`import/generate-bridge-decks.ts`), from OSM, terrain and optional surveys,
 so it can be rebuilt whenever the map changes. It joins bridge ways that share
 an end into one line per roadway (only ways of one kind and `layer`, so stacked
 decks stay apart, but for two meeting alone where one has no `layer`, as a
@@ -1024,6 +1024,14 @@ their old heights until rebuilt, since replication queues a deck only when its
 OSM data changes: after upgrading, run "Queue Bridge Decks Tagged ele"
 (`import/queue-bridge-decks-ele.sql`), which queues every deck in the US that
 an `ele` sets, and Update Bridge Decks rebuilds them.
+
+#### Deriving deck heights
+
+For a US area with existing decks, run the [offline reader and rollout guide](https://github.com/alexwohlbruck/barrelman/tree/dev/tools/deck-lidar) against USGS 3DEP point clouds in NAVD88 metres. It exports a line per accepted deck and lists skipped readings separately. Keep the raw tile cache and progress database on the worker. Only copy the generated `profiles.jsonl` to ops.
+
+Point `BRIDGE_DECKS_LIDAR` at that file inside ops, then rebuild the affected areas. Build Bridge Decks and Update Bridge Decks read the file once per process. They match the exact deck geometry, layer and OSM ways, recheck coverage and bridge dates, and keep landmark model surveys first. Doubtful readings keep their usual heights. A covered road needs a separate lower trace that continues a measured open road. At a shared end the measured side can ease into a neighbour to prevent a step. At a tunnel mouth the deck beyond an unbranched tunnel can distinguish two measured levels. Neither the tile format nor route queries change. Unset the variable and rebuild to return to ordinary generation.
+
+#### Landmark meshes and rebuilds
 
 A landmark whose `replaces` lists a bridge's `man_made=bridge` outline draws
 that bridge's structure within its reach, so the road decks there are baked

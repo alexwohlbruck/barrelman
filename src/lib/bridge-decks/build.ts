@@ -7,6 +7,7 @@
  * and can be repeated whenever the map changes. Where OSM gives a deck's
  * height outright, on its nodes' `ele`, the deck is pinned to it.
  */
+import { pinLidar, type Lidar } from './lidar'
 import { APPROACH_REACH, approachHeights, betweenDecks, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
 import {
   absorbPaths,
@@ -103,6 +104,7 @@ export type Ground = { load(points: Point[]): Promise<void>; at(p: Point): numbe
 export type Crossed = { id?: number; kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean }
 
 export type DeckInput = {
+  lidar?: Lidar
   ways: Way[]
   /** Way ends (by `${x},${y}`) that meet a road or railway on the ground. */
   onGround: Set<string>
@@ -2070,6 +2072,13 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
   holdGores(solved)
   // Held beside the road it leaves, a ramp may bend sharply again to where a survey has it.
   for (const [s, before] of moved ?? []) s.z = unbent(s.z, s.d, before)
+  const placed = solved.map(s => {
+    const midpoint = s.chain.points[Math.floor(s.chain.points.length / 2)]
+    const heading = bearing(s.chain.points)
+    return { midpoint, heading, place: `${placeKey(midpoint, heading, 4)}/${s.chain.layer}` }
+  })
+  const ids = numbered(placed.map(p => p.place), placed.map(p => p.midpoint), solved.map(s => s.chain.ways))
+  if (input.lidar) pinLidar(solved, ids, input.lidar)
   const rows = piers(solved, input)
   // After the piers, which keep off what lies under a deck's carriageway, not under its gore.
   paveGores(solved)
@@ -2080,12 +2089,6 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
 
   const approaches = await approachesOf(solved, input, ground)
   const wiki = (s: Solved) => s.chain.ways.map(w => input.wikidata.get(w)).find(Boolean)
-  const placed = solved.map(s => {
-    const midpoint = s.chain.points[Math.floor(s.chain.points.length / 2)]
-    const heading = bearing(s.chain.points)
-    return { midpoint, heading, place: `${placeKey(midpoint, heading, 4)}/${s.chain.layer}` }
-  })
-  const ids = numbered(placed.map(p => p.place), placed.map(p => p.midpoint), solved.map(s => s.chain.ways))
   return solved.map((s, k) => {
     const { midpoint, heading } = placed[k]
     const round = (v: number) => Math.round(v * 100) / 100

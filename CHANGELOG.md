@@ -58,6 +58,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* **Optional lidar heights for bridges.** Build Bridge Decks and Update Bridge Decks can use measured profiles derived offline from USGS point clouds. Set `BRIDGE_DECKS_LIDAR` in ops to load them. Existing tiles and route clients use the same formats.
+
 * **How many bikes a rack holds.** `street_furniture` tiles give `capacity` for bike parking, and `form` also says `stands` and `wide_stands`. Bike lockers and sheds, left out so far, are served as the new `kind`s `bicycle_lockers` and `bicycle_shed`, so nothing changes for a client that draws a rack for `bicycle_parking`. `room` is how far a row of them may reach before a wall, and racks on a wall have their back to it. The layer is built anew once.
 
 ## [0.10.102] - 2026-12-27
