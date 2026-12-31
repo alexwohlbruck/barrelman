@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* Offline street and corridor downloads retry interrupted bridge and tunnel height lookups on the next request. The cached graph keeps completed profiles and leaves structures with no known height unprofiled.
+
 ### Added
 
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.

@@ -42,7 +42,7 @@ export type Box = [west: number, south: number, east: number, north: number]
 export interface RouteStructureSource {
   tags(ids: number[]): Promise<Map<number, StructureTags>>
   /** The decks of any of `ways` near any of `boxes`. */
-  decks(ways: number[], boxes: Box[]): Promise<Carrier[]>
+  decks(ways: number[], boxes: Box[], onIncomplete?: () => void): Promise<Carrier[]>
   tunnels(tile: [x: number, y: number]): Promise<Carrier[]>
 }
 
@@ -114,7 +114,7 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
       return found
     },
 
-    async decks(ways, boxes) {
+    async decks(ways, boxes, onIncomplete) {
       const found = new Map<string, Carrier>()
       const missing: number[] = []
       for (const way of ways) {
@@ -144,6 +144,7 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
           SELECT decks.*, (SELECT to_json(array_agg(DISTINCT way::text)) FROM known) AS known
           FROM (SELECT 1) AS always LEFT JOIN decks ON true
         `, BUDGET_MS)
+        if (!rows.length) onIncomplete?.()
         const read = rows.filter(row => row.id !== null).map(deckCarrier).filter((c): c is Carrier => c !== null)
         for (const deck of read) found.set(deck.id!, deck)
         for (const way of rows[0]?.known ?? []) decksOf.set(Number(way), read.filter(c => c.ways.includes(Number(way))))

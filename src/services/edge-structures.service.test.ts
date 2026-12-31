@@ -74,3 +74,22 @@ test('slow decks and tunnels share a deadline and keep their mapped extents with
   const failed = async () => { throw new Error('height store unavailable') }
   expect(await edgeStructures(edges, { ...source, decks: failed, tunnels: failed })).toEqual(expected)
 }, 1000)
+
+test('an interrupted deck batch also leaves unstarted batches eligible for retry', async () => {
+  const edges = Array.from({ length: 201 }, (_, edge) => ({
+    edge, way: edge + 1, tags: { bridge: 'yes' }, coords: [at(0), at(100)],
+  }))
+  let reads = 0
+  const source = {
+    tags: async () => new Map(), tunnels: async () => [],
+    decks: () => { reads++; return new Promise<never>(() => {}) },
+  }
+  for (const budget of [0, 50, 50]) {
+    const interrupted = new Set<number>()
+    const result = await edgeStructures(edges, source, budget, e => interrupted.add(e.edge))
+    expect(interrupted.size).toBe(201)
+    expect(result).toHaveLength(201)
+    expect(result.every(s => !s.profile)).toBe(true)
+  }
+  expect(reads).toBe(1)
+}, 1000)
