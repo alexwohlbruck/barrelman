@@ -17,6 +17,8 @@ const WAY_KEYS = new Set([
   'placement', 'psv', 'public_transport', 'railway', 'ramp', 'ref', 'sac_scale', 'segregated', 'service', 'shoulder',
   'sidewalk', 'smoothness', 'step_count', 'surface', 'surface:colour', 'tracktype', 'traffic_calming', 'tunnel',
   'turn', 'usage', 'verge', 'width',
+  // Whose outline a ring of a relation is (rings.ts).
+  'relation', 'ring', 'ring:of',
 ])
 
 const WAY_PREFIXES = [
@@ -32,6 +34,8 @@ const NODE_KEYS = new Set([
 ])
 
 const NODE_PREFIXES = ['crossing:', 'kerb:', 'railway:', 'traffic_calming:', 'traffic_signals:']
+
+const DISPOSAL_KEYS = new Set([...NODE_KEYS, 'amenity'])
 
 /** A node with only these says nothing by itself. */
 const NODE_QUALIFIERS = new Set(['bus', 'direction', 'ref'])
@@ -57,7 +61,9 @@ const PLATFORM_KEYS = new Set([
   ...WAY_KEYS, 'light_rail', 'network', 'shelter', 'subway', 'tactile_paving', 'train', 'tram', 'wheelchair',
 ])
 
-const isPlatform = (tags: RawTags) => tags?.railway === 'platform' || tags?.public_transport === 'platform'
+/** Also the outline of one that is a relation (rings.ts). */
+const isPlatform = (tags: RawTags) =>
+  tags?.railway === 'platform' || tags?.public_transport === 'platform' || tags?.['ring:of'] === 'platform'
 
 function wayKeys(tags: RawTags): ReadonlySet<string> {
   if (isPaintedArea(tags)) return PAINTED_KEYS
@@ -69,6 +75,6 @@ export const roadWayTags = (tags: RawTags) => kept(tags, wayKeys(tags), WAY_PREF
 
 /** The tags of a node that mark something on a road (signals, crossings, signs, kerbs), sorted by key. */
 export function roadNodeTags(tags: RawTags): [string, string][] {
-  const out = kept(tags, NODE_KEYS, NODE_PREFIXES)
+  const out = kept(tags, tags?.amenity === 'waste_disposal' ? DISPOSAL_KEYS : NODE_KEYS, NODE_PREFIXES)
   return out.every(([key]) => NODE_QUALIFIERS.has(key)) ? [] : out
 }

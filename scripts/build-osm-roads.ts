@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { cellAt, cellKey, ROAD_FILE_ZOOM, RoadFile, RoadFileWriter } from '../src/lib/osm-roads/file'
 import { encodeRoadTile, Writer, type RoadNode, type RoadWay, type TagList } from '../src/lib/osm-roads/format'
+import { RING_FILTERS, relationRings, ringOf, type AreaRelation } from '../src/lib/osm-roads/rings'
 import { isArea, ROAD_FILTERS, roadReach, touches, type Box } from '../src/lib/osm-roads/select'
 import { roadNodeTags, roadWayTags } from '../src/lib/osm-roads/tags'
 
@@ -270,15 +271,43 @@ async function osmDate(pbf: string): Promise<string | null> {
   return null
 }
 
+/** The lots and platforms of an extract that are mapped as relations. */
+async function readRelations(pbf: string): Promise<AreaRelation[]> {
+  const run = Bun.spawn(
+    ['osmium', 'tags-filter', '--no-progress', '-R', '-f', 'opl,add_metadata=false', '-o', '-', pbf, ...RING_FILTERS],
+    { stdout: 'pipe', stderr: 'inherit' },
+  )
+  const out: AreaRelation[] = []
+  for await (const batch of lines(run.stdout)) {
+    for (const line of batch) {
+      if (line[0] !== 'r') continue
+      const fields = line.split(' ')
+      const field = (name: string) => fields.find((text) => text[0] === name)?.slice(1) ?? ''
+      const tags = parseTags(field('T'))
+      if (!ringOf(tags)) continue
+      const members = field('M').split(',').filter((member) => member[0] === 'w').map((member) => {
+        const at = member.indexOf('@')
+        return { way: Number(member.slice(1, at)), inner: member.slice(at + 1) === 'inner' }
+      })
+      out.push({ id: Number(fields[0].slice(1)), tags, members })
+    }
+  }
+  if ((await run.exited) !== 0) throw new Error(`osmium tags-filter failed (${run.signalCode ?? run.exitCode})`)
+  return out
+}
+
 /** Sorts the roads of one extract into buckets. */
 async function readRoads(pbf: string, index: string, buckets: Buckets, sets: TagSets): Promise<number> {
   // A store on disk belongs to one extract: what the one before left in it loses positions.
-  const store = index.indexOf(',')
-  if (store > 0) rmSync(index.slice(store + 1), { force: true })
+  const comma = index.indexOf(',')
+  if (comma > 0) rmSync(index.slice(comma + 1), { force: true })
+  const relations = await readRelations(pbf)
+  // Their ways, most of which are no road by themselves, until all are read.
+  const parts = new Map<number, Record_ | null>(relations.flatMap(({ members }) => members.map(({ way }) => [way, null])))
   const filter = Bun.spawn(
     [
       'osmium', 'tags-filter', '--no-progress', '-f', 'pbf,pbf_compression=none', '-o', '-', pbf,
-      ...ROAD_FILTERS,
+      'n/amenity=waste_disposal', ...ROAD_FILTERS, ...RING_FILTERS,
     ],
     { stdout: 'pipe', stderr: 'inherit' },
   )
@@ -292,6 +321,15 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
 
   const tagged = new TaggedNodes()
   let [ways, missing] = [0, 0]
+  const store = (way: Record_) => {
+    const packed = pack(way)
+    const { x0, y0, x1, y1 } = span(way.lng, way.lat)
+    for (let x = Math.floor(x0 / PER_BUCKET); x <= Math.floor(x1 / PER_BUCKET); x++) {
+      for (let y = Math.floor(y0 / PER_BUCKET); y <= Math.floor(y1 / PER_BUCKET); y++) {
+        buckets.add(x * 2 ** BUCKET_ZOOM + y, packed)
+      }
+    }
+  }
   for await (const batch of lines(locate.stdout)) {
     for (const line of batch) {
       const fields = line.split(' ')
@@ -299,7 +337,15 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
       const tags = parseTags(fields.find((field) => field[0] === 'T')?.slice(1) ?? '')
       if (line[0] === 'n') {
         const kept = roadNodeTags(tags)
-        if (kept.length) tagged.add(id, sets.add(kept))
+        if (!kept.length) continue
+        const mark = sets.add(kept)
+        tagged.add(id, mark)
+        if (tags.amenity === 'waste_disposal') {
+          const x = fields.find((field) => field.startsWith('x'))?.slice(1)
+          const y = fields.find((field) => field.startsWith('y'))?.slice(1)
+          // One reference identifies a standalone node in the temporary buckets.
+          if (x && y) store({ id, area: false, refs: [id], lng: [e7(x)], lat: [e7(y)], marks: [mark], tags: [] })
+        }
       } else if (line[0] === 'w') {
         const list = fields.find((field) => field[0] === 'N')?.slice(1)
         if (!list) continue
@@ -318,17 +364,10 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
           way.lat.push(e7(point.slice(y + 1)))
           way.marks.push(tagged.find(ref))
         }
+        if (parts.has(id) && way.refs.length === points.length) parts.set(id, way)
         const closed = points.length > 2 && way.refs.length > 2 && way.refs[0] === way.refs.at(-1)
         if (way.refs.length < 2 || !roadReach(tags, closed)) continue
-        way.area = isArea(tags, closed)
-        way.tags = roadWayTags(tags)
-        const packed = pack(way)
-        const { x0, y0, x1, y1 } = span(way.lng, way.lat)
-        for (let x = Math.floor(x0 / PER_BUCKET); x <= Math.floor(x1 / PER_BUCKET); x++) {
-          for (let y = Math.floor(y0 / PER_BUCKET); y <= Math.floor(y1 / PER_BUCKET); y++) {
-            buckets.add(x * 2 ** BUCKET_ZOOM + y, packed)
-          }
-        }
+        store({ ...way, area: isArea(tags, closed), tags: roadWayTags(tags) })
         if (++ways % 5_000_000 === 0) log(`${ways} roads read`)
       }
     }
@@ -337,8 +376,26 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
   for (const [name, run] of [['add-locations-to-ways', locate], ['tags-filter', filter]] as const) {
     if ((await run.exited) !== 0) throw new Error(`osmium ${name} failed (${run.signalCode ?? run.exitCode})`)
   }
+  let [whole, rings] = [0, 0]
+  for (const relation of relations) {
+    const found = relationRings(relation, (way) => parts.get(way)?.refs)
+    if (found.length) whole++
+    const places = new Map<number, [lng: number, lat: number, mark: number]>()
+    if (found.length) {
+      for (const { way } of relation.members) {
+        const { refs, lng, lat, marks } = parts.get(way)!
+        refs.forEach((ref, i) => places.set(ref, [lng[i], lat[i], marks[i]]))
+      }
+    }
+    for (const { id, nodes, tags } of found) {
+      const at = nodes.map((node) => places.get(node)!)
+      store({ id, area: true, refs: nodes, lng: at.map((p) => p[0]), lat: at.map((p) => p[1]), marks: at.map((p) => p[2]), tags })
+      rings++
+    }
+  }
+  log(`${pbf}: ${rings} outlines of ${whole} lots and platforms mapped as relations, ${relations.length - whole} left out as incomplete`)
   log(`${pbf}: ${ways} roads, ${tagged.count} marked nodes, ${missing} positions missing`)
-  return ways
+  return ways + rings
 }
 
 async function main() {
@@ -398,8 +455,10 @@ function* cutBucket(bucket: number, buckets: Buckets, sets: TagSets): Generator<
   const seen = new Set<number>()
   for (const bytes of buckets.records(bucket)) {
     const way = unpack(bytes)
-    if (seen.has(way.id)) continue
-    seen.add(way.id)
+    // OSM nodes and ways have independent id spaces.
+    const keyId = way.refs.length === 1 ? -way.id : way.id
+    if (seen.has(keyId)) continue
+    seen.add(keyId)
     const { x0, y0, x1, y1 } = span(way.lng, way.lat)
     const one = x0 === x1 && y0 === y1
     for (let x = x0; x <= x1; x++) {
@@ -414,13 +473,14 @@ function* cutBucket(bucket: number, buckets: Buckets, sets: TagSets): Generator<
   }
   for (const [key, records] of cells) {
     const nodes = new Map<number, RoadNode>()
-    const ways: RoadWay[] = records.map((bytes) => {
+    const ways: RoadWay[] = []
+    for (const bytes of records) {
       const way = unpack(bytes)
       way.refs.forEach((id, i) => {
         if (!nodes.has(id)) nodes.set(id, { id, lat: way.lat[i], lng: way.lng[i], tags: sets.lists[way.marks[i]] ?? [] })
       })
-      return { id: way.id, nodes: way.refs, tags: way.tags() }
-    })
+      if (way.refs.length > 1) ways.push({ id: way.id, nodes: way.refs, tags: way.tags() })
+    }
     const [x, y] = [Math.floor(key / SIDE), key % SIDE]
     yield { key, tile: encodeRoadTile({ z: ROAD_FILE_ZOOM, x, y, margin: 0, fastMargin: 0, nodes: [...nodes.values()], ways }) }
   }

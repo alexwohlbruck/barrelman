@@ -1048,26 +1048,57 @@ SELECT ensure_stored_layer('ski_features', 'v1');
 -- longer a metre is on screen here than at 36°N, where clients size in metres.
 DROP VIEW IF EXISTS sport_tracks_live;
 CREATE VIEW sport_tracks_live AS
-SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
-       id, ST_Boundary(ST_ForcePolygonCCW(geom)) as geom,
-       'oval' as kind,
-       CASE WHEN tags->>'lanes' ~ '^[1-9][0-9]?$' THEN (tags->>'lanes')::int END as lanes,
-       round((cos(radians(36)) / cos(radians(ST_Y(centroid))))::numeric, 2)::real as scale
-FROM geo_places
-WHERE geom_type = 'area' AND tags->>'leisure' = 'track'
-  AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom)
-  AND COALESCE(split_part(tags->>'sport', ';', 1), 'running') IN ('running', 'athletics')
-UNION ALL
-SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
-       id, geom,
-       CASE WHEN geom_type = 'line' THEN 'line' ELSE 'surface' END as kind,
-       CASE WHEN tags->>'lanes' ~ '^[1-9][0-9]?$' THEN (tags->>'lanes')::int END as lanes,
-       round((cos(radians(36)) / cos(radians(ST_Y(centroid))))::numeric, 2)::real as scale
-FROM geo_places
-WHERE geom_type IN ('area', 'line') AND tags->>'leisure' = 'track'
-  AND NOT (geom_type = 'area' AND area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom))
-  AND COALESCE(split_part(tags->>'sport', ';', 1), 'running') IN ('running', 'athletics');
-SELECT ensure_stored_layer('sport_tracks', 'v1');
+-- Preserve the three running kinds and keep other sports out of them. A
+-- closed way is generally imported as an area even when it traces a lap.
+-- A ring with a cutout, or explicit area=yes, maps the surface itself.
+WITH candidates AS (
+  SELECT *, lower(trim(split_part(tags->>'sport', ';', 1))) AS sport_tag,
+         lower(coalesce(tags->>'skatepark:feature', tags->>'skateboard:feature',
+             CASE WHEN tags->>'sport' = 'skateboard' THEN tags->>'man_made' END)) AS obstacle_tag
+  FROM geo_places
+  WHERE geom_type IN ('area', 'line')
+    AND (tags @> '{"leisure":"track"}' OR tags ? 'mtb:scale' OR tags ? 'mtb:scale:imba'
+         OR tags @> '{"sport":"mtb"}' OR tags @> '{"sport":"mountain_biking"}'
+         OR tags ? 'skatepark:feature' OR tags ? 'skateboard:feature' OR tags @> '{"sport":"skateboard"}')
+), classified AS (
+  SELECT *, CASE
+    WHEN obstacle_tag IN ('bowl','ramp','halfpipe','quarterpipe','funbox','ledge','rail','bank','stairs')
+      THEN 'skate_feature'
+    WHEN tags->>'leisure' = 'track' AND coalesce(sport_tag, 'running') IN ('running','athletics') THEN
+      CASE WHEN geom_type = 'line' THEN 'line'
+           WHEN area_m2 > 2000 AND ST_NRings(geom) = ST_NumGeometries(geom) THEN 'oval'
+           ELSE 'surface' END
+    WHEN tags->>'highway' = 'raceway' OR tags->>'indoor' = 'yes' OR coalesce(tags->>'tunnel', 'no') <> 'no' THEN NULL
+    WHEN tags->>'leisure' = 'track'
+      AND sport_tag IN ('horse_racing','equestrian','cycling','bmx','motocross','motor','motorcycle_trial','karting') THEN
+      CASE WHEN geom_type = 'area' AND (tags->>'area' = 'yes' OR ST_NRings(geom) > ST_NumGeometries(geom))
+           THEN 'course_area' ELSE 'course' END
+    WHEN (tags->>'highway' IN ('path','cycleway','track','bridleway') OR tags->>'leisure' = 'track')
+      AND (tags ? 'mtb:scale' OR tags ? 'mtb:scale:imba' OR sport_tag IN ('mtb','mountain_biking'))
+      AND coalesce(tags->>'area','no') <> 'yes' AND coalesce(tags->>'bicycle','') NOT IN ('no','private','dismount')
+      AND coalesce(tags->>'access','') NOT IN ('no','private') THEN 'mtb'
+    END AS kind,
+    substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::real AS metres
+  FROM candidates
+)
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS fid, id,
+       CASE WHEN kind = 'oval' THEN ST_Boundary(ST_ForcePolygonCCW(geom))
+            WHEN kind IN ('course','mtb') AND geom_type = 'area' THEN ST_Boundary(geom)
+            ELSE geom END AS geom, kind,
+       CASE WHEN tags->>'lanes' ~ '^[1-9][0-9]?$' THEN (tags->>'lanes')::int END AS lanes,
+       round((cos(radians(36)) / cos(radians(ST_Y(centroid))))::numeric, 2)::real AS scale,
+       name, sport_tag AS sport, tags->>'surface' AS surface,
+       CASE WHEN metres BETWEEN 0.2 AND 60 THEN metres END AS width,
+       CASE WHEN kind = 'skate_feature' THEN obstacle_tag END AS obstacle,
+       CASE WHEN kind = 'mtb' THEN nullif(tags->>'mtb:scale','') END AS mtb_scale,
+       CASE WHEN kind = 'mtb' THEN nullif(tags->>'mtb:scale:imba','') END AS imba,
+       -- Polygon winding is not a direction of travel.
+       CASE WHEN geom_type = 'line' THEN
+         CASE coalesce(tags->>'oneway:bicycle',tags->>'oneway')
+           WHEN 'yes' THEN 1 WHEN '1' THEN 1 WHEN 'true' THEN 1 WHEN '-1' THEN -1 END
+       END AS oneway
+FROM classified WHERE kind IS NOT NULL;
+SELECT ensure_stored_layer('sport_tracks', 'v2');
 
 -- Racing circuits: `highway=raceway`, from kart tracks to speedways. The basemap
 -- has their lines, but neither what is raced on them nor how wide they are.
@@ -1075,7 +1106,10 @@ SELECT ensure_stored_layer('sport_tracks', 'v1');
 --  - `kind` is `line` for a course, along its middle and the way it is driven,
 --    and `area` for tarmac mapped as a surface (`area=yes`, multipolygons).
 --    The import makes an area of every closed way, so a lap comes as its ring.
---  - `sport` is the first value of the tag.
+--    `tyres` is a mapped wall of tyres (`barrier=tyres`), which has nothing else.
+--  - `sport` is the first value of the tag, or `karting` where that is another one
+--    and the name says kart.
+--  - `pit` marks the lane past the pits, by its tag or a name that is just that.
 --  - `width` in metres is the tag, else what is usual for the sport. A kart
 --    track is wide or narrow by its length, all of its ways together, and no
 --    wider than its bends leave room for: two stretches side by side stay two.
@@ -1088,9 +1122,17 @@ WITH course AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, id,
          g.geom, ST_Transform(g.geom, 3857) as merc, cos(radians(ST_Y(centroid))) as k,
          CASE WHEN g.surface THEN 'area' ELSE 'line' END as kind,
-         NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') as sport,
+         CASE WHEN lower(tags->>'sport') ~ '(^|;)\s*karting\s*(;|$)' AND tags->>'name' ~* 'kart' THEN 'karting'
+              ELSE NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') END as sport,
          NULLIF(tags->>'surface', '') as surface,
          substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::float8 as tagged,
+         -- A pit lane can double as a short circuit. Do not classify an
+         -- alternating or multi-use stretch from a name fragment.
+         CASE WHEN COALESCE(tags->>'oneway','') <> 'alternating' AND COALESCE(name, tags->>'name', '') NOT LIKE '%;%' AND
+             (tags->>'raceway' IN ('pit_lane','pit_entry','pit_exit','pitlane','pit') OR tags->>'service' IN ('pit_lane','pitlane','pit')
+              OR lower(btrim(COALESCE(name, tags->>'name'))) ~ '(^| )pit (lane|entry|exit)$'
+              OR lower(btrim(COALESCE(name, tags->>'name'))) ~ '^pit ?(lane|road)$')
+           THEN true END AS pit,
          COALESCE(tags->>'bridge', 'no') <> 'no' as bridge,
          COALESCE(substring(tags->>'layer' from '^\s*([+-]?[0-9]{1,2})\s*$')::smallint,
                   CASE WHEN COALESCE(tags->>'bridge', 'no') <> 'no' THEN 1 ELSE 0 END)::smallint as layer
@@ -1141,6 +1183,7 @@ room AS MATERIALIZED (
 SELECT t.fid, t.id, t.geom, t.kind, t.sport, t.surface,
        round(CASE
          WHEN t.tagged BETWEEN 1.5 AND 40 THEN t.tagged
+         WHEN t.pit AND t.sport IS DISTINCT FROM 'karting' THEN 8
          WHEN t.sport = 'karting' THEN
            greatest(3, least(CASE WHEN s.len < 400 THEN 5 WHEN s.len < 800 THEN 6.5 ELSE 8 END, 0.8 * r.apart))
          WHEN t.sport IN ('rc_car', 'model_racing') THEN 3
@@ -1149,14 +1192,24 @@ SELECT t.fid, t.id, t.geom, t.kind, t.sport, t.surface,
          WHEN t.sport IS NULL AND s.len < 500 THEN 6
          ELSE 11
        END::numeric, 1)::real as width,
-       t.bridge, t.layer
+       t.bridge, t.layer, t.pit
 FROM track t
 JOIN size s ON s.sport IS NOT DISTINCT FROM t.sport AND s.track = t.track
 LEFT JOIN room r ON r.track = t.track AND t.sport = 'karting'
 UNION ALL
-SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer
-FROM course WHERE kind = 'area';
-SELECT ensure_stored_layer('raceways', 'v1');
+SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer, pit
+FROM course WHERE kind = 'area'
+UNION ALL
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), id,
+       CASE WHEN geom_type = 'area' THEN ST_Boundary(geom) ELSE geom END, 'tyres',
+       NULL, NULL, NULL, false, 0::smallint, NULL
+FROM geo_places
+WHERE geom_type IN ('line', 'area') AND tags @> '{"barrier": "tyres"}'
+UNION ALL
+SELECT osm_id * 4, id, geom, 'start_finish', NULL, NULL, NULL, NULL, NULL, NULL
+FROM geo_places WHERE osm_type = 'N' AND geom_type = 'point'
+  AND (tags @> '{"raceway":"start-finish"}' OR tags @> '{"raceway":"start_finish"}');
+SELECT ensure_stored_layer('raceways', 'v3');
 
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.
@@ -2287,6 +2340,26 @@ BEGIN
       UNION ALL
       SELECT 'football-goalpost', ST_MakePoint(side_ * hl, 0), CASE WHEN side_ = 1 THEN 180 ELSE 0 END::float8, 5.64::float8
       FROM unnest(ARRAY[-1, 1]) side_;
+  -- What follows has its nets, goals and tables placed, but no markings.
+  ELSIF sport IN ('padel', 'badminton') THEN
+    RETURN QUERY VALUES
+      (sport || '-net', ST_MakePoint(0, 0), 0::float8, CASE sport WHEN 'padel' THEN 10 ELSE 6.1 END::float8);
+  ELSIF sport = 'table_tennis' THEN
+    RETURN QUERY VALUES ('table-tennis', ST_MakePoint(0, 0), 0::float8, NULL::float8);
+  ELSIF sport IN ('handball', 'team_handball', 'futsal', 'field_hockey', 'ice_hockey') THEN
+    -- On the goal lines: at the pitch's ends, or where the rules put them if
+    -- the outline takes in the ground around. On ice they are 4 m from the end.
+    hl := CASE sport
+      WHEN 'field_hockey' THEN least(len / 2, 45.7)
+      WHEN 'ice_hockey' THEN len / 2 - 4
+      ELSE least(len / 2, 20)
+    END;
+    RETURN QUERY
+      SELECT CASE sport WHEN 'field_hockey' THEN 'hockey-goal' WHEN 'ice_hockey' THEN 'ice-hockey-goal' ELSE 'handball-goal' END,
+             ST_MakePoint(side_ * hl, 0),
+             CASE WHEN side_ = 1 THEN 180 ELSE 0 END::float8,
+             CASE sport WHEN 'field_hockey' THEN 3.66 WHEN 'ice_hockey' THEN 1.83 ELSE 3 END::float8
+      FROM unnest(ARRAY[-1, 1]) side_;
   END IF;
 END
 $$;
@@ -2306,12 +2379,36 @@ DECLARE
   ny int;
   s float8;
   half boolean := false;
+  -- Whether courts lie across the pitch's long axis.
+  turned boolean := false;
+  along float8 := len;
+  across float8 := wid;
 BEGIN
   IF sport IN ('soccer', 'american_football') THEN
     IF (sport = 'soccer' AND len BETWEEN 40 AND 130 AND wid BETWEEN 25 AND 100)
        OR (sport = 'american_football' AND len BETWEEN 80 AND 125 AND wid BETWEEN 40 AND 60) THEN
       RETURN QUERY SELECT * FROM pitch_template(sport, len, wid);
     END IF;
+    RETURN;
+  END IF;
+
+  -- One court alone, by its size: a block of them does not say which way its
+  -- courts lie, and a wall for American handball has no goals.
+  IF EXISTS (
+    SELECT 1
+    FROM (VALUES
+      ('padel', 18.0, 26.0, 9.0, 14.0),
+      ('badminton', 12.0, 19.0, 5.5, 10.5),
+      ('handball', 36.0, 52.0, 17.0, 32.0),
+      ('team_handball', 36.0, 52.0, 17.0, 32.0),
+      ('futsal', 25.0, 46.0, 14.0, 28.0),
+      ('field_hockey', 80.0, 110.0, 45.0, 70.0),
+      ('ice_hockey', 50.0, 65.0, 24.0, 34.0),
+      ('table_tennis', 2.2, 14.0, 1.2, 8.0)
+    ) c(sport, l0, l1, w0, w1)
+    WHERE c.sport = pitch_layout.sport AND len BETWEEN l0 AND l1 AND wid BETWEEN w0 AND w1
+  ) THEN
+    RETURN QUERY SELECT * FROM pitch_template(sport, len, wid);
     RETURN;
   END IF;
 
@@ -2329,21 +2426,41 @@ BEGIN
     RETURN;
   END IF;
 
-  nx := least(6, greatest(1, floor(len / cell_len)::int));
-  ny := least(6, greatest(1, floor(wid / cell_wid)::int));
+  IF sport = 'tennis' THEN
+    -- Courts lie side by side in most blocks, which so are longer across them
+    -- than along. Take the rows and the way round that come nearest to the
+    -- usual 36 by 16.5 m for each court; several need room between them.
+    SELECT f.turned, f.a, f.b, f.i, f.j INTO turned, along, across, nx, ny
+    FROM (
+      SELECT o.turned, o.a, o.b, i, j,
+             abs(ln(o.a / i / 36)) + abs(ln(o.b / j / 16.5)) AS off
+      FROM (VALUES (false, len, wid), (true, wid, len)) o(turned, a, b)
+      CROSS JOIN generate_series(1, 6) i
+      CROSS JOIN generate_series(1, 12) j
+      WHERE i * j = 1 OR (o.a / i >= 1.2 * court_len AND o.b / j >= 1.25 * court_wid)
+    ) f
+    ORDER BY f.off, f.turned
+    LIMIT 1;
+  ELSE
+    nx := least(6, greatest(1, floor(len / cell_len)::int));
+    ny := least(6, greatest(1, floor(wid / cell_wid)::int));
+  END IF;
   IF sport = 'basketball' AND nx * ny = 1 AND len < 20 THEN
     half := true;
     court_len := 14;
   END IF;
-  s := least(1, (len / nx) / court_len, (wid / ny) / court_wid);
+  s := least(1, (along / nx) / court_len, (across / ny) / court_wid);
   IF s < 0.6 THEN
     RETURN;
   END IF;
 
   RETURN QUERY
     SELECT t.prop,
-           ST_Affine(t.geom, s, 0, 0, s, (i - (nx - 1) / 2.0) * len / nx, (j - (ny - 1) / 2.0) * wid / ny),
-           t.facing,
+           CASE WHEN turned
+             THEN ST_Affine(t.geom, 0, -s, s, 0, (j - (ny - 1) / 2.0) * across / ny, (i - (nx - 1) / 2.0) * along / nx)
+             ELSE ST_Affine(t.geom, s, 0, 0, s, (i - (nx - 1) / 2.0) * along / nx, (j - (ny - 1) / 2.0) * across / ny)
+           END,
+           t.facing - CASE WHEN turned THEN 90 ELSE 0 END,
            t.size * s
     FROM generate_series(0, nx - 1) i
     CROSS JOIN generate_series(0, ny - 1) j
@@ -2403,7 +2520,9 @@ fitted AS (
 -- other pitches, a block of courts mapped both as one and one by one.
 layout AS (
   SELECT f.fid, f.id, f.sport, f.center, f.azimuth, l.prop, l.geom, l.facing, l.size,
-         row_number() OVER (PARTITION BY f.fid ORDER BY l.prop NULLS FIRST) as n
+         -- Lines are not counted with the props: those of eight courts alone
+         -- would use up the 62 numbers a pitch has.
+         row_number() OVER (PARTITION BY f.fid, l.prop IS NULL ORDER BY l.prop) as n
   FROM fitted f
   CROSS JOIN LATERAL pitch_layout(f.sport, f.len, f.wid) l
   WHERE f.fill >= 0.8

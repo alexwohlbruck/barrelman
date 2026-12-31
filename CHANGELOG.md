@@ -10,6 +10,40 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Changed
+
+* **Dumpster orientation.** The next rebuild of `street_furniture` (v9) adds facing directions for dumpsters and includes small disposal areas that are not buildings. Refresh cached furniture tiles after the rebuild.
+
+* **Waste disposal points in raw road tiles.** Clients laying out parking bays can avoid mapped dumpsters, including nodes outside any way. Rebuild existing road files to include them.
+
+### Added
+
+* **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
+
+## [0.10.106] - 2026-12-30
+
+### Added
+
+* **Nets, goals and tables.** Single pitches now place padel and badminton nets, handball and futsal goals, field and ice hockey goals, and table tennis tables.
+
+### Fixed
+
+* **Tennis blocks.** Courts follow the orientation and count that best fit the mapped outline. Large blocks no longer lose nets or hoops to the old numbering limit. Existing installations need to recreate the `sport_pitches` materialized view and its indexes from the new SQL for that fix. Refreshing the old view only updates placement.
+
+## [0.10.105] - 2026-12-30
+
+### Added
+
+* **Tyre walls and pit lanes.** The `raceways` layer now includes mapped tyre barriers as `kind=tyres`. Renderers should draw only `kind=line` and `kind=area` as track. Dedicated pit lanes default to 8 m where no width is mapped. Named kart tracks tagged for multiple sports use karting widths. Startup refreshes the stored layer to v3.
+
+## [0.10.104] - 2026-12-29
+
+### Added
+
+* **Outdoor courses and trails.** Rebuild `sport_tracks` once to include mapped equestrian and cycling tracks, mountain bike trails with their original grading systems, and skatepark obstacles. The running track kinds remain unchanged. Rebuild `raceways` to include mapped start/finish points and flag dedicated pit lanes.
+
+## [0.10.103] - 2026-12-29
+
 ### Added
 
 * **How many bikes a rack holds.** `street_furniture` tiles give `capacity` for bike parking, and `form` also says `stands` and `wide_stands`. Bike lockers and sheds, left out so far, are served as the new `kind`s `bicycle_lockers` and `bicycle_shed`, so nothing changes for a client that draws a rack for `bicycle_parking`. `room` is how far a row of them may reach before a wall, and racks on a wall have their back to it. The layer is built anew once.
