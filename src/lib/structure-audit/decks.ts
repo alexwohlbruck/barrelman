@@ -143,8 +143,9 @@ export function lurches(decks: Deck[]): DeckIssue[] {
         const seg: Point = [B.deck.points[near.segment][0] - B.deck.points[near.segment - 1][0], B.deck.points[near.segment][1] - B.deck.points[near.segment - 1][1]]
         const cos = (dir[0] * seg[0] + dir[1] * seg[1]) / (Math.hypot(...dir) * Math.hypot(...seg) || 1)
         if (Math.abs(cos) < 0.85) continue
-        const h = (t: number) => heightAt(B.d, B.deck.heights, Math.max(0, Math.min(B.deck.length, t)))
-        const grade = ((h(s + CHORD / 2) - h(s - CHORD / 2)) / CHORD) * Math.sign(cos)
+        // At an end of the deck under it the chord is only what there is of it.
+        const [from, to] = [Math.max(0, s - CHORD / 2), Math.min(B.d[B.d.length - 1], s + CHORD / 2)]
+        const grade = ((heightAt(B.d, B.deck.heights, to) - heightAt(B.d, B.deck.heights, from)) / (to - from || 1)) * Math.sign(cos)
         if (!best || gap < best.gap) best = { gap, other: B.deck, grade }
       }
       if (best && Math.abs(outward - best.grade) * 100 > LURCH)

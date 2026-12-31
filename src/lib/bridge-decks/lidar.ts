@@ -2,7 +2,7 @@ import { clashes, lurches } from '../structure-audit/decks'
 import type { Deck } from './build'
 import { deckDefects } from './continuity'
 import { CHORD, GRADE, profileIssues, round } from '../structure-audit/profile'
-import { along, beside, box, fair, grow, PINNED, lngLat, mercator, metresPerUnit, MAX_GRADE, meet, type Chain, type Point } from './profile'
+import { along, beside, box, covers, fair, grow, PINNED, lngLat, mercator, metresPerUnit, MAX_GRADE, meet, type Chain, type Point } from './profile'
 import { OFF, readSurveyed, type Surveyed } from './surveyed'
 
 type Lower = { ways: number[]; open: number; paired: number; peer?: string }
@@ -147,6 +147,30 @@ function seenAbove(s: Surface, z: number[], solved: Surface[], measured: Map<Sur
   return hidden.length >= SEEN_ABOVE.least && hidden.length >= SEEN_ABOVE.share * points.length
 }
 
+/** Metres between the edges of roadways that run side by side, and most the ordinary solve has them apart in height. */
+const TWINS = { apart: 8, level: 1 }
+
+/** The roadways of one bridge lie level. Where one is read a storey away from
+ * the other, the reading that left its own roadway further behind followed a
+ * truss or an elevated track over it. */
+function besideTwin(s: Surface, measured: Map<Surface, number[]>): boolean {
+  const { points, kind, layer, edges } = s.chain
+  const z = measured.get(s)!
+  const off = (o: Surface, h: number[]) => h.reduce((sum, v, i) => sum + Math.abs(v - o.z[i]), 0) / h.length
+  for (const [o, h] of measured) {
+    if (o === s || o.chain.kind !== kind || o.chain.layer !== layer) continue
+    const reach = Math.max(...edges) + Math.max(...o.chain.edges) + TWINS.apart
+    if (!meet(grow(box(o.chain.points), reach), box(points))) continue
+    const twins = points.flatMap((p, i) => {
+      const near = beside(o.chain.points, p)
+      return near.alongside && near.distance <= reach && Math.abs(height(o, p) - s.z[i]) <= TWINS.level ? [Math.abs(height(o, p, h) - z[i])] : []
+    })
+    if (twins.length >= SEEN_ABOVE.least && 2 * twins.length >= points.length &&
+        2 * twins.filter(gap => gap >= LEVELS).length > twins.length && off(s, z) > off(o, h)) return true
+  }
+  return false
+}
+
 function height(s: Surface, at: Point, z = s.z): number {
   const { segment: i, t } = beside(s.chain.points, at)
   return z[i - 1] * (1 - t) + z[i] * t
@@ -169,19 +193,49 @@ function join(s: Surface, at: Point, z: number[], target: number) {
   }
 }
 
-function joinLines(solved: Surface[], proposed: Map<Surface, number[]>) {
+/** Most two decks may differ in height and still meet, in metres. */
+const MET = 0.3
+/** Decks the ordinary solve brings together at an end of one: OSM has three
+ * and more where a road forks, while `on` names one of them. Those that go
+ * on past it are `through`. */
+type Node = { at: Point; decks: Surface[]; through: Surface[] }
+function nodesOf(solved: Surface[]): Node[] {
+  const ends = new Map<string, Node>()
+  for (const s of solved) for (const at of [s.chain.points[0], s.chain.points[s.chain.points.length - 1]]) {
+    const key = s.chain.kind + at.join()
+    const node = ends.get(key) ?? { at, decks: [], through: [] }
+    ends.set(key, node)
+    if (!node.decks.includes(s) && node.decks.every(o => Math.abs(height(o, at) - height(s, at)) <= MET)) node.decks.push(s)
+  }
+  const bounds = solved.map(s => grow(box(s.chain.points), Math.max(...s.chain.edges)))
+  for (const { at, decks, through } of ends.values()) for (const [i, o] of solved.entries()) {
+    if (o.chain.kind !== decks[0].chain.kind || !covers(bounds[i], at) || decks.includes(o)) continue
+    const near = beside(o.chain.points, at)
+    if (near.alongside && near.distance <= Math.max(...o.chain.edges) && Math.abs(height(o, at) - height(decks[0], at)) <= MET) through.push(o)
+  }
+  return [...ends.values()].filter(n => n.decks.length + n.through.length > 1)
+}
+
+function joinLines(solved: Surface[], nodes: Node[], proposed: Map<Surface, number[]>) {
+  const joined = new Set<string>()
+  for (const { at, decks, through } of nodes) {
+    const read = decks.filter(s => proposed.has(s))
+    for (const s of read) joined.add(s.chain.ways.join() + '@' + at.join())
+    const still = [...through, ...decks].find(s => !proposed.has(s))
+    const heights = read.map(s => height(s, at, proposed.get(s)))
+    // An unmeasured deck stays where it is, and a road that goes on controls
+    // what ends on it. Measured ends share what is between them.
+    const z = still ? height(still, at) : through.length ? height(through[0], at, proposed.get(through[0])) : heights.reduce((sum, h) => sum + h, 0) / heights.length
+    if (!still && heights.some(h => Math.abs(h - z) >= LEVELS / (through.length ? 1 : 2))) continue
+    for (const s of [...read, ...through.filter(o => still && proposed.has(o))]) join(s, at, proposed.get(s)!, z)
+  }
   for (const s of solved) for (const { deck, at } of s.on) {
+    if (joined.has(s.chain.ways.join() + '@' + at.join())) continue
     const a = proposed.get(s), b = proposed.get(deck)
+    // At a merge the through road controls the ramp.
     if (a && b) {
-      const x = height(s, at, a), y = height(deck, at, b)
-      if (Math.abs(x - y) > 2 * OFF.height) continue
-      // At a merge the through road controls the ramp, while two
-      // consecutive measured ends share their small difference equally.
-      const points = deck.chain.points
-      const end = [points[0], points[points.length - 1]].some(p => p[0] === at[0] && p[1] === at[1])
-      const z = end ? (x + y) / 2 : y
-      join(s, at, a, z)
-      if (end) join(deck, at, b, z)
+      const y = height(deck, at, b)
+      if (Math.abs(height(s, at, a) - y) < LEVELS) join(s, at, a, y)
     } else if (a) join(s, at, a, height(s, at))
     else if (b) join(deck, at, b, height(deck, at))
   }
@@ -301,6 +355,7 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
     if (reason) return skip(r, reason)
     readings.set(s, r)
   })
+  const nodes = nodesOf(solved)
   const witnesses = new Map<Surface, Surface>()
   for (const [s, r] of readings) {
     if (!r.lower?.peer) continue
@@ -321,6 +376,8 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   for (const [s, r] of readings) measured.set(s, selected.get(s) ?? r.line.map(p => p[2]))
   const above = [...measured].filter(([s, z]) => seenAbove(s, z, solved, measured))
   for (const [s] of above) if (measured.delete(s)) skip(readings.get(s)!, 'roadway above seen instead')
+  const strays = [...measured.keys()].filter(s => besideTwin(s, measured))
+  for (const s of strays) if (measured.delete(s)) skip(readings.get(s)!, 'a storey from the roadway beside it')
   const check = neighbourhood(solved, ids, measured)
   // If a proposal fails, refit its neighbours to the ordinary profile.
   // Repair distinct conflicts locally. If a joint still fails, remove the
@@ -330,7 +387,7 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   while (measured.size) {
     proposed.clear()
     for (const [s, raw] of measured) proposed.set(s, raw.slice())
-    joinLines(solved, proposed)
+    joinLines(solved, nodes, proposed)
     // A path has no road approach. When one end confirms the old level,
     // keep elevated landings over hollows. If the entire walk is on a
     // different level, terrain under it is no evidence of a landing.
@@ -373,6 +430,12 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
         conflict(s, at, 'support step onto ' + ids[solved.indexOf(deck)])
         conflict(deck, at, 'support step from ' + ids[solved.indexOf(s)])
       }
+    }
+    if (!drop.size) for (const { at, decks, through } of nodes) for (const [i, s] of decks.entries()) for (const o of [...decks.slice(i + 1), ...through]) {
+      if (!proposed.has(s) && !proposed.has(o)) continue
+      if (Math.abs(height(s, at, proposed.get(s)) - height(o, at, proposed.get(o))) <= MET) continue
+      conflict(s, at, 'step to ' + ids[solved.indexOf(o)])
+      conflict(o, at, 'step to ' + ids[solved.indexOf(s)])
     }
     if (!drop.size && !repair.size) check(conflict, proposed)
     for (const [s, points] of repair) retained.set(s, [...(retained.get(s) ?? []), ...points])
