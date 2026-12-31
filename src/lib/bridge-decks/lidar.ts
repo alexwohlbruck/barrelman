@@ -73,7 +73,7 @@ export type Site = {
   mapped?: (s: any) => boolean
   /** The ways on the ground a deck passes over: how far along it, in metres, and their level. */
   under?: (s: any) => { at: number; level: number; kind: keyof typeof ROOM }[]
-  /** Metres that are left between an end of a deck on the ground and the road beyond, in each map drawn from it. */
+  /** Metres that are left between an end of a deck on the ground and the road beyond, in each map drawn from it: 0 where the map takes it up. */
   steps?: (s: any, end: 0 | 1, heights: (s: any) => number[]) => number[]
 }
 
@@ -416,8 +416,8 @@ function neighbourhood(solved: Surface[], ids: string[], measured: Map<Surface, 
   }
 }
 
-/** Metres a step at a landing may grow by before it is one the reading made, and from which one shows. */
-const STEP = { grows: 0.1, shows: 0.5 }
+/** Metres from which a step at a landing shows, and by which a way under a deck may come nearer. */
+const STEP = { shows: 0.5, nearer: 0.1 }
 
 /** Refuse what a reading would do to the ground around its deck: come down on a way it passes over, or end off the road it lands on. */
 function atGround(s: Surface, z: number[], site: Site, heights: (s: Surface) => number[], conflict: Conflict) {
@@ -429,14 +429,14 @@ function atGround(s: Surface, z: number[], site: Site, heights: (s: Surface) => 
   }
   for (const { at: m, level, kind } of site.under?.(s) ?? []) {
     const [was, now] = [at(s.z, m) - level, at(z, m) - level]
-    if (was < LEVEL.two || now >= Math.min(was, ROOM[kind]) - STEP.grows) continue
+    if (was < LEVEL.two || now >= Math.min(was, ROOM[kind]) - STEP.nearer) continue
     const i = Math.max(1, d.findIndex(v => v >= m)), t = (m - d[i - 1]) / (d[i] - d[i - 1] || 1)
     conflict(s, [points[i - 1][0] + (points[i][0] - points[i - 1][0]) * t, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * t], `too near the ${kind} under it`)
   }
   for (const end of [0, 1] as const) {
     if (!site.steps || !s.grounded[end]) continue
     const [was, now] = [site.steps(s, end, o => o.z), site.steps(s, end, heights)]
-    if (now.some((v, i) => v > STEP.shows && v > was[i] + STEP.grows)) conflict(s, points[end ? points.length - 1 : 0], 'a step at its landing')
+    if (now.some((v, i) => v > STEP.shows && was[i] <= STEP.shows)) conflict(s, points[end ? points.length - 1 : 0], 'a step at its landing')
   }
 }
 

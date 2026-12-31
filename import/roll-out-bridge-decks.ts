@@ -85,7 +85,7 @@ async function locked<T>(sql: Sql, run: () => Promise<T>): Promise<T> {
   }
 }
 
-type Stored = { id: string; ways: string[]; kind: Shape['kind']; layer: number; heights: number[]; mesh: string | null }
+type Stored = { id: string; ways: string[]; kind: Shape['kind']; layer: number; edges: [number, number]; left_edges: number[] | null; right_edges: number[] | null; heights: number[]; mesh: string | null }
 
 /** Why the area would have to grow, if it would: by decks of it that now lie outside, or that hold its ids there. */
 async function growth(sql: Sql, ready: Prepared[], boxes: UnitBox[], stored: Stored[]): Promise<string[]> {
@@ -112,7 +112,11 @@ function turnedOver(ready: Prepared[], stored: Stored[]): Turn[] {
   const same = ready.flatMap(r => r.mine).filter(({ d }) => {
     const old = before.get(d.id)
     return old && old.heights.length === d.heights.length && old.ways.join() === d.ways.join()
-  }).map(p => p.d)
+  // As wide as they were: a walkway that now lies level beside a roadway is widened up to it, and is not over it.
+  }).map(({ d }): Shape & { heights: number[] } => {
+    const { edges, left_edges: left, right_edges: right } = before.get(d.id)!
+    return { id: d.id, kind: d.kind, layer: d.layer, points: d.points, heights: d.heights, edges, sides: left && right ? [left, right] : null }
+  })
   return turns(same, same.map(d => before.get(d.id)!.heights), same.map(d => d.heights))
 }
 
@@ -138,7 +142,7 @@ export async function apply(sql: Sql, dem: Dem, { name, boxes, dryRun = false }:
     }
     return sql.begin(async rawTx => {
       const tx = rawTx as unknown as Sql
-      const stored = (await tx`SELECT id, ways::text[] AS ways, kind, layer, heights, mesh FROM bridge_decks WHERE ${inBoxes(tx, boxes)}`) as unknown as Stored[]
+      const stored = (await tx`SELECT id, ways::text[] AS ways, kind, layer, edges, left_edges, right_edges, heights, mesh FROM bridge_decks WHERE ${inBoxes(tx, boxes)}`) as unknown as Stored[]
       const grows = await growth(tx, ready, boxes, stored)
       if (grows.length) throw new Error(`the area would have to grow, nothing was changed: ${grows.slice(0, 20).join('; ')}`)
       const turned = turnedOver(ready, stored)
