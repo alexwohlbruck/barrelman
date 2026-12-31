@@ -145,13 +145,21 @@ function enrich(graph: StreetsPackage, edges: StructureEdge[], budget?: number):
   return async retry => {
     const pending = new Set<StructureEdge>()
     const updated = await edgeStructures(edges, undefined, budget, edge => pending.add(edge))
-    // A shared way or adjacent tile may already have supplied a profile.
-    const ready = new Set(updated.filter(s => s.profile).map(s => s.edge))
+    // A shared deck completes a bridge. A neighbouring tunnel tile can give
+    // a provisional profile while the first tile in route order is missing.
+    const ready = new Set(updated.filter(s => s.kind === 'bridge' && s.profile).map(s => s.edge))
     const remaining = edges.filter(e => pending.has(e) && !ready.has(e.edge))
     let structures = updated
     if (graph.structures) {
-      const replaced = new Set(edges.map(e => e.edge))
-      structures = [...graph.structures.filter(s => !replaced.has(s.edge)), ...updated].sort((a, b) => a.edge - b.edge)
+      // Keep each edge intact, including its landings. A failed retry must
+      // never replace an earlier profile with less information.
+      const quality = (s: typeof updated[number]) => !s.profile ? 0 : s.profile[0]?.[1] == null ? 1 : 2
+      const replacements = new Map(updated.filter(s => s.kind !== 'ground').map(s => [s.edge, quality(s)]))
+      for (const s of graph.structures) {
+        if (s.kind !== 'ground' && quality(s) > (replacements.get(s.edge) ?? 0)) replacements.delete(s.edge)
+      }
+      structures = [...graph.structures.filter(s => !replacements.has(s.edge)), ...updated.filter(s => replacements.has(s.edge))]
+        .sort((a, b) => a.edge - b.edge)
     }
     const result = { ...graph, structures }
     if (remaining.length) retry(enrich(result, remaining, budget))

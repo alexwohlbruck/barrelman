@@ -70,3 +70,34 @@ test('a cut-short SQL result and a stalled tunnel retry, confirmed absence stick
     tunnels.mockRestore()
   }
 }, 1000)
+
+test('an adjacent tile can supply a tunnel while its preferred tile retries without losing the first profile', async () => {
+  const coords: [number, number][] = [[-80.86, 35.2], [-80.84, 35.2]]
+  const way = { id: 'way/3', tags: { highway: 'primary', tunnel: 'yes' }, coords }
+  let queries = 0
+  const run = async <T>() => (++queries <= 2 ? [way] : [{ present: false }]) as T[]
+  const build = () => buildCorridorPackage({ line: coords, radius: 330, majorRadius: 500, destinationRadius: 500 }, run)
+  const bore = deckCarrier({
+    id: 'b', kind: 'road', ways: ['3'], layer: -1, edges: [4, 4], step: 2000,
+    coords, heights: [190, 190], ground: [200, 200],
+  })!
+  const tunnel = { ...bore, kind: 'tunnel' as const, id: undefined }
+  const tunnels = spyOn(dbRouteStructureSource, 'tunnels')
+    .mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce([{ ...tunnel, heights: null }])
+    .mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce([])
+    .mockResolvedValue([tunnel])
+  try {
+    const first = await build()
+    expect(first.structures?.[0].profile?.[0][1]).toBeNull()
+    const reads = queries
+    const interrupted = await build()
+    expect(interrupted.structures).toEqual(first.structures)
+    const complete = await build()
+    expect(complete.structures?.[0].profile?.[0][1]).toBe(190)
+    expect(first.structures?.[0].profile?.[0][1]).toBeNull()
+    expect(await build()).toBe(complete)
+    expect(queries).toBe(reads)
+  } finally {
+    tunnels.mockRestore()
+  }
+})

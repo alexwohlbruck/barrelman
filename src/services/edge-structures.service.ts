@@ -71,12 +71,17 @@ export async function edgeStructures(
   const tunnels = async (tile: [number, number], edge: StructureEdge) => {
     const unavailable = () => { retry(edge); return [] }
     tunnelDeadline ??= Math.min(deadline, performance.now() + TERRAIN_MS)
+    const key = tile.join()
+    // A single long edge may cross more tiles than there are slots. Let
+    // later tiles use freed slots within the same shared terrain deadline.
+    while (!busy.tunnels.has(key) && busy.tunnels.size >= CONCURRENCY) {
+      const left = tunnelDeadline - performance.now()
+      if (left <= 0 || !await within(Promise.race(busy.tunnels.values()).then(() => true, () => true), false, left)) return unavailable()
+    }
     const remaining = tunnelDeadline - performance.now()
     if (remaining <= 0) return unavailable()
-    const key = tile.join()
     let read = busy.tunnels.get(key)
     if (!read) {
-      if (busy.tunnels.size >= CONCURRENCY) return unavailable()
       read = Promise.resolve().then(() => source.tunnels(tile)).finally(() => busy.tunnels.delete(key))
       busy.tunnels.set(key, read)
     }

@@ -93,3 +93,22 @@ test('an interrupted deck batch also leaves unstarted batches eligible for retry
   }
   expect(reads).toBe(1)
 }, 1000)
+
+test('a long tunnel can finish more tiles than the concurrent read limit', async () => {
+  const edges = [{ edge: 0, way: 1, tags: { tunnel: 'yes' }, coords: [at(0), at(12000)] }]
+  let reads = 0, active = 0, peak = 0, retries = 0
+  const source = {
+    tags: async () => new Map(), decks: async () => [],
+    tunnels: async () => {
+      reads++
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return []
+    },
+  }
+  await edgeStructures(edges, source, 380, () => retries++)
+  expect(reads).toBeGreaterThan(4)
+  expect(peak).toBeLessThanOrEqual(4)
+  expect(retries).toBe(0)
+})
