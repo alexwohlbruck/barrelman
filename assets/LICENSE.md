@@ -47,8 +47,10 @@ update it, replace the file with the newer one; there must be only one.
 Which flags there are comes from the
 [name-suggestion-index](https://github.com/osmlab/name-suggestion-index)
 (BSD-3-Clause) and [Wikidata](https://www.wikidata.org) (CC0). The drawings are
-from Wikimedia Commons, only those marked public domain, CC0 or free for any use.
-A country whose drawing there asks for more has that of
+from Wikimedia Commons: those marked public domain, CC0 or free for any use, and
+those under CC BY or CC BY-SA, whose authors `/tiles/objects/flags/credits` names.
+These are scaled down and reduced to a few colours, and stay under the licence
+they came with. A country whose drawing there asks for a credit or more has that of
 [country-flags](https://github.com/hampusborgos/country-flags) (public domain).
 `objects/flags/index.json` gives the file, its SHA-1 and its licence for each, and
 in `limits` what Commons says of its use beyond copyright, such as `insignia`

@@ -236,6 +236,17 @@
   "sha1": "d483e1d1a42ba126c06142a98a949648090b43b5",
   "limits": []
  },
+ "BE-VBR": {
+  "file": "Flemish Brabant flag.png",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "7af6dbbdd5daba6d110c9c6d22900c0657943bf4",
+  "limits": [],
+  "author": "SEPB66",
+  "title": "Flemish Brabant flag",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flemish_Brabant_flag.png",
+  "changes": "Scaled down and reduced to a few colours"
+ },
  "BE-VLG": {
   "file": "Flag of Flanders.svg",
   "licence": "CC0",
@@ -279,6 +290,17 @@
   "licence": "CC0",
   "sha1": "93fccc2764f237204efc5cd0eda2603d92814f9d",
   "limits": []
+ },
+ "BE-WLG": {
+  "file": "Flag of the Province of Liège.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "6db1577aedd792d5ba2f6774f9bcf724add4d976",
+  "limits": [],
+  "author": "Ch1902, Min's",
+  "title": "Flag of the Province of Liège",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Province_of_Li%C3%A8ge.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "BE-WLX": {
   "file": "Flag of the Province of Luxembourg (Belgium).svg",
@@ -431,6 +453,17 @@
   "limits": [
    "insignia"
   ]
+ },
+ "CA-MB": {
+  "file": "Flag of the Province of Manitoba.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "77be17a27de6d084fd6d2be3954b6d4a366d1ad7",
+  "limits": [],
+  "author": "Echando una mano",
+  "title": "Flag of the Province of Manitoba",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Province_of_Manitoba.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "CA-NB": {
   "file": "Flag of New Brunswick.svg",
@@ -810,6 +843,30 @@
    "insignia"
   ]
  },
+ "ES-AN": {
+  "file": "Flag of Andalucía.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "b33127ff8298e7119257caad08ece259761e1868",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Miguillen",
+  "title": "Flag of Andalucía",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Andaluc%C3%ADa.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-AR": {
+  "file": "Flag of Aragon.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "9816b944df1e0ae53b4ce259f9205ef3718d9840",
+  "limits": [],
+  "author": "Willtron",
+  "title": "Flag of Aragon",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Aragon.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
  "ES-AS": {
   "file": "Flag of Asturias.svg",
   "licence": "Public domain",
@@ -817,6 +874,43 @@
   "limits": [
    "insignia"
   ]
+ },
+ "ES-CB": {
+  "file": "Flag of Cantabria.svg",
+  "licence": "CC BY-SA 2.5",
+  "sha1": "4cf55ff64b655cd89e7a3bef8c7168064a186cf1",
+  "limits": [],
+  "author": "HansenBCN",
+  "title": "Flag of Cantabria",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Cantabria.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-CE": {
+  "file": "Flag of Ceuta.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "60b5413aaba8dc9c29d7e0fb905b0f667cebbac6",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Ulaidh",
+  "title": "Flag of Ceuta",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Ceuta.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-CL": {
+  "file": "Flag of Castile and León.svg",
+  "licence": "CC BY 3.0",
+  "sha1": "8cc3fcbc53fdb32e9dbaf18ada6eacbe44af31ff",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Rastrojo",
+  "title": "Flag of Castile and León",
+  "licenceUrl": "https://creativecommons.org/licenses/by/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Castile_and_Le%C3%B3n.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "ES-CM": {
   "file": "Flag of Castile-La Mancha.svg",
@@ -866,6 +960,19 @@
   "sha1": "c7e2b5c9e5ff1232b484b388e7cd7bf5593a0a20",
   "limits": []
  },
+ "ES-ML": {
+  "file": "Flag of Melilla.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "f360045097aee2d4b8263a065ea36954cca0b9fb",
+  "limits": [
+   "insignia"
+  ],
+  "author": "SanchoPanzaXXI",
+  "title": "Flag of Melilla",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Melilla.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
  "ES-NC": {
   "file": "Bandera de Navarra.svg",
   "licence": "Public domain",
@@ -873,6 +980,19 @@
   "limits": [
    "insignia"
   ]
+ },
+ "ES-PV": {
+  "file": "Flag of the Basque Country.svg",
+  "licence": "CC BY-SA 2.5",
+  "sha1": "b804455c928619811f4c790172425ddafad3f798",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Daniele Schirmo aka Frankie688",
+  "title": "Flag of the Basque Country",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Basque_Country.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "ES-RI": {
   "file": "Bandera de La Rioja.svg",
@@ -962,6 +1082,17 @@
   "sha1": "c8d13a92255d2a2de4f7295aa9636718e7e564c4",
   "limits": []
  },
+ "FR-BRE": {
+  "file": "Flag of Brittany.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "6b9885b80b0b500dff9bd582f830b62525ca0c0f",
+  "limits": [],
+  "author": "Lexicon and GwenofGwened",
+  "title": "Flag of Brittany",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Brittany.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
  "FR-COR": {
   "file": "Flag of Corsica.svg",
   "licence": "CC0",
@@ -973,6 +1104,14 @@
   "licence": "Public domain",
   "sha1": "59bc10b5a9bf8f8e5e1bc6914d5d0eba877dab18",
   "limits": []
+ },
+ "FR-HDF": {
+  "file": "Flag of the Region of Hauts-de-France.svg",
+  "licence": "CC0",
+  "sha1": "be53c5914f42cf3a31aed907912383c49118fdd9",
+  "limits": [
+   "trademarked"
+  ]
  },
  "FR-IDF": {
   "file": "IDF flag.svg",
@@ -1001,6 +1140,41 @@
   "limits": [
    "insignia"
   ]
+ },
+ "FR-OCC": {
+  "file": "Flag of Région Occitanie Perpinyà variation.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "3ae3c214e42c925124f2aa5216b6d9f33a506720",
+  "limits": [],
+  "author": "Jfblanc",
+  "title": "Flag of Région Occitanie Perpinyà variation",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_R%C3%A9gion_Occitanie_Perpiny%C3%A0_variation.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "FR-PAC": {
+  "file": "Flag of Provence-Alpes-Côte d'Azur.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "415d492fcd01e41a755e60ebecae4c4f29a5d5f7",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Diades",
+  "title": "Flag of Provence-Alpes-Côte d'Azur",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Provence-Alpes-C%C3%B4te_d%27Azur.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "FR-PDL": {
+  "file": "Flag of Pays de la Loire.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "8c65d0b7354a3003a5b8e3a2132011f0fd2e2977",
+  "limits": [],
+  "author": "Burjkh",
+  "title": "Flag of Pays de la Loire",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Pays_de_la_Loire.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "FR-YT": {
   "file": "Coat of Arms of Mayotte.svg",
@@ -1605,6 +1779,19 @@
   "limits": [
    "insignia"
   ]
+ },
+ "JP-37": {
+  "file": "Flag of Kagawa Prefecture.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "47fa1565e5a85f523bdff554f6fbc1f4fb7c97d4",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Zscout370, Mike Rohsopht",
+  "title": "Flag of Kagawa Prefecture",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Kagawa_Prefecture.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "JP-38": {
   "file": "Flag of Ehime Prefecture.svg",
@@ -2295,6 +2482,17 @@
    "insignia"
   ]
  },
+ "Q1073859": {
+  "file": "Flag of the Assyrians (gold and blue Assur).svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "56d9744d9ec667514d3aedd278ee301356131386",
+  "limits": [],
+  "author": "Thespoondragon",
+  "title": "Flag of the Assyrians (gold and blue Assur)",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Assyrians_(gold_and_blue_Assur).svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
  "Q108111555": {
   "file": "Flag of Afghanistan (2013–2021).svg",
   "licence": "Public domain",
@@ -2311,6 +2509,14 @@
    "insignia"
   ]
  },
+ "Q111718036": {
+  "file": "Australian South Sea Islanders flag.svg",
+  "licence": "Public domain",
+  "sha1": "920fee9871b15f545e3fd5818409e91628779b31",
+  "limits": [
+   "trademarked"
+  ]
+ },
  "Q1130142": {
   "file": "Flag of Buddhism.svg",
   "licence": "Public domain",
@@ -2318,6 +2524,17 @@
   "limits": [
    "insignia"
   ]
+ },
+ "Q114243922": {
+  "file": "Flag of the United Tribes of New Zealand.svg",
+  "licence": "CC BY-SA 2.5",
+  "sha1": "21471927c447e09e9367e6964415b77d6a55fd9c",
+  "limits": [],
+  "author": "Greentubing",
+  "title": "Flag of the United Tribes of New Zealand",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_United_Tribes_of_New_Zealand.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "Q114642869": {
   "file": "Choctaw flag.svg",
@@ -2337,6 +2554,17 @@
   "sha1": "71bfef3b5db4d0b1e12ce8aa20ea7bd78e5b4bf0",
   "limits": []
  },
+ "Q122872146": {
+  "file": "Maryjna flag of Poland.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "46499084b5d8bfa5c6d092bd01e1a47afc98618a",
+  "limits": [],
+  "author": "Zscout370",
+  "title": "Maryjna flag of Poland",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Maryjna_flag_of_Poland.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
  "Q1285625": {
   "file": "Australian Aboriginal Flag.svg",
   "licence": "Public domain",
@@ -2352,6 +2580,30 @@
   "limits": [
    "insignia"
   ]
+ },
+ "Q141137230": {
+  "file": "Flag of the Royal National Lifeboat Institution.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "7011cc9d6a792e01246be783479f257a0613dbf1",
+  "limits": [],
+  "author": "Sodacan",
+  "title": "Flag of the Royal National Lifeboat Institution",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Royal_National_Lifeboat_Institution.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "Q1414813": {
+  "file": "Flag of New York City.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "933d648e3c35e23471567ab7ff080afa6d557e01",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Zscout370",
+  "title": "Flag of New York City",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0/",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_New_York_City.svg",
+  "changes": "Scaled down and reduced to a few colours"
  },
  "Q1426379": {
   "file": "Flag of Amsterdam.svg",
@@ -2442,6 +2694,19 @@
   "sha1": "148ea2ee20154178540b9b32a1543a400cd858b4",
   "limits": []
  },
+ "Q241781": {
+  "file": "Flag of Madeira.svg",
+  "licence": "CC BY-SA 1.0",
+  "sha1": "bba273bae9cefaea82b3d83bbe3607c3f49d1b0f",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Original: Brian Boru, Vector: Nuno Tavares",
+  "title": "Flag of Madeira",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/1.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Madeira.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
  "Q2728883": {
   "file": "Flag of Eindhoven.svg",
   "licence": "Public domain",
@@ -2522,6 +2787,15 @@
   "sha1": "fefc9fb70b6d2d2813d1618c92130af00c758731",
   "limits": []
  },
+ "Q5456897": {
+  "file": "Flag of the United States Marine Corps.svg",
+  "licence": "Public domain",
+  "sha1": "bdad914ab9fe7761ee5474d6c883577881669953",
+  "limits": [
+   "insignia",
+   "trademarked"
+  ]
+ },
  "Q5456898": {
   "file": "Flag of the United States Army.svg",
   "licence": "Public domain",
@@ -2536,6 +2810,16 @@
   "sha1": "9abde8ca0f880656ed479a11c94147c45dbac572",
   "limits": [
    "insignia"
+  ]
+ },
+ "Q63991554": {
+  "file": "Flag of the Red Cross.svg",
+  "licence": "Public domain",
+  "sha1": "e9a8005552811d43c7f4eda603eccba30eeddcba",
+  "limits": [
+   "ihl",
+   "insignia",
+   "trademarked"
   ]
  },
  "Q74484535": {
@@ -3421,12 +3705,9 @@
   ]
  },
  "YE": {
-  "file": "Flag of Yemen.svg",
+  "file": "country-flags/ye",
   "licence": "Public domain",
-  "sha1": "71e5a98c556e943dab98773790d874677fed80ad",
-  "limits": [
-   "insignia"
-  ]
+  "limits": []
  },
  "ZA": {
   "file": "Flag of South Africa.svg",

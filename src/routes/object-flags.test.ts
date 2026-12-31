@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Elysia from 'elysia'
-import { createObjectFlagRoutes, flagKeys } from './object-flags'
+import { createObjectFlagRoutes, flagCredits, flagKeys, type FlagCredit } from './object-flags'
 import { createTileRoutes } from './tiles'
 
 const savedApiKey = process.env.BARRELMAN_API_KEY
@@ -55,8 +55,11 @@ test('every key a tile may name has a picture with its source and licence', () =
   const keys = flagKeys()
   expect(named).toEqual(keys)
   expect(new Set(Object.keys(index))).toEqual(keys)
-  for (const { licence, limits } of Object.values<{ licence: string; limits: string[] }>(index)) {
-    expect(['Public domain', 'CC0', 'Copyrighted free use']).toContain(licence)
+  for (const { licence, limits, author } of Object.values<{ licence: string; limits: string[]; author?: string }>(index)) {
+    if (!['Public domain', 'CC0', 'Copyrighted free use'].includes(licence)) {
+      expect(licence).toMatch(/^CC BY(-SA)? \d\.\d( [a-z]{2,3})?$/)
+      expect(author).toBeTruthy()
+    }
     expect(Array.isArray(limits)).toBe(true)
   }
   expect(index.CA.limits).toContain('trademarked')
@@ -72,6 +75,29 @@ test('no flag of another place stands in for one that is not known', () => {
   }
 })
 
+test('credits everybody whose licence asks for it, in plain words', async () => {
+  const res = await get('credits')
+  expect(res.status).toBe(200)
+  expect(res.headers.get('access-control-allow-origin')).toBe('*')
+  const { credits }: { credits: FlagCredit[] } = await res.json()
+  const index: Record<string, { licence: string }> = JSON.parse(readFileSync(file('assets/objects/flags/index.json'), 'utf8'))
+  const asked = Object.keys(index).filter((key) => index[key].licence.startsWith('CC BY'))
+  expect(credits.map((c) => c.key).sort()).toEqual(asked.sort())
+  for (const credit of credits) {
+    for (const text of [credit.title, credit.author, credit.license, credit.changes]) {
+      expect(text).toBeTruthy()
+      expect(text).not.toMatch(/[<>]|&\w+;|\n|machine-readable/)
+    }
+    expect(credit.licenseUrl).toMatch(/^https:\/\/creativecommons\.org\/licenses\/by(-sa)?\/\d/)
+    expect(credit.source).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/)
+  }
+  expect(credits.find((c) => c.title === 'Flag of New York City')).toMatchObject({ author: 'Zscout370', license: 'CC BY-SA 3.0' })
+})
+
+test('an index without credits, or none at all, gives an empty list', () => {
+  expect(flagCredits('/nowhere')).toEqual([])
+})
+
 test('serves no other file', async () => {
   for (const key of ['ZZ', 'us', 'index', 'index.json', 'US.png', '..%2F..%2FLICENSE.md']) {
     const res = await get(key)
@@ -83,4 +109,5 @@ test('serves no other file', async () => {
 test('needs a key where the server has one', async () => {
   process.env.BARRELMAN_API_KEY = 'secret'
   expect((await get('US')).status).toBe(401)
+  expect((await get('credits')).status).toBe(401)
 })

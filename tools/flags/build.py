@@ -6,11 +6,11 @@
 Which flags there are, their names, codes and Wikidata ids come from the
 name-suggestion-index, the list OpenStreetMap editors tag flagpoles from. The
 picture is the one Wikidata names for the flag, from Wikimedia Commons, and is
-taken only under a licence that asks for nothing. A country whose picture there
-asks for more gets that of the public domain set `country-flags`.
+taken where it is free, or free with a credit (CC BY and CC BY-SA). A country whose
+picture there asks for more gets that of the public domain set `country-flags`.
 
 Writes `assets/objects/flags/<key>.png`, `assets/objects/flags/index.json` with
-the source and licence of each, and the lookup between the marks in
+the source and licence of each and whom to credit, and the lookup between the marks in
 `import/create-detail-views.sql`. Nothing here is written by hand: to add a flag,
 add it to the name-suggestion-index. Downloads are kept in `--cache`.
 
@@ -32,6 +32,7 @@ import time
 import unicodedata
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 
 import resvg_py
@@ -49,10 +50,9 @@ COMMONS = "https://commons.wikimedia.org/w/api.php"
 AGENT = {"User-Agent": "flag-sheet-builder/1.0"}
 
 FREE = {"Public domain", "CC0", "Copyrighted free use"}
-# The red cross and trade marks may not be shown freely, whoever drew the picture.
-# Some countries protect their flag in the same way against use as a mark, which
-# showing where it flies is not.
-PROTECTED = {"trademarked", "ihl"}
+# Licences that ask for a credit, with their version. None that forbids changes or trade.
+CREDITED = re.compile(r"CC BY(-SA)? \d\.\d( [a-z]{2,3})?")
+SCALED = "Scaled down and reduced to a few colours"
 # Brands and their logos are left out.
 BRANDS = {"advertising"}
 # Pixels a picture has in all, so that cloths of one area are equally sharp.
@@ -109,13 +109,62 @@ def entities(ids, cache):
     return out
 
 
+class Words(HTMLParser):
+    """The text of a piece of HTML that a reader sees, without `boxes`, which hold notes and links to talk pages."""
+
+    VOID = {"br", "img", "hr", "wbr"}
+
+    def __init__(self, boxes):
+        super().__init__()
+        self.boxes = boxes
+        self.text, self.hidden = [], []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        style = (attrs.get("style") or "").replace(" ", "")
+        box = tag in ("div", "table", "sub", "sup")
+        skip = tag in ("style", "script") or "display:none" in style or (box and not self.boxes)
+        if tag not in self.VOID and (self.hidden or skip):
+            self.hidden.append(tag)
+        elif not self.hidden and tag in ("br", "p", "li", "div", "table"):
+            self.text.append(", ")
+
+    def handle_endtag(self, tag):
+        if tag in self.hidden:
+            while self.hidden.pop() != tag:
+                pass
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.text.append(data)
+
+
+def words(markup):
+    """A field of Commons as plain text on one line, or None where nothing is left. What is in boxes counts only
+    where there is nothing else."""
+    for boxes in (False, True):
+        reader = Words(boxes)
+        reader.feed(markup or "")
+        reader.close()
+        text = re.sub(r"( ?[,;])+", ",", " ".join("".join(reader.text).split())).strip(" ,").replace(":,", ":")
+        if text:
+            # What Commons writes where the author is only known from a claim.
+            assumed = re.fullmatch(r"No machine-readable author provided\. (.+) assumed \(based on copyright claims\)\.", text)
+            return assumed[1] if assumed else text
+    return None
+
+
+def secure(address):
+    return address and re.sub("^http:", "https:", address)
+
+
 def pictures(files, cache):
     """Where Commons has each file, and its licence."""
     out = {}
     for some in batches(files):
         answer = ask(
             COMMONS, cache, action="query", titles="|".join("File:" + f for f in some), prop="imageinfo", format="json",
-            iiprop="url|sha1|extmetadata", iiurlwidth=500, iiextmetadatafilter="LicenseShortName|Restrictions",
+            iiprop="url|sha1|extmetadata", iiurlwidth=500, iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|Attribution|ObjectName|Restrictions",
         )
         names = {n["to"]: n["from"] for n in answer["query"].get("normalized", [])}
         for page in answer["query"]["pages"].values():
@@ -126,6 +175,11 @@ def pictures(files, cache):
                 out[asked] = {
                     # A file that was replaced by another gives that one's address.
                     "leads on": f"/{asked.replace(' ', '_')}/" not in urllib.parse.unquote(info["thumburl"]), "url": info["thumburl"], "sha1": info["sha1"], "licence": meta.get("LicenseShortName"),
+                    "credit": {
+                        "author": words(meta.get("Attribution")) or words(meta.get("Artist")),
+                        "title": words(meta.get("ObjectName")) or Path(asked).stem,
+                        "licenceUrl": secure(meta.get("LicenseUrl")), "page": info["descriptionurl"], "changes": SCALED,
+                    },
                     "limits": set(filter(None, (meta.get("Restrictions") or "").split("|"))),
                 }
     return out
@@ -154,6 +208,13 @@ def keyed(items, known):
             keys[(named or own)[0]["id"]] = code
     same = {i["tags"]["flag:wikidata"]: keys[i["id"]] for i in items if i["id"] in keys and "flag:wikidata" in i["tags"]}
     return [(keys.get(i["id"]) or same.get(i["tags"].get("flag:wikidata")) or i["tags"].get("flag:wikidata"), i) for i in items]
+
+
+def usable(file):
+    """Whether a file may be shown: free, or with a credit that can be given in full."""
+    credit = file["credit"]
+    credited = CREDITED.fullmatch(file["licence"] or "") and credit["author"] and credit["licenceUrl"]
+    return file["licence"] in FREE or bool(credited)
 
 
 def drawing(item, known):
@@ -298,8 +359,10 @@ def main():
         nation = re.fullmatch("[A-Z]{2}", key) and item["tags"]["flag:type"] == "national"
         if file and file["limits"] & set(options.without):
             without.append(f"{item['displayName']}: left out, {', '.join(sorted(file['limits']))}")
-        elif file and file["licence"] in FREE and (nation or not file["limits"] & PROTECTED):
+        elif file and usable(file) and (file["licence"] in FREE or not nation or not fetch(COUNTRY_FLAGS.format(key.lower()), cache)):
             sources[key] = {"file": name, "licence": file["licence"], "sha1": file["sha1"], "limits": sorted(file["limits"]), "url": file["url"], "leads on": file["leads on"]}
+            if file["licence"] not in FREE:
+                sources[key] |= file["credit"]
         elif nation:
             limits = sorted(file["limits"]) if file else []
             sources[key] = {"file": f"country-flags/{key.lower()}", "licence": "Public domain", "limits": limits, "url": COUNTRY_FLAGS.format(key.lower()), "leads on": False}
