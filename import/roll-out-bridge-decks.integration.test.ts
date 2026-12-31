@@ -58,14 +58,14 @@ const enqueue = (lng: number) => sql`INSERT INTO detail_dirty (layer, box) VALUE
 const heightsOf = async (way: number) => (await sql`SELECT heights FROM bridge_decks WHERE ${String(way)} = ANY(ways::text[])`)[0]?.heights as number[]
 const use = (path?: string) => { if (path) process.env.BRIDGE_DECKS_LIDAR = path; else delete process.env.BRIDGE_DECKS_LIDAR }
 
-/** A file that has the decks of these ways 2 m higher at the middle than they stand. */
+/** A file that has the decks of these ways higher at the middle than they stand. */
 let written = 0
-async function measured(of: number[]): Promise<string> {
+async function measured(of: number[], rise = 2): Promise<string> {
   const rows = await sql`SELECT id, kind, layer, to_json(ways) AS ways, heights, ST_AsGeoJSON(geom, 7)::json->'coordinates' AS coords FROM bridge_decks WHERE ways::text[] && ${of.map(String)}::text[] ORDER BY id`
   const path = join(root, `profiles-${written++}.jsonl`)
   writeFileSync(path, sealLidar(rows.map(r => JSON.stringify({
     id: r.id, ways: r.ways, kind: r.kind, layer: r.layer, datum: 'NAVD88', survey: 'test', year: 2020, seen: r.coords.length,
-    line: r.coords.map(([lng, lat]: number[], i: number) => [lng, lat, Math.round((r.heights[i] + 2 * Math.sin((Math.PI * i) / (r.coords.length - 1))) * 100) / 100]),
+    line: r.coords.map(([lng, lat]: number[], i: number) => [lng, lat, Math.round((r.heights[i] + rise * Math.sin((Math.PI * i) / (r.coords.length - 1))) * 100) / 100]),
   })).join('\n')))
   return path
 }
@@ -190,6 +190,29 @@ run('a rollout of measured heights', () => {
     use()
     expect(await updateDecks(sql, flat(), 100)).toBe(0)
     expect(await queue()).toHaveLength(0)
+  }, 60_000)
+
+  test('an update leaves out a reading that would turn over a crossing with a deck of another cell', async () => {
+    // Over the middle bridge, with its own middle in the cell north of it.
+    await add([41, line([MIDDLE + 0.0001, Y - 0.004], [MIDDLE + 0.0001, Y + 0.05]), { ...bridge, layer: '2' }])
+    const north = cells.box(cells.at([toUnits(MIDDLE), toUnits(Y + 0.025)]))
+    await buildArea(sql, flat(), [...area, north], UPDATE_CELL / 1e7)
+    // Room enough under the crossing as it is built, not as it is stored below.
+    const lidar = await measured([21], 0.6)
+    const old = await heightsOf(21)
+    const run = async (over: number) => {
+      await sql`UPDATE bridge_decks SET heights = ARRAY(SELECT ${Math.max(...old) + over}::real FROM unnest(heights)) WHERE '41' = ANY(ways::text[])`
+      await enqueue(MIDDLE)
+      use(lidar)
+      expect(await updateDecks(sql, flat(), 100)).toBe(0)
+      use()
+      const now = await heightsOf(21)
+      return now[now.length >> 1] - old[old.length >> 1]
+    }
+    // Only the middle cell is built again: the queue's box touches no other.
+    await sql`DELETE FROM bridge_deck_cells WHERE cell = ${north.join(',')}`
+    expect(await run(5.4)).toBeCloseTo(0, 1)
+    expect(await run(12)).toBeCloseTo(0.6, 1)
   }, 60_000)
 
   test('builds and updates keep to the heights a rollout stands on, until it is finished with', async () => {

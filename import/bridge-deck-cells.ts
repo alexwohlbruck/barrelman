@@ -22,6 +22,7 @@ import type { Built } from '../src/lib/bridge-decks/queue'
 import { clearance, deckLevel, metres, TOWER, type Seamark, type Support } from '../src/lib/bridge-decks/elevation'
 import { chartedIn } from '../src/lib/bridge-decks/charted'
 import { geoidGap, terrainHeight } from '../src/lib/bridge-decks/datum'
+import { turns } from '../src/lib/structure-audit/order'
 import { surveyedWays, type Surveyed } from '../src/lib/bridge-decks/surveyed'
 import { box, chains, inside, lngLat, meet, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
 
@@ -278,9 +279,11 @@ export function lidarFile(path = process.env.BRIDGE_DECKS_LIDAR) {
     throw new Error(`bridge deck heights in ${path} cannot be used: ${(err as Error).message}`)
   }
 }
-function lidarFor(rows: Row[]) {
+function lidarFor(rows: Row[], without: ReadonlySet<string>) {
   const file = lidarFile()
-  return file && { profiles: file.profiles, members: new Map(rows.map(r => [Number(r.id), r])) }
+  if (!file) return undefined
+  const profiles = without.size ? new Map([...file.profiles].filter(([id]) => !without.has(id))) : file.profiles
+  return { profiles, members: new Map(rows.map(r => [Number(r.id), r])) }
 }
 
 /**
@@ -298,7 +301,7 @@ export async function lidarMismatch(sql: Sql): Promise<string | null> {
   return null
 }
 
-export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
+export async function inputFor(sql: Sql, rows: Row[], without: ReadonlySet<string> = new Set()): Promise<DeckInput> {
   const pins = await nodeHeights(sql, rows.map(r => r.id))
   const tagged = rows.map(r => toWay(r, pins))
   const xs = rows.flatMap(r => r.coords.map(c => c[0]))
@@ -424,7 +427,7 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
 
   // The ends of roads mapped as tunnels, near the decks: a street that goes on into one is not the terrain straight on.
-  const lidar = lidarFor(rows)
+  const lidar = lidarFor(rows, without)
   const mouthRows: Array<{ x: number; y: number; u: number; v: number; length: number }> = await sql`
     SELECT ST_X(ST_StartPoint(g.geom)) AS x, ST_Y(ST_StartPoint(g.geom)) AS y,
            ST_X(ST_EndPoint(g.geom)) AS u, ST_Y(ST_EndPoint(g.geom)) AS v,
@@ -506,7 +509,16 @@ async function keptIds(sql: Sql, boxes: UnitBox[], built: Deck[], ways: Way[]): 
  * deck now belongs to.
  */
 export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record: UnitBox[] = []): Promise<{ stored: number; built: Built[]; moved: UnitPoint[] }> {
-  const ready = await prepareBoxes(sql, dem, boxes)
+  let ready = await prepareBoxes(sql, dem, boxes)
+  // The decks around were built with these, but in cells of their own, which may have settled a doubtful reading otherwise.
+  const without = new Set<string>()
+  for (let round = 0; lidarFile() && round < TURN_ROUNDS; round++) {
+    const wrong = (await turnedOutside(sql, ready)).filter(id => !without.has(id))
+    if (!wrong.length) break
+    for (const id of wrong) without.add(id)
+    console.warn(`  built without a measured height, which would turn over a crossing with a deck of another cell: ${wrong.join(', ')}`)
+    ready = await prepareBoxes(sql, dem, boxes, without)
+  }
   const deleted = await sql.begin(tx => writeBoxes(tx as unknown as Sql, [ready], record)) as Set<string>
   if (ready.replaced.length) console.log(`  marked as kept, but replaced: ${ready.replaced.join(', ')}`)
   const written = new Set(ready.mine.map(p => p.d.id))
@@ -517,12 +529,34 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
   }
 }
 
-/** The decks of `boxes` as a build makes them, their meshes written to files and nothing yet to the database. */
-export async function prepareBoxes(sql: Sql, dem: Dem, boxes: UnitBox[]) {
+/** Times a build is done again without the readings that put its decks wrong to those stored around it. */
+const TURN_ROUNDS = 4
+
+/** The decks of a build that would change places with a stored deck of another box, or come too near it, though they stood right before. */
+async function turnedOutside(sql: Sql, { boxes, mine }: Prepared): Promise<string[]> {
+  if (!mine.length) return []
+  const [w, s, e, n] = [0, 1, 2, 3].map(i => (i < 2 ? Math.min : Math.max)(...mine.map(p => p.box[i])))
+  const rows: Array<{ id: string; kind: Kind; layer: number; edges: [number, number]; lefts: number[] | null; rights: number[] | null; heights: number[]; x: number; y: number; coords: number[][] }> = await sql`
+    SELECT id, kind, layer, edges, left_edges AS lefts, right_edges AS rights, heights, anchor_x AS x, anchor_y AS y, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords
+    FROM bridge_decks WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+  const stored = rows.map(r => ({ ...r, points: r.coords.map(([lng, lat]) => mercator(lng, lat)), sides: r.lefts && r.rights ? [r.lefts, r.rights] as [number[], number[]] : null }))
+  const now = new Map(mine.map(p => [p.d.id, p.d.heights]))
+  const own = stored.filter(r => now.get(r.id)?.length === r.heights.length)
+  const others = stored.filter(r => !now.has(r.id) && !boxes.some(b => contains(b, [r.x, r.y])))
+  const decks = [...own, ...others]
+  const before = decks.map(d => d.heights)
+  const outside = new Set(others.map(d => d.id))
+  return turns(decks, before, before.map((z, i) => (i < own.length ? now.get(decks[i].id)! : z)))
+    .flatMap(t => (outside.has(t.deck) === outside.has(t.other) ? [] : [outside.has(t.deck) ? t.other : t.deck]))
+    .filter(id => lidarFile()!.profiles.has(id))
+}
+
+/** The decks of `boxes` as a build makes them, their meshes written to files and nothing yet to the database; `without` the readings of these decks. */
+export async function prepareBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], without?: ReadonlySet<string>) {
   const around: Bbox = degreeBox([Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
     Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))])
   const rows = await waysAround(sql, around)
-  const input = rows.length ? await inputFor(sql, rows) : null
+  const input = rows.length ? await inputFor(sql, rows, without) : null
   const decks: Deck[] = input ? await buildDecks(input, dem) : []
   const placed = decks.map(d => {
     const lngLats = d.points.map(p => lngLat(p) as [number, number])
