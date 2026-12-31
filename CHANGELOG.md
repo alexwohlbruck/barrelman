@@ -10,11 +10,42 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* **Faster street furniture refreshes.** Run Build Map Detail Tile Indexes once after upgrading to limit bike rack clearance checks to buildings and barriers. Other objects skip the wall lookup unless they can turn toward or away from their surroundings. Tile contents are unchanged.
+
+### Changed
+
+* **Names of areas stand where OpenStreetMap puts them.** `campus_labels` and `aboriginal_lands` read a relation's `label` member, then its `admin_centre`, then a quarter or neighbourhood node of the same name, each only if it lies inside the area. Only without any of them is the name at the middle of the area's widest part, as before. No new import is needed: the next OSM Update fills the new `area_label_nodes` table from the extract it follows.
+
+* **Dumpster orientation.** The next rebuild of `street_furniture` (v9) adds facing directions for dumpsters and includes small disposal areas that are not buildings. Refresh cached furniture tiles after the rebuild.
+
+* **Waste disposal points in raw road tiles.** Clients laying out parking bays can avoid mapped dumpsters, including nodes outside any way. Rebuild existing road files to include them.
+
 ### Added
 
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
+
+* `object_lines` tiles carry more of what is mapped, for clients that build barriers along their lines: `fence_type`, `wall`, `material`, `colour`, `kerb`, `width`, `metres`, `area`, `sides`, `layer` and `min_height`, and the kinds jersey, noise and cable barrier, handrail, chain, rope, ditch, kerb and gate. Existing kinds and fields are unchanged. The layer keeps serving what it has, with the new fields empty, until the API has rebuilt it after it starts.
+
 * **Parking lots and platforms mapped as relations.** Raw road tiles (`osm_roads`) held only those mapped as one closed way; the 2 % of lots mapped as multipolygons, mostly the large ones with islands, were missing. Their outer and inner outlines are now sent as closed ways with tags of their own (`ring`, `ring:of`, `relation`) and ids from 10¹². They carry no `amenity`, so a client that does not know them sees no difference. Only from a road file: build it again after the upgrade.
+
+## [0.10.106] - 2026-12-30
+
+### Added
+
+* **Nets, goals and tables.** Single pitches now place padel and badminton nets, handball and futsal goals, field and ice hockey goals, and table tennis tables.
+
+### Fixed
+
+* **Tennis blocks.** Courts follow the orientation and count that best fit the mapped outline. Large blocks no longer lose nets or hoops to the old numbering limit. Existing installations need to recreate the `sport_pitches` materialized view and its indexes from the new SQL for that fix. Refreshing the old view only updates placement.
+
+## [0.10.105] - 2026-12-30
+
+### Added
+
+* **Tyre walls and pit lanes.** The `raceways` layer now includes mapped tyre barriers as `kind=tyres`. Renderers should draw only `kind=line` and `kind=area` as track. Dedicated pit lanes default to 8 m where no width is mapped. Named kart tracks tagged for multiple sports use karting widths. Startup refreshes the stored layer to v3.
 
 ## [0.10.104] - 2026-12-29
 

@@ -117,12 +117,12 @@ describe('pathStructures', () => {
     expect(all[2]).toMatchObject({ kind: 'ground', startDistance: 200, endDistance: 260, profile: [[200, 16, 6], [260, 18, 8]] })
   })
 
-  test('a part missing from a deep tunnel does not bring the path to the surface', () => {
+  test('a mapped surface gap between two road tunnels still returns to ground', () => {
     const bore = (way: number, from: number, to: number): Carrier => ({ ...level('', way, from, to, -9), id: undefined, kind: 'tunnel' })
     const all = pathStructures(straight(0, 1000), [
       { startDistance: 0, endDistance: 400, kind: 'tunnel', way: 1 }, { startDistance: 700, endDistance: 1000, kind: 'tunnel', way: 2 },
     ], [bore(1, 0, 400), bore(2, 700, 1000)])
-    expect(all.flatMap(s => s.profile!.map(p => p[2]))).toEqual([-9, -9, -9, -9, -9, -9])
+    expect(all.flatMap(s => s.profile!.map(p => p[2]))).toEqual([-9, -9, -9, 0, 0, -9, -9, -9])
   })
 
   test('a path that ends before it is down stays off the ground there', () => {
