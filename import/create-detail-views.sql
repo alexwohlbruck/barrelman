@@ -187,16 +187,28 @@ FROM geo_places
 WHERE geom_type = 'area'
   AND admin_level IS NOT NULL;
 
+-- The nodes an area relation names for its label, filled by osm2pgsql-flex.lua.
+-- Created here for a database imported before the style had it, where
+-- scripts/backfill-area-label-nodes.sh fills it.
+--
+-- An area's name stands where OSM puts it: at its `label` member, then its
+-- `admin_centre`, then a quarter or neighbourhood node of the same name, each
+-- only if it lies inside the area. Without any of them it stands at the middle
+-- of the widest part.
+CREATE TABLE IF NOT EXISTS area_label_nodes (relation_id int8 NOT NULL, role text NOT NULL, node_id int8 NOT NULL);
+CREATE INDEX IF NOT EXISTS area_label_nodes_relation_id_idx ON area_label_nodes (relation_id);
+
 -- Indigenous lands: reserves, Inuit Owned Lands, settlement lands, tribal
 -- lands. One row per parcel, because a land claim is often hundreds of them
--- under one relation and each is labelled on its own, with `label` at its
--- pole of inaccessibility. `name_local` is the name in an Indigenous language
--- where one is tagged, shown over `name`. MATERIALIZED so a tile does not
--- dump and label every parcel in view on each request.
+-- under one relation and each is labelled on its own, with `label` at the
+-- place OSM gives it, else at its pole of inaccessibility. `name_local` is the
+-- name in an Indigenous language where one is tagged, shown over `name`.
+-- MATERIALIZED so a tile does not dump and label every parcel in view on each
+-- request.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'aboriginal_lands' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('aboriginal_lands'), 'pg_class'), '') <> 'v1' THEN
+    AND COALESCE(obj_description(to_regclass('aboriginal_lands'), 'pg_class'), '') <> 'v2' THEN
     DROP MATERIALIZED VIEW aboriginal_lands;
   END IF;
 END $$;
@@ -204,6 +216,7 @@ END $$;
 CREATE MATERIALIZED VIEW IF NOT EXISTS aboriginal_lands AS
 WITH lands AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS land_fid,
+         CASE osm_type WHEN 'R' THEN osm_id END AS relation_id,
          id, geom,
          COALESCE(NULLIF(tags->>'name:en', ''), NULLIF(tags->>'name', '')) AS name,
          COALESCE(NULLIF(tags->>'name:iu', ''), NULLIF(tags->>'name:ike', ''), NULLIF(tags->>'name:ikt', ''),
@@ -215,21 +228,37 @@ WITH lands AS MATERIALIZED (
     AND (tags @> '{"boundary": "aboriginal_lands"}'
          OR tags @> '{"boundary": "protected_area", "protect_class": "24"}')
 ),
-parcels AS (
-  SELECT l.land_fid, l.id, l.name, l.name_local, d.path[1] AS part, d.geom
+parcels AS MATERIALIZED (
+  SELECT l.land_fid * 65536 + COALESCE(d.path[1], 1) AS fid,
+         l.relation_id, l.id, l.name, l.name_local, d.geom
   FROM lands l CROSS JOIN LATERAL ST_Dump(l.geom) d
+  WHERE ST_GeometryType(d.geom) = 'ST_Polygon'
+),
+placed AS (
+  SELECT DISTINCT ON (fid) fid, point
+  FROM (
+    SELECT a.fid, CASE m.role WHEN 'label' THEN 0 ELSE 1 END AS choice, n.osm_id, n.centroid AS point
+    FROM parcels a
+    JOIN area_label_nodes m ON m.relation_id = a.relation_id
+    JOIN geo_places n ON n.osm_type = 'N' AND n.osm_id = m.node_id
+    WHERE ST_Intersects(a.geom, n.centroid)
+    UNION ALL
+    SELECT a.fid, 2, n.osm_id, n.centroid
+    FROM parcels a
+    JOIN geo_places n ON lower(n.name) = lower(a.name) AND ST_Intersects(a.geom, n.centroid)
+    WHERE n.geom_type = 'point' AND n.tags->>'place' IN ('quarter', 'neighbourhood') AND n.name IS NOT NULL
+  ) candidates
+  ORDER BY fid, choice, osm_id
 )
-SELECT land_fid * 65536 + COALESCE(part, 1) AS fid,
-       id, name,
+SELECT fid, id, name,
        NULLIF(name_local, name) AS name_local,
        ST_Area(geom::geography)::real AS area,
        geom,
-       (ST_MaximumInscribedCircle(geom)).center AS label
-FROM parcels
-WHERE ST_GeometryType(geom) = 'ST_Polygon'
+       COALESCE(placed.point, (ST_MaximumInscribedCircle(geom)).center) AS label
+FROM parcels LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW aboriginal_lands IS 'v1';
+COMMENT ON MATERIALIZED VIEW aboriginal_lands IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS aboriginal_lands_fid_idx ON aboriginal_lands (fid);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_geom_idx ON aboriginal_lands USING GIST (geom);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_label_idx ON aboriginal_lands USING GIST (label);
@@ -472,17 +501,20 @@ $$;
 -- OSM's own `direction` wins. Under one bench in thirty carries it, so anything
 -- with a front is otherwise turned to face its nearest way: benches, tables,
 -- racks and fountains face a road or path within 14 m; lamps and billboards
--- face a carriageway (25 m and 60 m), lamps falling back to a path. An object
+-- face a carriageway (25 m and 60 m), lamps falling back to a path, and so do
+-- dumpsters (`waste_disposal`, 25 m), for the truck that empties them. An object
 -- standing on its way turns side-on to it, those on one way all to the same
--- side. Bins and bollards have no front and no bearing.
+-- side. Litter bins, recycling and bollards have no front and no bearing.
 --
 -- What is right beside a bench says more than its path does. It has its back to
 -- a building, wall, fence or lawn directly behind it, and looks at water or a
 -- playground directly in front. `beside` below lists these with the distance up
--- to which they agree with benches that have a mapped direction.
+-- to which they agree with benches that have a mapped direction. A dumpster has
+-- its back to a building, wall or fence as near as that.
 --
 -- A bench mapped as a line or an area stands at its middle and faces across its
--- length, to the side the rules above say.
+-- length, to the side the rules above say. So does a dumpster mapped as an area,
+-- unless that is a building of its own.
 --
 -- Stored for the same reason as buildings_3d below: these lookups are joins,
 -- which Martin cannot push its tile envelope into.
@@ -530,8 +562,10 @@ WITH furniture AS MATERIALIZED (
          COALESCE(tags->>'fountain' = 'nozzle', false) as nozzle, tags,
          CASE WHEN tags->>'amenity' = 'fountain' THEN tags END as fountain
   FROM geo_places
-  WHERE (geom_type = 'point' OR (tags->>'amenity' = 'bench'
-           AND (geom_type = 'area' OR GeometryType(geom) = 'LINESTRING')))
+  WHERE (geom_type = 'point'
+         OR (tags->>'amenity' = 'bench' AND (geom_type = 'area' OR GeometryType(geom) = 'LINESTRING'))
+         OR (tags->>'amenity' = 'waste_disposal' AND geom_type = 'area' AND ST_Area(geom::geography) <= 100
+             AND COALESCE(tags->>'building', 'no') = 'no'))
     AND (tags->>'amenity' IN ('bench', 'waste_basket', 'recycling', 'waste_disposal',
                               'drinking_water', 'bicycle_parking', 'fountain')
          OR tags->>'leisure' = 'picnic_table'
@@ -552,7 +586,7 @@ facing AS (
          CASE
            WHEN f.direction IS NOT NULL THEN NULL
            WHEN f.kind IN ('bench', 'picnic_table', 'bicycle_parking', 'bicycle_lockers', 'bicycle_shed', 'drinking_water') THEN 'path'
-           WHEN f.kind IN ('street_lamp', 'billboard') THEN 'road'
+           WHEN f.kind IN ('street_lamp', 'billboard', 'waste_disposal') THEN 'road'
          END as faces,
          -- The bearing a bench's length runs in, where it is longer than wide.
          CASE WHEN f.direction IS NULL AND f.shape IS NOT NULL THEN (
@@ -570,7 +604,7 @@ facing AS (
                    WHERE ST_GeometryType(b.box) = 'ST_Polygon') p
            ) s ON true
          ) END as along,
-         CASE f.kind WHEN 'billboard' THEN 60 WHEN 'street_lamp' THEN 25 ELSE 14 END as reach
+         CASE f.kind WHEN 'billboard' THEN 60 WHEN 'street_lamp' THEN 25 WHEN 'waste_disposal' THEN 25 ELSE 14 END as reach
   FROM furniture f
 )
 SELECT f.fid, f.id, f.centroid,
@@ -627,7 +661,9 @@ LEFT JOIN LATERAL (
     SELECT p, ST_ClosestPoint(ST_Transform(s.geom, 3857), p) as closest
     FROM (SELECT ST_Transform(f.centroid, 3857) as p) q
   ) m
-  WHERE (f.kind = 'bench' OR d.form IN ('wall_loops', 'anchors') AND k.rank <= 2) AND f.direction IS NULL
+  -- Keep the outer-only test separate so other objects never probe the index.
+  WHERE f.direction IS NULL AND (f.kind IN ('bench', 'waste_disposal') OR d.form IN ('wall_loops', 'anchors'))
+    AND (f.kind = 'bench' OR k.rank <= 2 OR (f.kind = 'waste_disposal' AND k.rank <= 3))
     AND s.geom_type IN ('line', 'area') AND k.rank IS NOT NULL
     AND ST_DWithin(s.geom, f.centroid, 5 / 111320.0 / cos(radians(ST_Y(f.centroid))))
     -- Touching or around the bench it says nothing about a side.
@@ -729,7 +765,7 @@ WHERE a.geom_type = 'area' AND a.tags->>'amenity' = 'fountain'
   AND COALESCE(a.tags->>'indoor', 'no') = 'no'
   AND COALESCE(a.tags->>'location', '') NOT IN ('indoor', 'underground')
   AND a.area_m2 BETWEEN 1 AND 10000;
-SELECT ensure_stored_layer('street_furniture', 'v8');
+SELECT ensure_stored_layer('street_furniture', 'v9');
 
 -- Fixtures: what a person finds their way by at street level, drawn as small
 -- square signs. A building's entrances and exits, a station's stairs down, a
@@ -767,8 +803,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
 
 -- Campus labels: the name of a place whose grounds are big enough to read as an
--- area, centred on them. `fid`, served again as `poi_id` for clients that
--- promote a property to the feature id, is the id the basemap gives the same
+-- area, where OSM puts it or else centred on them. `fid`, served again as
+-- `poi_id` for clients that promote a property to the feature id, is the id the basemap gives the same
 -- place's POI (osm_id * 10 + 1 node, 2 way, 3 relation), so a client can hide
 -- that POI and open the same place on a click. `label_zoom` is the first zoom at which the
 -- grounds are about 250 px across on a 512 px tile.
@@ -790,15 +826,15 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v4' THEN
+    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v5' THEN
     DROP MATERIALIZED VIEW campus_labels;
   END IF;
 END $$;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
-SELECT fid, fid AS poi_id, id, name, class, label_zoom, campus_label_point(geom) AS label_point, geom
-FROM (
+WITH areas AS (
   SELECT (osm_id * 10 + CASE osm_type WHEN 'W' THEN 2 ELSE 3 END) AS fid,
+         CASE osm_type WHEN 'R' THEN osm_id END AS relation_id,
          id, name, geom,
          CASE
            WHEN tags->>'aeroway' = 'aerodrome' THEN 'airport'
@@ -825,11 +861,30 @@ FROM (
          OR (tags->>'landuse' IN ('residential', 'commercial', 'industrial') AND area_m2 < 1000000))
     AND COALESCE(tags->>'amenity', '') NOT IN ('parking', 'parking_space', 'bicycle_parking', 'motorcycle_parking')
     AND COALESCE(tags->>'leisure', '') NOT IN ('pitch', 'track', 'swimming_pool')
-) areas
-WHERE label_zoom <= 18
+),
+grounds AS MATERIALIZED (SELECT * FROM areas WHERE label_zoom <= 18),
+placed AS (
+  SELECT DISTINCT ON (fid) fid, point
+  FROM (
+    SELECT a.fid, CASE m.role WHEN 'label' THEN 0 ELSE 1 END AS choice, n.osm_id, n.centroid AS point
+    FROM grounds a
+    JOIN area_label_nodes m ON m.relation_id = a.relation_id
+    JOIN geo_places n ON n.osm_type = 'N' AND n.osm_id = m.node_id
+    WHERE ST_Intersects(a.geom, n.centroid)
+    UNION ALL
+    SELECT a.fid, 2, n.osm_id, n.centroid
+    FROM grounds a
+    JOIN geo_places n ON lower(n.name) = lower(a.name) AND ST_Intersects(a.geom, n.centroid)
+    WHERE n.geom_type = 'point' AND n.tags->>'place' IN ('quarter', 'neighbourhood') AND n.name IS NOT NULL
+  ) candidates
+  ORDER BY fid, choice, osm_id
+)
+SELECT fid, fid AS poi_id, id, name, class, label_zoom,
+       COALESCE(placed.point, campus_label_point(geom)) AS label_point, geom
+FROM grounds LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW campus_labels IS 'v4';
+COMMENT ON MATERIALIZED VIEW campus_labels IS 'v5';
 CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
 CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
 CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (geom);
@@ -842,6 +897,13 @@ CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (g
 -- tagged height in metres where there is one. `line` is a power line's own
 -- `line` tag, where `busbar` and `bay` mark wiring inside a substation, which
 -- stands on low gantries rather than towers.
+--
+-- Barriers also carry their tags as mapped, for a client that builds them along
+-- the line: `fence_type`, `wall`, `material`, `colour`, `kerb`, and numeric
+-- `width`, `layer` and `min_height`. `metres` is the height with feet
+-- converted, which `height` reads as metres. `area` marks a polygon that is
+-- solid rather than a ring. Gates come as points on the barrier they open, and
+-- `handrail` also as the line of a flight of steps, with the `sides` it is on.
 DROP VIEW IF EXISTS object_lines_live;
 CREATE VIEW object_lines_live AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
@@ -849,19 +911,62 @@ SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) a
        CASE
          WHEN tags->>'power' = 'line' THEN 'power_line'
          WHEN tags->>'power' = 'minor_line' THEN 'power_minor_line'
-         WHEN tags ? 'railway' THEN 'catenary'
+         WHEN tags->>'highway' = 'steps' AND NOT tags ? 'barrier' THEN 'handrail'
+         WHEN tags ? 'railway' AND geom_type <> 'point'
+           AND (tags->>'electrified' = 'contact_line'
+                OR tags->>'barrier' IN ('fence', 'wall', 'retaining_wall', 'hedge', 'guard_rail', 'city_wall'))
+           THEN 'catenary'
          ELSE tags->>'barrier'
        END as kind,
        substring(tags->>'height' from '^[0-9]+(?:\.[0-9]+)?')::real as height,
-       CASE WHEN tags ? 'power' THEN tags->>'line' END as line
+       CASE WHEN tags ? 'power' THEN tags->>'line' END as line,
+       b.fence_type, b.wall, b.material, b.colour, b.kerb, b.width, b.metres,
+       b.area, b.sides, b.layer, b.min_height
 FROM geo_places
-WHERE geom_type IN ('line', 'area')
-  AND (tags->>'barrier' IN ('fence', 'wall', 'retaining_wall', 'hedge', 'guard_rail', 'city_wall')
+LEFT JOIN LATERAL (
+  SELECT tags->>'fence_type' as fence_type,
+         tags->>'wall' as wall,
+         tags->>'material' as material,
+         COALESCE(tags->>'colour', tags->>'color') as colour,
+         tags->>'kerb' as kerb,
+         substring(tags->>'width' from '^[0-9]{1,3}(?:\.[0-9]+)?(?=\s*(?:m|$))')::real as width,
+         (CASE
+            WHEN tags->>'height' ~ '^[0-9]{1,3}\s*(''|ft|feet)' THEN
+              0.3048 * (substring(tags->>'height' from '^[0-9]+')::real
+                + COALESCE(substring(tags->>'height' from '''\s*([0-9]{1,2})')::real / 12, 0))
+            ELSE substring(tags->>'height' from '^[0-9]{1,3}(?:\.[0-9]+)?(?=\s*(?:m|$))')::real
+          END)::real as metres,
+         NULLIF(tags->>'area', 'no') as area,
+         CASE
+           WHEN NOT tags ? 'highway' THEN NULL
+           WHEN tags->>'handrail' IN ('left', 'right', 'both', 'center') THEN tags->>'handrail'
+           WHEN tags->>'handrail:left' = 'yes' AND tags->>'handrail:right' = 'yes' THEN 'both'
+           WHEN tags->>'handrail:left' = 'yes' THEN 'left'
+           WHEN tags->>'handrail:right' = 'yes' THEN 'right'
+           WHEN tags->>'handrail:center' = 'yes' THEN 'center'
+           ELSE 'both'
+         END as sides,
+         substring(tags->>'layer' from '^-?[0-9]{1,2}$')::int as layer,
+         substring(tags->>'min_height' from '^[0-9]{1,3}(?:\.[0-9]+)?')::real as min_height
+  WHERE tags ? 'barrier' OR tags->>'highway' = 'steps'
+) b ON true
+WHERE (geom_type = 'point'
+       AND tags->>'barrier' IN ('gate', 'lift_gate', 'swing_gate', 'sliding_gate', 'kissing_gate',
+                                'wicket_gate', 'entrance', 'stile'))
+   OR geom_type IN ('line', 'area')
+  AND (tags->>'barrier' IN ('fence', 'wall', 'retaining_wall', 'hedge', 'guard_rail', 'city_wall',
+                            'jersey_barrier', 'noise_barrier', 'sound_barrier', 'cable_barrier',
+                            'handrail', 'chain', 'rope', 'ditch', 'kerb', 'gate', 'lift_gate',
+                            'swing_gate', 'sliding_gate')
+       OR (geom_type = 'line' AND tags->>'highway' = 'steps'
+           AND (tags->>'handrail' IN ('yes', 'left', 'right', 'both', 'center')
+                OR tags->>'handrail:left' = 'yes' OR tags->>'handrail:right' = 'yes'
+                OR tags->>'handrail:center' = 'yes'))
        OR (geom_type = 'line' AND tags->>'power' IN ('line', 'minor_line'))
        OR (geom_type = 'line' AND tags->>'electrified' = 'contact_line'
            AND tags->>'railway' IN ('rail', 'light_rail', 'tram', 'narrow_gauge', 'subway')
            AND COALESCE(tags->>'tunnel', 'no') = 'no'));
-SELECT ensure_stored_layer('object_lines', 'v1');
+SELECT ensure_stored_layer('object_lines', 'v2');
 
 -- Outdoor flights of steps with what a client needs to build them: the way or
 -- the area they are mapped as, and the tags that size them. The basemap draws
@@ -1100,7 +1205,10 @@ SELECT ensure_stored_layer('sport_tracks', 'v2');
 --  - `kind` is `line` for a course, along its middle and the way it is driven,
 --    and `area` for tarmac mapped as a surface (`area=yes`, multipolygons).
 --    The import makes an area of every closed way, so a lap comes as its ring.
---  - `sport` is the first value of the tag.
+--    `tyres` is a mapped wall of tyres (`barrier=tyres`), which has nothing else.
+--  - `sport` is the first value of the tag, or `karting` where that is another one
+--    and the name says kart.
+--  - `pit` marks the lane past the pits, by its tag or a name that is just that.
 --  - `width` in metres is the tag, else what is usual for the sport. A kart
 --    track is wide or narrow by its length, all of its ways together, and no
 --    wider than its bends leave room for: two stretches side by side stay two.
@@ -1113,14 +1221,16 @@ WITH course AS MATERIALIZED (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, id,
          g.geom, ST_Transform(g.geom, 3857) as merc, cos(radians(ST_Y(centroid))) as k,
          CASE WHEN g.surface THEN 'area' ELSE 'line' END as kind,
-         NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') as sport,
+         CASE WHEN lower(tags->>'sport') ~ '(^|;)\s*karting\s*(;|$)' AND tags->>'name' ~* 'kart' THEN 'karting'
+              ELSE NULLIF(lower(trim(split_part(tags->>'sport', ';', 1))), '') END as sport,
          NULLIF(tags->>'surface', '') as surface,
          substring(tags->>'width' from '^\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*m?\s*$')::float8 as tagged,
          -- A pit lane can double as a short circuit. Do not classify an
          -- alternating or multi-use stretch from a name fragment.
-         CASE WHEN COALESCE(tags->>'oneway','') <> 'alternating' AND COALESCE(name,'') NOT LIKE '%;%' AND
-             (tags->>'raceway' IN ('pit_lane','pit_entry','pit_exit') OR tags->>'service' = 'pit_lane'
-              OR lower(btrim(name)) ~ '(^| )pit (lane|entry|exit)$')
+         CASE WHEN COALESCE(tags->>'oneway','') <> 'alternating' AND COALESCE(name, tags->>'name', '') NOT LIKE '%;%' AND
+             (tags->>'raceway' IN ('pit_lane','pit_entry','pit_exit','pitlane','pit') OR tags->>'service' IN ('pit_lane','pitlane','pit')
+              OR lower(btrim(COALESCE(name, tags->>'name'))) ~ '(^| )pit (lane|entry|exit)$'
+              OR lower(btrim(COALESCE(name, tags->>'name'))) ~ '^pit ?(lane|road)$')
            THEN true END AS pit,
          COALESCE(tags->>'bridge', 'no') <> 'no' as bridge,
          COALESCE(substring(tags->>'layer' from '^\s*([+-]?[0-9]{1,2})\s*$')::smallint,
@@ -1172,6 +1282,7 @@ room AS MATERIALIZED (
 SELECT t.fid, t.id, t.geom, t.kind, t.sport, t.surface,
        round(CASE
          WHEN t.tagged BETWEEN 1.5 AND 40 THEN t.tagged
+         WHEN t.pit AND t.sport IS DISTINCT FROM 'karting' THEN 8
          WHEN t.sport = 'karting' THEN
            greatest(3, least(CASE WHEN s.len < 400 THEN 5 WHEN s.len < 800 THEN 6.5 ELSE 8 END, 0.8 * r.apart))
          WHEN t.sport IN ('rc_car', 'model_racing') THEN 3
@@ -1185,13 +1296,19 @@ FROM track t
 JOIN size s ON s.sport IS NOT DISTINCT FROM t.sport AND s.track = t.track
 LEFT JOIN room r ON r.track = t.track AND t.sport = 'karting'
 UNION ALL
-SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer, NULL
+SELECT fid, id, geom, kind, sport, surface, NULL, bridge, layer, pit
 FROM course WHERE kind = 'area'
+UNION ALL
+SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), id,
+       CASE WHEN geom_type = 'area' THEN ST_Boundary(geom) ELSE geom END, 'tyres',
+       NULL, NULL, NULL, false, 0::smallint, NULL
+FROM geo_places
+WHERE geom_type IN ('line', 'area') AND tags @> '{"barrier": "tyres"}'
 UNION ALL
 SELECT osm_id * 4, id, geom, 'start_finish', NULL, NULL, NULL, NULL, NULL, NULL
 FROM geo_places WHERE osm_type = 'N' AND geom_type = 'point'
   AND (tags @> '{"raceway":"start-finish"}' OR tags @> '{"raceway":"start_finish"}');
-SELECT ensure_stored_layer('raceways', 'v2');
+SELECT ensure_stored_layer('raceways', 'v3');
 
 -- Roller coaster tracks: `roller_coaster=track`, and the older
 -- `railway=roller_coaster` that some parks still carry.
@@ -2322,6 +2439,26 @@ BEGIN
       UNION ALL
       SELECT 'football-goalpost', ST_MakePoint(side_ * hl, 0), CASE WHEN side_ = 1 THEN 180 ELSE 0 END::float8, 5.64::float8
       FROM unnest(ARRAY[-1, 1]) side_;
+  -- What follows has its nets, goals and tables placed, but no markings.
+  ELSIF sport IN ('padel', 'badminton') THEN
+    RETURN QUERY VALUES
+      (sport || '-net', ST_MakePoint(0, 0), 0::float8, CASE sport WHEN 'padel' THEN 10 ELSE 6.1 END::float8);
+  ELSIF sport = 'table_tennis' THEN
+    RETURN QUERY VALUES ('table-tennis', ST_MakePoint(0, 0), 0::float8, NULL::float8);
+  ELSIF sport IN ('handball', 'team_handball', 'futsal', 'field_hockey', 'ice_hockey') THEN
+    -- On the goal lines: at the pitch's ends, or where the rules put them if
+    -- the outline takes in the ground around. On ice they are 4 m from the end.
+    hl := CASE sport
+      WHEN 'field_hockey' THEN least(len / 2, 45.7)
+      WHEN 'ice_hockey' THEN len / 2 - 4
+      ELSE least(len / 2, 20)
+    END;
+    RETURN QUERY
+      SELECT CASE sport WHEN 'field_hockey' THEN 'hockey-goal' WHEN 'ice_hockey' THEN 'ice-hockey-goal' ELSE 'handball-goal' END,
+             ST_MakePoint(side_ * hl, 0),
+             CASE WHEN side_ = 1 THEN 180 ELSE 0 END::float8,
+             CASE sport WHEN 'field_hockey' THEN 3.66 WHEN 'ice_hockey' THEN 1.83 ELSE 3 END::float8
+      FROM unnest(ARRAY[-1, 1]) side_;
   END IF;
 END
 $$;
@@ -2341,12 +2478,36 @@ DECLARE
   ny int;
   s float8;
   half boolean := false;
+  -- Whether courts lie across the pitch's long axis.
+  turned boolean := false;
+  along float8 := len;
+  across float8 := wid;
 BEGIN
   IF sport IN ('soccer', 'american_football') THEN
     IF (sport = 'soccer' AND len BETWEEN 40 AND 130 AND wid BETWEEN 25 AND 100)
        OR (sport = 'american_football' AND len BETWEEN 80 AND 125 AND wid BETWEEN 40 AND 60) THEN
       RETURN QUERY SELECT * FROM pitch_template(sport, len, wid);
     END IF;
+    RETURN;
+  END IF;
+
+  -- One court alone, by its size: a block of them does not say which way its
+  -- courts lie, and a wall for American handball has no goals.
+  IF EXISTS (
+    SELECT 1
+    FROM (VALUES
+      ('padel', 18.0, 26.0, 9.0, 14.0),
+      ('badminton', 12.0, 19.0, 5.5, 10.5),
+      ('handball', 36.0, 52.0, 17.0, 32.0),
+      ('team_handball', 36.0, 52.0, 17.0, 32.0),
+      ('futsal', 25.0, 46.0, 14.0, 28.0),
+      ('field_hockey', 80.0, 110.0, 45.0, 70.0),
+      ('ice_hockey', 50.0, 65.0, 24.0, 34.0),
+      ('table_tennis', 2.2, 14.0, 1.2, 8.0)
+    ) c(sport, l0, l1, w0, w1)
+    WHERE c.sport = pitch_layout.sport AND len BETWEEN l0 AND l1 AND wid BETWEEN w0 AND w1
+  ) THEN
+    RETURN QUERY SELECT * FROM pitch_template(sport, len, wid);
     RETURN;
   END IF;
 
@@ -2364,21 +2525,41 @@ BEGIN
     RETURN;
   END IF;
 
-  nx := least(6, greatest(1, floor(len / cell_len)::int));
-  ny := least(6, greatest(1, floor(wid / cell_wid)::int));
+  IF sport = 'tennis' THEN
+    -- Courts lie side by side in most blocks, which so are longer across them
+    -- than along. Take the rows and the way round that come nearest to the
+    -- usual 36 by 16.5 m for each court; several need room between them.
+    SELECT f.turned, f.a, f.b, f.i, f.j INTO turned, along, across, nx, ny
+    FROM (
+      SELECT o.turned, o.a, o.b, i, j,
+             abs(ln(o.a / i / 36)) + abs(ln(o.b / j / 16.5)) AS off
+      FROM (VALUES (false, len, wid), (true, wid, len)) o(turned, a, b)
+      CROSS JOIN generate_series(1, 6) i
+      CROSS JOIN generate_series(1, 12) j
+      WHERE i * j = 1 OR (o.a / i >= 1.2 * court_len AND o.b / j >= 1.25 * court_wid)
+    ) f
+    ORDER BY f.off, f.turned
+    LIMIT 1;
+  ELSE
+    nx := least(6, greatest(1, floor(len / cell_len)::int));
+    ny := least(6, greatest(1, floor(wid / cell_wid)::int));
+  END IF;
   IF sport = 'basketball' AND nx * ny = 1 AND len < 20 THEN
     half := true;
     court_len := 14;
   END IF;
-  s := least(1, (len / nx) / court_len, (wid / ny) / court_wid);
+  s := least(1, (along / nx) / court_len, (across / ny) / court_wid);
   IF s < 0.6 THEN
     RETURN;
   END IF;
 
   RETURN QUERY
     SELECT t.prop,
-           ST_Affine(t.geom, s, 0, 0, s, (i - (nx - 1) / 2.0) * len / nx, (j - (ny - 1) / 2.0) * wid / ny),
-           t.facing,
+           CASE WHEN turned
+             THEN ST_Affine(t.geom, 0, -s, s, 0, (j - (ny - 1) / 2.0) * across / ny, (i - (nx - 1) / 2.0) * along / nx)
+             ELSE ST_Affine(t.geom, s, 0, 0, s, (i - (nx - 1) / 2.0) * along / nx, (j - (ny - 1) / 2.0) * across / ny)
+           END,
+           t.facing - CASE WHEN turned THEN 90 ELSE 0 END,
            t.size * s
     FROM generate_series(0, nx - 1) i
     CROSS JOIN generate_series(0, ny - 1) j
@@ -2438,7 +2619,9 @@ fitted AS (
 -- other pitches, a block of courts mapped both as one and one by one.
 layout AS (
   SELECT f.fid, f.id, f.sport, f.center, f.azimuth, l.prop, l.geom, l.facing, l.size,
-         row_number() OVER (PARTITION BY f.fid ORDER BY l.prop NULLS FIRST) as n
+         -- Lines are not counted with the props: those of eight courts alone
+         -- would use up the 62 numbers a pitch has.
+         row_number() OVER (PARTITION BY f.fid, l.prop IS NULL ORDER BY l.prop) as n
   FROM fitted f
   CROSS JOIN LATERAL pitch_layout(f.sport, f.len, f.wid) l
   WHERE f.fill >= 0.8

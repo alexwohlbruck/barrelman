@@ -1087,7 +1087,7 @@ export interface paths {
          *
          *     This is **not** a vector tile. It keeps what one loses: node ids, so ways that share a node still do; coordinates at OSM's own precision (1e-7°); and whole ways, uncut.
          *
-         *     **What is in it.** Every road for motor traffic, cycleway, mapped sidewalk, crossing and traffic island (`highway=*`), every `area:highway` outline and every `amenity=parking` outline that comes within 250 m of the tile, and motorways, trunk roads and their links within 1 km. Neighbouring tiles therefore hold the same roads around the edge they share, and overlap: match by id. Ways carry the tags that shape a street (lanes, turns, widths, sidewalks, parking, bridges and so on, and `name` and `ref`); nodes carry signals, crossings, signs, kerbs and barriers. Further tags may be added.
+         *     **What is in it.** Every road for motor traffic, cycleway, mapped sidewalk, crossing and traffic island (`highway=*`), every `area:highway` outline and every `amenity=parking` outline that comes within 250 m of the tile, and motorways, trunk roads and their links within 1 km. Neighbouring tiles therefore hold the same roads around the edge they share, and overlap: match by id. Ways carry the tags that shape a street (lanes, turns, widths, sidewalks, parking, bridges and so on, and `name` and `ref`); nodes carry signals, crossings, signs, kerbs and barriers. Waste disposal nodes (`amenity=waste_disposal`) within 250 m are included even when no way uses them. Further tags may be added.
          *
          *     **Format.** Version 1. Every number is an unsigned LEB128 varint, and signed ones are zigzag encoded first. In order:
          *
@@ -1100,7 +1100,7 @@ export interface paths {
          *
          *     Skip header bytes past the fields listed, and ignore anything after the ways: both may grow within version 1.
          *
-         *     `204` where there are no roads, which includes places this instance has no OpenStreetMap data for. `501` on an instance that keeps no raw ways and nodes. Needs a key with the `tiles` scope and costs one credit. Each tile carries a weak `ETag`.
+         *     `204` where there are no features, which includes places this instance has no OpenStreetMap data for. `501` on an instance that keeps no raw ways and nodes. Needs a key with the `tiles` scope and costs one credit. Each tile carries a weak `ETag`.
          */
         get: operations["getTilesOsm_roadsByZByXByY"];
         put?: never;

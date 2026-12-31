@@ -375,7 +375,7 @@ export const SCRIPTS: ScriptDef[] = [
     ],
     source: 'scripts/update-osm.sh',
     notes:
-      'Full mode is a destructive re-import. Replication works with or without osm2pgsql\'s middle tables: with them it uses osm2pgsql-replication; without them (a large import usually drops them) it patches region.osm.pbf and re-imports only the objects each diff touches (scripts/replicate-extract.sh), starting from the replication header of that extract. Safe to run at any interval, since the cursor is stored in the database, but Geofabrik only retains about four months of diffs, so a database further behind than that needs a full re-import.',
+      'Full mode is a destructive re-import. Replication works with or without osm2pgsql\'s middle tables: with them it uses osm2pgsql-replication; without them (a large import usually drops them) it patches region.osm.pbf and re-imports only the objects each diff touches (scripts/replicate-extract.sh), starting from the replication header of that extract. On upgrade, scripts/backfill-area-label-nodes.sh reads the extract once before applying diffs. A read failure stops the update for retry. Safe to run at any interval, since the cursor is stored in the database, but Geofabrik only retains about four months of diffs, so a database further behind than that needs a full re-import.',
   },
   {
     id: 'osm-buildings-3d',

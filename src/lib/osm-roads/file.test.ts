@@ -29,6 +29,7 @@ let path: string
 async function write(to: string) {
   const nodes = [
     east(1, -500, [['highway', 'stop']]), east(2, 50), east(3, 500), east(4, 600), east(5, 700), east(6, 800),
+    east(10, 150, [['amenity', 'waste_disposal']]), east(20, 400, [['amenity', 'waste_disposal']]),
   ]
   const ways = [
     { id: 10, nodes: [1, 2], tags: [['highway', 'residential']] as [string, string][] },
@@ -58,10 +59,24 @@ describe('a road file', () => {
     const rows = await read((near, far) => file.read(near, far))
     expect(rows.ways.map((way) => way.id)).toEqual([10, 12])
     const tile = decodeRoadTile(buildRoadTile(...TILE, rows))
-    expect(tile.nodes.map((node) => node.id)).toEqual([1, 2, 5, 6])
+    expect(tile.nodes.map((node) => node.id)).toEqual([1, 2, 5, 6, 10])
+    expect(tile.nodes.at(-1)?.tags).toEqual({ amenity: 'waste_disposal' })
     expect(tile.nodes[0]).toEqual({ id: 1, lat: e7(LAT), lng: east(1, -500).lng, tags: { highway: 'stop' } })
     expect(file.info.osmDate).toBe(INFO.osmDate)
     await file.close()
+  })
+
+  test('keeps a disposal point even when no way crosses the box', async () => {
+    const file = await RoadFile.open(path)
+    try {
+      const x = east(10, 150).lng / 1e7
+      const box: Bounds = [x - 0.0001, SOUTH, x + 0.0001, NORTH]
+      const tile = decodeRoadTile(buildRoadTile(...TILE, await file.read(box, box)))
+      expect(tile.ways).toEqual([])
+      expect(tile.nodes.map(n => n.id)).toEqual([10])
+    } finally {
+      await file.close()
+    }
   })
 
   test('is empty where it has no cells', async () => {
