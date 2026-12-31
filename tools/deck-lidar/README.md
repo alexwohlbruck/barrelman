@@ -110,7 +110,8 @@ does if that does not help, where it would
 - leave a step at a landing that was not there: where the road's heights beyond
   the deck end, or where the deck ends over 1.5 m above the terrain, from which
   the MapLibre map lays no road bed;
-- take one roadway a storey away from the one beside it that stays;
+- take a roadway, walkway or track a storey away from the one beside it that
+  stays;
 - make a step, overlap, sharp bend or steep grade worse.
 
 Each deck left as it was is logged as `Skipping lidar` with the reason.

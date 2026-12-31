@@ -470,6 +470,9 @@ test('one roadway of two side by side is not taken a storey away from the other 
   const pair = () => [flatDeck(1, line(0), 13), flatDeck(2, line(0.0001), 13)]
   const [one, two] = [readAt(1, line(0), 3.4), readAt(2, line(0.0001), 3.4)]
   expect(pin(pair(), [one])).toEqual(pair().map(d => d.z))
+  // Nor a roadway from its walkway, but from a track beside it.
+  const beside = (kind: string) => pin([flatDeck(1, line(0), 13), flatDeck(2, line(0.0001), 13, { kind })], [one])[0][30]
+  expect(['path', 'rail'].map(beside)).toEqual([13, 3.4])
   // Both read, they go down together; and a small correction of one alone stays.
   for (const z of pin(pair(), [one, two])) expect(z).toEqual(z.map(() => 3.4))
   expect(pin(pair(), [readAt(1, line(0), 12)])[0]).toEqual(line(0).map(() => 12))

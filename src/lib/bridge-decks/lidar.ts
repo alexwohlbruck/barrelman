@@ -210,14 +210,15 @@ function besideTwin(s: Surface, measured: Map<Surface, number[]>): boolean {
   return false
 }
 
-/** Whether a deck would leave the roadway beside it, which stays where the ordinary solve has it: that one was not
- * read, or its reading was refused there. One roadway of a bridge corrected alone by a storey looks worse than neither. */
+/** The roadway, walkway or track beside a deck that the deck would leave by a storey, though it stays where the ordinary
+ * solve has it: that one was not read, or its reading was refused there. One corrected alone looks worse than neither. */
 function leavesTwin(s: Surface, solved: Surface[], proposed: Map<Surface, number[]>): Surface | undefined {
   const { points, kind, layer, edges } = s.chain
+  const track = kind === 'rail'
   const z = proposed.get(s)!
   const own = Math.max(...edges) + TWINS.apart
   return solved.find(o => {
-    if (o === s || o.chain.kind !== kind || o.chain.layer !== layer || !meet(grow(box(o.chain.points), own + Math.max(...o.chain.edges)), box(points))) return false
+    if (o === s || (o.chain.kind === 'rail') !== track || o.chain.layer !== layer || !meet(grow(box(o.chain.points), own + Math.max(...o.chain.edges)), box(points))) return false
     const left = points.filter((p, i) => (outside(o, p) ?? Infinity) <= own && Math.abs(height(o, p) - s.z[i]) <= TWINS.level &&
       Math.abs(height(o, p, proposed.get(o)) - height(o, p)) <= TWINS.level && Math.abs(height(o, p) - z[i]) >= LEVELS)
     return left.length >= SEEN_ABOVE.least && left.length >= SEEN_ABOVE.share * points.length
@@ -553,7 +554,7 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar, site: S
       check(conflict, proposed)
       for (const s of proposed.keys()) {
         const twin = leavesTwin(s, solved, proposed)
-        if (twin) drop.set(s, 'a storey from the roadway beside it, which stays, ' + ids[solved.indexOf(twin)])
+        if (twin) drop.set(s, 'a storey from what lies beside it and stays, ' + ids[solved.indexOf(twin)])
       }
       for (const [s, z] of proposed) atGround(s, z, site, o => proposed.get(o) ?? o.z, conflict)
     }
