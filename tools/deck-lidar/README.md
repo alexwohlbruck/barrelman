@@ -126,7 +126,9 @@ docker compose exec -T -e BRIDGE_DECKS_LIDAR=/data/decks-20261229.jsonl barrelma
 ```
 
 Each cell commits separately. Exact membership, sampled centreline, kind,
-layer and dates are checked again. Existing model surveys win. The measured
+layer and dates are checked again. Existing model surveys win, and a deck with
+a height mapped in OSM (`ele`) keeps it. A lower roadway measured at the height
+of the one over it is left as built: the reader saw the upper one. The measured
 side eases into an unmeasured shared end. The build compares grades, bends,
 spikes, steps, overlaps, crossing clearances and changes of grade at joins
 with the ordinary build. It can retain the ordinary segment at a conflict

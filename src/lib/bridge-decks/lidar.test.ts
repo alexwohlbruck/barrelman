@@ -226,3 +226,28 @@ test('an entire elevated path above the terrain is not pulled down at both ends'
   pinLidar([path], ['path'], { profiles: readLidar(JSON.stringify(row)), members: new Map([[1, member]]) })
   expect(path.z).toEqual(points.map(() => 7))
 })
+
+test('a deck with a height mapped in OSM keeps it, and its neighbour comes to it', () => {
+  const points = Array.from({ length: 31 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const left = points.slice(0, 16), right = points.slice(15)
+  const row = { ...JSON.parse(reading('right', right)), ways: [2] }
+  const profiles = readLidar(reading('left', left) + '\n' + JSON.stringify(row))
+  const members = new Map([[1, member], [2, { ...member, id: '2' }]])
+  const mapped = { ...context, chain: { ...way, ways: [2], points: right }, z: right.map(() => 6.4), pins: [{}], on: [] }
+  const own = { ...context, chain: { ...way, ways: [1], points: left }, z: left.map((_, i) => 5 + 1.4 * (i / 15) ** 2), pins: [], on: [{ deck: mapped, at: right[0] }] }
+  pinLidar([own, mapped], ['left', 'right'], { profiles, members })
+  expect(mapped.z).toEqual(right.map(() => 6.4))
+  expect(own.z.at(-1)).toBeCloseTo(6.4, 2)
+  expect(own.z[0]).toBeCloseTo(7, 2)
+})
+
+test('a lower roadway does not take the height of the roadway over it', () => {
+  const points = Array.from({ length: 60 }, (_, i) => mercator(-74 + i / 15000, 40))
+  const lower = { ...context, chain: { ...way, ways: [1], points }, z: points.map(() => 1), pins: [], on: [] }
+  const upper = { ...context, chain: { ...way, ways: [2], layer: 2, points }, z: points.map(() => 8.5), pins: [], on: [] }
+  const top = { ...JSON.parse(reading('upper', points)), ways: [2], layer: 2 }
+  const profiles = readLidar(reading('lower', points) + '\n' + JSON.stringify(top))
+  pinLidar([lower, upper], ['lower', 'upper'], { profiles, members: new Map([[1, member], [2, { ...member, id: '2' }]]) })
+  expect(upper.z).toEqual(points.map(() => 7))
+  expect(lower.z).toEqual(points.map(() => 1))
+})

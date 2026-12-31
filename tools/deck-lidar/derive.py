@@ -51,7 +51,7 @@ class Tiles:
             self.files.move_to_end(p)
             return p.read_bytes()
         req = urllib.request.Request(
-            BASE + key, headers={"User-Agent": "Barrelman-deck-survey/1"}
+            BASE + key, headers={"User-Agent": "python-urllib"}
         )
         for attempt in range(5):
             time.sleep(max(0, self.next_request - time.monotonic()))

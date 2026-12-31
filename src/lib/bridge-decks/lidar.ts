@@ -50,7 +50,7 @@ type Surface = {
 /** Check each assumption again on the current OSM snapshot. */
 function mismatch(r: Reading, s: Surface, members: Lidar['members']): string | null {
   const c = s.chain
-  if (s.pins.some(p => p.surveyed)) return 'landmark survey'
+  if (s.pins.length) return s.pins.some(p => p.surveyed) ? 'landmark survey' : 'height mapped in OSM'
   if (r.kind !== c.kind || r.layer !== c.layer || r.ways.join() !== c.ways.join()) return 'changed kind, layer or ways'
   if (r.line.length !== c.points.length || !c.points.every((p, i) => {
     const [x, y] = lngLat(p)
@@ -125,6 +125,26 @@ function selectLevel(readings: Map<Surface, Reading>, tunnels: Tunnel[]) {
       selected.set(s, r.alternate)
   }
   return selected
+}
+
+/** Metres between two roadways that are one over the other, as the reader parts them. */
+const LEVELS = 2.5
+/** Samples, and their share of the deck, at the height of a roadway above from which a reading is of that. */
+const SEEN_ABOVE = { least: 5, share: 0.25 }
+
+/** Returns come from the uppermost surface: under another roadway the reader
+ * can follow that one from end to end. The ordinary solve keeps the two apart,
+ * so a lower deck measured at the upper one's height was not seen itself. */
+function seenAbove(s: Surface, z: number[], solved: Surface[], measured: Map<Surface, number[]>): boolean {
+  const points = s.chain.points
+  const area = box(points)
+  const over = solved.filter(o => o !== s && o.chain.layer > s.chain.layer && meet(grow(box(o.chain.points), Math.max(...o.chain.edges)), area))
+  const hidden = points.filter((p, i) => over.some(o => {
+    const near = beside(o.chain.points, p)
+    if (!near.alongside || near.distance > Math.max(...o.chain.edges)) return false
+    return height(o, p) - s.z[i] >= LEVELS && Math.abs((height(o, p, measured.get(o)) - z[i])) < LEVELS / 2
+  }))
+  return hidden.length >= SEEN_ABOVE.least && hidden.length >= SEEN_ABOVE.share * points.length
 }
 
 function height(s: Surface, at: Point, z = s.z): number {
@@ -299,6 +319,8 @@ export function pinLidar(solved: Surface[], ids: string[], lidar: Lidar): void {
   const selected = selectLevel(readings, lidar.tunnels ?? [])
   const measured = new Map<Surface, number[]>()
   for (const [s, r] of readings) measured.set(s, selected.get(s) ?? r.line.map(p => p[2]))
+  const above = [...measured].filter(([s, z]) => seenAbove(s, z, solved, measured))
+  for (const [s] of above) if (measured.delete(s)) skip(readings.get(s)!, 'roadway above seen instead')
   const check = neighbourhood(solved, ids, measured)
   // If a proposal fails, refit its neighbours to the ordinary profile.
   // Repair distinct conflicts locally. If a joint still fails, remove the
