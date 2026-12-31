@@ -122,6 +122,14 @@ changes with the content, so the pack can be cached for good. It holds a
 32-bit little-endian length, a JSON index of name to `[offset, length]`, then
 the binary glTF files end to end.
 
+## Flags
+
+A flagpole in the `street_objects` tiles names what it flies in `flag`, where
+OpenStreetMap does: `US`, `US-NC` or a Wikidata id, up to three parted by `;`
+with the topmost first. `GET /tiles/objects/flags/<key>` serves each as a PNG of
+about 6 KB in its own proportions, with the hoist to the left. A pole without
+`flag` flies something else, or nobody has said what.
+
 ## Glyphs and sprites
 
 Both styles load their label fonts and icons from Barrelman:
