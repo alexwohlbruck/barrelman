@@ -12,6 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
+* **New bridge models lose the map's own piers straight away.** Importing landmarks now rebuilds the bridges under new, changed and removed models, where before they waited for a nightly update with "Update bridge decks" on. Bridges whose model has no surveyed heights are rebuilt too.
 * Updating no longer leaves campus and Indigenous land labels unreadable while their new version is built: the old one is served until then. Map layers that fail to build after an update are tried again, and the log says whether all are current.
 * The daily update gives the database container the scripts it runs there, so an API and worker update does not need a new database container.
 * Offline street and corridor downloads retry interrupted bridge and tunnel height lookups on the next request. The cached graph keeps completed profiles and leaves structures with no known height unprofiled.
