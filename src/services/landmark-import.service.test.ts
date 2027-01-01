@@ -141,6 +141,11 @@ describe('landmarkRow', () => {
     expect(row(source('openlandmarks'), asset()).elevation).toBe(0)
   })
 
+  it('fills holes only where the release says the terrain is wrong', () => {
+    expect(row(source('barrelman'), asset({ fillHoles: true })).fillHoles).toBe(true)
+    expect(row(source('openlandmarks'), asset()).fillHoles).toBe(false)
+  })
+
   it('skips an elevation it could only draw wildly off the ground', () => {
     const ours = source('barrelman')
     expect(landmarkRow(ours, asset({ elevation: 250 }))).toEqual({
