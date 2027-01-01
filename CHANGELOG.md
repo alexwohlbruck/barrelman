@@ -10,6 +10,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.108] - 2027-01-01
+
+### Fixed
+
+* **New bridge models lose the map's own piers straight away.** Importing landmarks now rebuilds the bridges under new, changed and removed models, where before they waited for a nightly update with "Update bridge decks" on. Bridges whose model has no surveyed heights are rebuilt too.
+
 ## [0.10.107] - 2027-01-01
 
 ### Fixed
