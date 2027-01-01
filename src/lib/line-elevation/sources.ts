@@ -21,10 +21,12 @@ export type HeightSource = {
   kind: SourceKind
   /** OSM ways the line is made of. */
   ways: number[]
+  /** The bridge_decks row and its layer, on a deck. */
+  deck?: { id: string; layer: number }
 }
 
 /** A bridge_decks row, with `coords` in degrees. */
-export type DeckRow = { ways: Array<string | number>; kind: string; edges: number[]; heights: number[]; ground: number[]; step: number; coords: number[][] }
+export type DeckRow = { id?: string; layer?: number; ways: Array<string | number>; kind: string; edges: number[]; heights: number[]; ground: number[]; step: number; coords: number[][] }
 
 /** A deck's line with the height its surface is drawn at, at each vertex: the samples lie every `step` metres, the last at its end. */
 export function deckSource(row: DeckRow, project: (lngLat: number[]) => Point): HeightSource | null {
@@ -39,7 +41,7 @@ export function deckSource(row: DeckRow, project: (lngLat: number[]) => Point): 
   })
   const heights = sampled(row.heights)
   const ground = sampled(row.ground)
-  return { points, heights, relative: false, lifts: heights.map((h, i) => h - ground[i]), half: Math.max(...row.edges, 0), kind: row.kind as SourceKind, ways: row.ways.map(Number) }
+  return { points, heights, relative: false, lifts: heights.map((h, i) => h - ground[i]), half: Math.max(...row.edges, 0), kind: row.kind as SourceKind, ways: row.ways.map(Number), ...(row.id !== undefined && { deck: { id: row.id, layer: row.layer ?? 0 } }) }
 }
 
 /** Metres a tunnel lies below the ground, by what runs through it. One depth, whatever its layer, keeps a line from stepping where its tunnel's layer changes. */

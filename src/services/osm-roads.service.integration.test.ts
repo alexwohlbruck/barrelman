@@ -90,6 +90,20 @@ describe.skipIf(!enabled)('readRoadRows', () => {
     expect(ends.map((n) => n.lat)).toEqual([Math.round(south * 1e7), Math.round(north * 1e7)])
   })
 
+  test('selects standalone disposal nodes only in the near margin, once even on a way', async () => {
+    const [{ id }] = await sql`SELECT nodes[1] AS id FROM planet_osm_ways WHERE id = 2`
+    for (const [node, metres, amenity] of [[id, 200, 'waste_disposal'], [2, 150, 'waste_disposal'],
+      [3, 400, 'waste_disposal'], [4, 100, 'waste_basket']] as const) {
+      const lat = north + metres * metre
+      const tags = sql.json({ amenity })
+      await sql`INSERT INTO planet_osm_nodes VALUES (${node}, ${Math.round(lat * 1e7)}, ${Math.round(west * 1e7)}, ${tags})
+        ON CONFLICT (id) DO UPDATE SET tags = excluded.tags`
+      await sql`INSERT INTO geo_places VALUES ('N', ${node}, 'point', ${tags}, ST_SetSRID(ST_Point(${west}, ${lat}), 4326))`
+    }
+    const { nodes } = await read()
+    expect(nodes.filter(n => n.tags?.amenity).map(n => n.id).sort((a, b) => a - b)).toEqual([2, Number(id)])
+  })
+
   test('says so when the import kept no nodes in the database', async () => {
     await sql`ALTER TABLE planet_osm_nodes RENAME TO moved_nodes`
     await sql`CREATE TEMP TABLE planet_osm_nodes (id bigint PRIMARY KEY, lat int, lon int, tags jsonb)`

@@ -44,6 +44,8 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
   const isMotor = highway !== undefined && motor.has(highway)
   if (isArea(tags, closed)) {
     const wanted =
+      // Part of an area mapped as a relation (rings.ts).
+      'ring' in tags ||
       tags.amenity === 'parking' ||
       tags.amenity === 'parking_space' ||
       'area:highway' in tags ||

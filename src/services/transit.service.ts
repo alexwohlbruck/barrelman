@@ -7,6 +7,8 @@
  * trip composition. See the Planning section for how a trip is searched.
  */
 
+import type { PathStructure } from '../lib/route-structures/profile'
+import { addLegStructures } from './transit-structures.service'
 import { exactCall, fits, refineTime, staticTripId, type LiveFeed } from '../lib/rt-normalize/exact-times'
 import { runStart } from '../lib/rt-normalize/untracked-runs'
 import { liveCalls } from './rt-normalize.service'
@@ -185,6 +187,8 @@ export interface TransitLeg {
     type: 'LineString'
     coordinates: [number, number][]
   }
+  /** Bridges and tunnels the vehicle runs over and through, as on /route; absent where they were not looked up. */
+  structures?: PathStructure[]
   /** True for transit legs, false for walking/cycling/rental/car */
   transitLeg: boolean
 
@@ -1320,6 +1324,8 @@ export async function getIntermodalRoute(
   // enrichment stages. Station guidance reads interchangeableRoutes and
   // directionLabel, so those two run in parallel before guidance.
   const attribution = itineraryAttribution(result.itineraries)
+  // Caught here, so that a failure in an earlier step leaves no unhandled rejection behind.
+  const structures = addLegStructures(result.itineraries).catch((err) => console.warn(`[transit] heights on rides: ${(err as Error).message}`))
   await Promise.all([
     enrichInterchangeableRoutes(result.itineraries),
     enrichDirectionLabels(result.itineraries).catch(() => {}),
@@ -1333,6 +1339,7 @@ export async function getIntermodalRoute(
   for (const it of result.itineraries) settleTransferWalks(it, padSeconds)
 
   result.attribution = await attribution
+  await structures
   if (!result.itineraries.length) {
     result.warnings = noItineraryWarnings(plan !== planFromCoordinates, await motisStreetRouting())
   }

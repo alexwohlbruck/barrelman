@@ -56,13 +56,13 @@ export async function tunnelsNear(box: Bounds): Promise<HeightSource[]> {
 }
 
 /** The decks and tunnels a line within `box` may ride. */
-export async function sourcesIn(box: Bounds): Promise<HeightSource[]> {
+export async function sourcesIn(box: Bounds, bores = tunnelsNear(box)): Promise<HeightSource[]> {
   const [w, s, e, n] = grown(box, DECK_MARGIN).degrees
   const [deckRows, tunnels] = await Promise.all([
     connection<DeckRow[]>`
-      SELECT ways::text[] AS ways, kind, edges, heights, ground, step, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
+      SELECT id, layer, ways::text[] AS ways, kind, edges, heights, ground, step, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
       FROM bridge_decks WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`,
-    tunnelsNear(box),
+    bores,
   ])
   return [...deckRows.map(row => deckSource(row, mercator)).filter((s): s is HeightSource => s !== null), ...tunnels]
 }

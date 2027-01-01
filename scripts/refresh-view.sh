@@ -71,7 +71,11 @@ fi
 HAS_UNIQUE=$(psql_db -tAc "SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
   WHERE c.relname = '$VIEW' AND i.indisunique AND i.indisvalid);")
 
-if [ "$POPULATED" = "t" ] && [ "$HAS_UNIQUE" = "t" ]; then
+# A newer definition waits beside the served one: fill that and serve it.
+if [ "$(psql_db -tAc "SELECT to_regclass('${VIEW}_next') IS NOT NULL;")" = "t" ]; then
+  log "Building the new version of $VIEW (tiles keep serving the current one)..."
+  psql_db -qtAc "SELECT finish_view('$VIEW');" > /dev/null
+elif [ "$POPULATED" = "t" ] && [ "$HAS_UNIQUE" = "t" ]; then
   log "Refreshing $VIEW (concurrently, tiles keep serving)..."
   psql_db -c "REFRESH MATERIALIZED VIEW CONCURRENTLY $VIEW;"
 elif [ "$POPULATED" = "t" ]; then

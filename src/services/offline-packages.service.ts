@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { edgeStructures, structureEdges, type StructureEdge } from './edge-structures.service'
 import { db } from '../db'
 import {
   OFFLINE_PACKAGE_VERSION,
@@ -37,6 +38,8 @@ import { eachZipCsvRow, listZipEntries } from '../lib/offline/zip-stream'
 
 /** About 2 km: each cell's query stays far inside the API's statement timeout. */
 const CELL_DEGREES = 0.02
+/** Larger saved areas may include thousands of bridges. Bound all enrichment together. */
+const MAX_REGION_HEIGHT_MS = 1500
 const gtfsDir = () => process.env.GTFS_DATA_DIR || '/gtfs-zips'
 
 const rows = async <T>(query: ReturnType<typeof sql>): Promise<T[]> => Array.from((await db.execute(query)) as unknown as T[])
@@ -52,17 +55,23 @@ function serialized<T>(build: () => Promise<T>): Promise<T> {
 }
 
 const CACHE_SIZE = 4
-const cache = new Map<string, Promise<unknown>>()
-function cached<T>(key: string, build: () => Promise<T>): Promise<T> {
+type Build<T> = (retry: (next: Build<T>) => void) => Promise<T>
+const cache = new Map<string, Promise<unknown> | Build<unknown>>()
+function cached<T>(key: string, build: Build<T>): Promise<T> {
   const hit = cache.get(key)
-  if (hit) {
-    cache.delete(key)
+  if (hit) cache.delete(key)
+  if (hit && typeof hit !== 'function') {
     cache.set(key, hit)
     return hit as Promise<T>
   }
-  const result = serialized(build)
+  // A partial build leaves a continuation for the next caller. Concurrent
+  // callers still share one promise, and an evicted build cannot replace a newer one.
+  const run = (hit as Build<T> | undefined) ?? build
+  const result: Promise<T> = serialized(() => run(next => {
+    if (cache.get(key) === result) cache.set(key, next)
+  }))
   cache.set(key, result)
-  result.catch(() => cache.delete(key))
+  result.catch(() => { if (cache.get(key) === result) cache.delete(key) })
   while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!)
   return result
 }
@@ -130,8 +139,36 @@ export function buildPlacesPackage(bounds: PackageBounds): Promise<PlacesPackage
 
 // ── Streets ───────────────────────────────────────────────────────────
 
+/** Keep the graph and completed edges. Revisit only interrupted lookups, never
+ * infer incompleteness from a mapped structure having no height. */
+function enrich(graph: StreetsPackage, edges: StructureEdge[], budget?: number): Build<StreetsPackage> {
+  return async retry => {
+    const pending = new Set<StructureEdge>()
+    const updated = await edgeStructures(edges, undefined, budget, edge => pending.add(edge))
+    // A shared deck completes a bridge. A neighbouring tunnel tile can give
+    // a provisional profile while the first tile in route order is missing.
+    const ready = new Set(updated.filter(s => s.kind === 'bridge' && s.profile).map(s => s.edge))
+    const remaining = edges.filter(e => pending.has(e) && !ready.has(e.edge))
+    let structures = updated
+    if (graph.structures) {
+      // Keep each edge intact, including its landings. A failed retry must
+      // never replace an earlier profile with less information.
+      const quality = (s: typeof updated[number]) => !s.profile ? 0 : s.profile[0]?.[1] == null ? 1 : 2
+      const replacements = new Map(updated.filter(s => s.kind !== 'ground').map(s => [s.edge, quality(s)]))
+      for (const s of graph.structures) {
+        if (s.kind !== 'ground' && quality(s) > (replacements.get(s.edge) ?? 0)) replacements.delete(s.edge)
+      }
+      structures = [...graph.structures.filter(s => !replacements.has(s.edge)), ...updated.filter(s => replacements.has(s.edge))]
+        .sort((a, b) => a.edge - b.edge)
+    }
+    const result = { ...graph, structures }
+    if (remaining.length) retry(enrich(result, remaining, budget))
+    return result
+  }
+}
+
 export function buildStreetsPackage(bounds: PackageBounds): Promise<StreetsPackage> {
-  return cached(`streets:${boundsKey(bounds)}`, async () => {
+  return cached(`streets:${boundsKey(bounds)}`, async retry => {
     const ways = new Map<string, StreetWay>()
     for (const cell of bboxCells(bounds, CELL_DEGREES)) {
       const found = await rows<{ id: string; tags: Record<string, string>; coords: [number, number][] }>(sql`
@@ -142,7 +179,9 @@ export function buildStreetsPackage(bounds: PackageBounds): Promise<StreetsPacka
       `)
       for (const way of found) if (!ways.has(way.id)) ways.set(way.id, way)
     }
-    return buildStreetGraph([...ways.values()], { bounds })
+    const { found, onEdge } = structureEdges()
+    const graph = buildStreetGraph([...ways.values()], { bounds, onEdge })
+    return enrich(graph, found, Math.min(MAX_REGION_HEIGHT_MS, Math.max(380, found.length * 0.3)))(retry)
   })
 }
 
@@ -187,7 +226,7 @@ const corridorKey = ({ line, radius, majorRadius, destinationRadius }: CorridorP
 
 /** Every drivable way near a route and its destination, as a driving street graph with turn restrictions. */
 export function buildCorridorPackage(params: CorridorParams, run: Rows = rows): Promise<StreetsPackage> {
-  return cached(corridorKey(params), async () => {
+  return cached(corridorKey(params), async retry => {
     const { line, radius, majorRadius, destinationRadius } = params
     const reach = sql`CASE WHEN tags->>'highway' IN (${majorHighways}) THEN ${majorRadius}::float8 ELSE ${radius}::float8 END`
     const ways = new Map<string, StreetWay>()
@@ -204,7 +243,11 @@ export function buildCorridorPackage(params: CorridorParams, run: Rows = rows): 
     ))
     const restrictions = await turnRestrictions(run, ways.keys())
     const bounds = expandedBounds(line, Math.max(majorRadius, destinationRadius)).map(round6) as PackageBounds
-    return buildStreetGraph([...ways.values()], { bounds, profile: 'driving', restrictions })
+    const { found, onEdge } = structureEdges()
+    const graph = buildStreetGraph([...ways.values()], {
+      bounds, profile: 'driving', restrictions, onEdge,
+    })
+    return enrich(graph, found)(retry)
   })
 }
 

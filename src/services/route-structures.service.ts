@@ -12,7 +12,7 @@ import { AREA_PATH_WAY_ID_BASE } from '../lib/area-paths/round-path'
 import { executeWithin } from '../lib/bounded-query'
 import { mercator, type Point } from '../lib/bridge-mesh/decks'
 import { LRUCache } from 'lru-cache'
-import { cachedLineSources, tileBounds, tunnelsNear } from '../lib/line-elevation/lookup'
+import { cachedLineSources, sourcesIn, tileBounds, tunnelsNear } from '../lib/line-elevation/lookup'
 import { deckSource, type DeckRow, type HeightSource } from '../lib/line-elevation/sources'
 import { pathStructures, positionAt, type Carrier, type HeightSourceName, type PathLine, type PathStructure, type TaggedStretch } from '../lib/route-structures/profile'
 import { taggedStretches, wayIdsOf, type StructureTags } from '../lib/route-structures/tagged'
@@ -32,17 +32,17 @@ const MAX_BRIDGES = 500
 /** Degrees around a bridge's stretch its deck is looked for in. */
 const DECK_PAD = 0.0002
 /** Tunnels are read by tiles of this zoom, kept between requests, so the same tunnel is the same height on every route. */
-const TUNNEL_ZOOM = 14
+export const TUNNEL_ZOOM = 14
 /** Metres between the places a tunnel's tiles are looked up at. */
 const TUNNEL_PROBE = 300
 const MAX_TUNNEL_TILES = 16
 
-type Box = [west: number, south: number, east: number, north: number]
+export type Box = [west: number, south: number, east: number, north: number]
 
 export interface RouteStructureSource {
   tags(ids: number[]): Promise<Map<number, StructureTags>>
   /** The decks of any of `ways` near any of `boxes`. */
-  decks(ways: number[], boxes: Box[]): Promise<Carrier[]>
+  decks(ways: number[], boxes: Box[], onIncomplete?: () => void): Promise<Carrier[]>
   tunnels(tile: [x: number, y: number]): Promise<Carrier[]>
 }
 
@@ -65,17 +65,24 @@ const bigints = (ids: number[]) => `{${ids.join(',')}}`
 /** A bridge_decks row as a carrier. */
 export function deckCarrier(row: Row): Carrier | null {
   const source = deckSource(row, mercator)
-  return source && { ...source, id: row.id ?? undefined, kind: 'bridge', layer: row.layer, ...(row.height_source && { source: row.height_source }) }
+  if (!source) return null
+  const { points, heights, lifts, half, ways } = source
+  return { id: row.id ?? undefined, kind: 'bridge', layer: row.layer, ways, points, heights, lifts, half, ...(row.height_source && { source: row.height_source }) }
 }
 
 const tunnelCarrier = ({ points, heights, lifts, relative, half, ways }: HeightSource): Carrier => (
   { kind: 'tunnel', ways, points, heights: relative ? null : heights, lifts, half, source: 'estimated' })
 
-/** Tunnels a path can run through, by tile. Read again after a day: they change with an import only. */
+/** The settled tunnels near a tile, for routes and transit alike. Read again after a day: they change with an import only. */
+const tunnelsAt = cachedLineSources((z, x, y) => tunnelsNear(tileBounds(z, x, y)), { ttl: 24 * 3_600_000, stale: true })
+
+/** The decks and tunnels in a tile, kept between requests. */
+export const lineSources = cachedLineSources((z, x, y) => sourcesIn(tileBounds(z, x, y), tunnelsAt(z, x, y)), { stale: true })
+
+/** Tunnels a path can run through, by tile. */
 const tunnelCarriersIn = cachedLineSources(
-  async (z, x, y) => (await tunnelsNear(tileBounds(z, x, y)))
-    .filter(s => s.kind !== 'rail' && s.ways.length === 1 && s.lifts.every(l => l <= 0)).map(tunnelCarrier),
-  { ttl: 24 * 3_600_000, stale: true },
+  async (z, x, y) => (await tunnelsAt(z, x, y)).filter(s => s.kind !== 'rail' && s.ways.length === 1 && s.lifts.every(l => l <= 0)).map(tunnelCarrier),
+  { stale: true },
 )
 
 /**
@@ -107,7 +114,7 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
       return found
     },
 
-    async decks(ways, boxes) {
+    async decks(ways, boxes, onIncomplete) {
       const found = new Map<string, Carrier>()
       const missing: number[] = []
       for (const way of ways) {
@@ -137,6 +144,7 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
           SELECT decks.*, (SELECT to_json(array_agg(DISTINCT way::text)) FROM known) AS known
           FROM (SELECT 1) AS always LEFT JOIN decks ON true
         `, BUDGET_MS)
+        if (!rows.length) onIncomplete?.()
         const read = rows.filter(row => row.id !== null).map(deckCarrier).filter((c): c is Carrier => c !== null)
         for (const deck of read) found.set(deck.id!, deck)
         for (const way of rows[0]?.known ?? []) decksOf.set(Number(way), read.filter(c => c.ways.includes(Number(way))))
@@ -146,6 +154,15 @@ export const routeStructureSource = (execute: Execute): RouteStructureSource => 
 
     tunnels: ([x, y]) => tunnelCarriersIn(TUNNEL_ZOOM, x, y),
   }
+}
+
+/** What the heights of these decks rest on, those it was kept for. */
+export async function deckHeightSources(ids: string[], execute: Execute = executeWithin): Promise<Map<string, HeightSourceName>> {
+  const rows: Array<{ id: string; height_source: HeightSourceName | null }> = await execute(sql`
+    SELECT d.id, ${heightSourceOf} FROM bridge_decks d CROSS JOIN ${unkept}
+    WHERE d.id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+  `, BUDGET_MS)
+  return new Map(rows.flatMap(r => (r.height_source ? [[r.id, r.height_source] as const] : [])))
 }
 
 export const dbRouteStructureSource = routeStructureSource(executeWithin)
@@ -186,8 +203,8 @@ function tunnelTiles(path: PathLine, tunnels: TaggedStretch[]): Array<[number, n
   return [...tiles.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1])
 }
 
-/** `job`, or `late` once the budget is spent or it fails. The job goes on, and its answer is kept for the next path. */
-function within<T>(job: Promise<T>, late: T, ms: number): Promise<T> {
+/** `job`, or `late` once `ms` are spent or it fails. The job goes on, and its answer is kept for the next path. */
+export function within<T>(job: Promise<T>, late: T, ms = BUDGET_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([job.catch(() => late), new Promise<T>(resolve => { timer = setTimeout(() => resolve(late), ms) })])
     .finally(() => clearTimeout(timer))

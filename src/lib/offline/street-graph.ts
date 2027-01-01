@@ -156,6 +156,8 @@ export function buildStreetGraph(
     generatedAt?: string
     profile?: 'driving'
     restrictions?: WayRestriction[]
+    /** Told of each edge: its index, its way and its line. */
+    onEdge?: (edge: number, way: StreetWay, coords: [number, number][]) => void
   },
 ): StreetsPackage {
   const driving = options.profile === 'driving'
@@ -217,6 +219,7 @@ export function buildStreetGraph(
           if (list) list.push(edge)
           else edgesOfWay.set(way.id, [edge])
         }
+        options.onEdge?.(edges.length / STREET_EDGE_STRIDE, way, segment)
         edges.push(from, to, Math.max(1, Math.round(length * 10)), flags, nameRef, inner.length)
         let prev = [toE6(segment[0][0]), toE6(segment[0][1])]
         for (const c of inner) {

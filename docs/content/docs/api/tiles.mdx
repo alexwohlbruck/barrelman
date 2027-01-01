@@ -90,8 +90,11 @@ _openapi:
           to raise the model, or sink it when negative, from where the client
           stands it on its ground; apply it after grounding the model, as a
           rigid offset, and hide what ends up below the ground; 0 for most
-          landmarks), `height` (metres the model reaches above its ground,
-          elevation included), `minzoom`, `wikidata`, `attribution` (a credit to
+          landmarks), `fillholes` (true only where the terrain has a hole under
+          the model that is not there, its survey having caught the site still
+          dug out; a client drawing terrain fills it from the ground just
+          outside before standing the model there), `height` (metres the model
+          reaches above its ground, elevation included), `minzoom`, `wikidata`, `attribution` (a credit to
           show while the model is drawn, where its licence asks for one), and
           `replaces` — space-separated OSM refs (`way/5013364`) of the buildings
           and building parts the model stands in for, which a client should stop
@@ -126,7 +129,9 @@ _openapi:
           the edge they share, and overlap: match by id. Ways carry the tags
           that shape a street (lanes, turns, widths, sidewalks, parking, bridges
           and so on, and `name` and `ref`); nodes carry signals, crossings,
-          signs, kerbs and barriers. Further tags may be added.
+          signs, kerbs and barriers. Waste disposal nodes
+          (`amenity=waste_disposal`) within 250 m are included
+          even when no way uses them. Further tags may be added.
 
 
           **Format.** Version 1. Every number is an unsigned LEB128 varint, and
@@ -156,7 +161,7 @@ _openapi:
           the ways: both may grow within version 1.
 
 
-          `204` where there are no roads, which includes places this instance
+          `204` where there are no features, which includes places this instance
           has no OpenStreetMap data for. `501` on an instance that keeps no raw
           ways and nodes. Needs a key with the `tiles` scope and costs one
           credit. Each tile carries a weak `ETag`.

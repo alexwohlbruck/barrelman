@@ -102,6 +102,11 @@ db_exec() { docker exec -e PGPASSWORD="$DB_PASS" "$@"; }
 # shellcheck source=bounded-jobs-lib.sh
 . "$SCRIPT_DIR/bounded-jobs-lib.sh"
 
+# shellcheck source=db-files-lib.sh
+. "$SCRIPT_DIR/db-files-lib.sh"
+send_db_files "$PROJECT_DIR" \
+  || { echo "ERROR: could not give barrelman-db the scripts of this version. Nothing was changed." >&2; exit 1; }
+
 # What a replicated change still owes, kept in the database until it is done:
 # a run that dies after applying diffs leaves its views and rebuilds to the next
 # run, which would otherwise find nothing new and skip them. Holds the extract's
@@ -411,6 +416,10 @@ if [ "${REPLICATION_COUNT:-0}" -gt 1 ]; then
   echo "    ${FOLLOWED_FEED:-$GEOFABRIK_REPLICATION_URL}"
   echo "  The other regions stay at their last full import. Use UPDATE_MODE=full to refresh them all."
 fi
+
+# Before any diff: from here on the diffs keep the table current.
+db_exec -e DATABASE_URL="$DB_URL" barrelman-db bash /app/scripts/backfill-area-label-nodes.sh "$PBF_FILE" \
+  || { echo "Area label backfill failed. Stopping before diffs so the next run can retry." >&2; exit 1; }
 
 if [ "$HAS_MIDDLE" != "t" ]; then
   # No middle tables: follow the diffs through the extract instead. See the
