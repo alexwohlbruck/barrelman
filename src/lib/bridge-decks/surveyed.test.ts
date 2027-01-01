@@ -53,6 +53,18 @@ test('a renumbered way is known by where it lies; others are left alone', () => 
   expect(longer.points.length - 1).toBeGreaterThan(longer.pins![longer.pins!.length - 1].vertex)
 })
 
+test('a way over several models follows each one\'s survey', () => {
+  const next: Surveyed = { ...roadway, line: [[-80.83, Y, 10], [-80.829, Y, 14], [-80.828, Y, 18]] }
+  const long = way(7, [-80.835, Y], [-80.828, Y])
+  for (const surveys of [[roadway, next], [next, roadway]]) {
+    const [w] = surveyedWays([long], surveys)
+    expect(w.pins!.length).toBe(w.points.length)
+    expect(heights(w)[0]).toBe(10)
+    expect(Math.max(...heights(w).slice(0, -5))).toBeCloseTo(20, 0)
+    expect(heights(w).at(-1)).toBe(18)
+  }
+})
+
 test('a file is read whole or not at all', () => {
   expect(readSurveyed({ datum: 'NAVD88', roadways: [roadway] })).toEqual([roadway])
   // EGM96 stands above NAVD88 here.
