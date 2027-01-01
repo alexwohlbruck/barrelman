@@ -25,6 +25,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
+* **Landmarks over ground the terrain has wrong.** A landmark tile's `fillholes` marks a model whose site the terrain survey caught still dug out, so a map can fill the hole before standing it there. The next landmark import reads it without waiting for a new release.
+
 * **Transit legs know their bridges and tunnels.** A vehicle's leg in `/transit/intermodal-route` carries the same `structures`: the elevated track, bridge or tunnel it runs on, with its height. Legs whose shape is only a line from stop to stop, and ferries, carry none.
 * `/route/corridor` and `/route/graph` packages list the edges on bridges, in tunnels and under roofs in `structures`, with the same heights, so a route worked out offline can run on its bridges too.
 

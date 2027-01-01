@@ -90,8 +90,11 @@ _openapi:
           to raise the model, or sink it when negative, from where the client
           stands it on its ground; apply it after grounding the model, as a
           rigid offset, and hide what ends up below the ground; 0 for most
-          landmarks), `height` (metres the model reaches above its ground,
-          elevation included), `minzoom`, `wikidata`, `attribution` (a credit to
+          landmarks), `fillholes` (true only where the terrain has a hole under
+          the model that is not there, its survey having caught the site still
+          dug out; a client drawing terrain fills it from the ground just
+          outside before standing the model there), `height` (metres the model
+          reaches above its ground, elevation included), `minzoom`, `wikidata`, `attribution` (a credit to
           show while the model is drawn, where its licence asks for one), and
           `replaces` — space-separated OSM refs (`way/5013364`) of the buildings
           and building parts the model stands in for, which a client should stop

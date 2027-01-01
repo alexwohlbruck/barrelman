@@ -160,6 +160,12 @@ export type LandmarkAsset = {
    * baked lift back down. Absent means 0.
    */
   elevation?: number
+  /**
+   * Not in Open Landmarks' schema; the Barrelman dataset sends it where the
+   * terrain has a hole under the landmark that is not there, its survey
+   * having caught the site still dug out. Absent means the ground is right.
+   */
+  fillHoles?: boolean
   attribution?: string
   authors?: string[]
   artisticLicense?: string
@@ -188,6 +194,7 @@ export type LandmarkRow = {
   lat: number
   /** Metres; see `LandmarkAsset.elevation`. */
   elevation: number
+  fillHoles: boolean
   minZoom: number
   detailZoom: number | null
   replaces: string[]
@@ -261,6 +268,7 @@ export function landmarkRow(source: LandmarkSource, asset: LandmarkAsset): Landm
     lng,
     lat,
     elevation,
+    fillHoles: asset.fillHoles === true,
     minZoom: asset.minZoom ?? 15,
     detailZoom: detail ? (asset.detailZoom ?? 17) : null,
     replaces,
@@ -470,7 +478,7 @@ async function clearSource(id: string): Promise<number> {
 }
 
 /** Raise by one when the import takes more from a release than before. */
-const READS = 2
+const READS = 3
 
 /**
  * What is noted of a release once it is in. A server that reads more of it
@@ -582,17 +590,17 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
       // bundled catalog had its own, and here they are baked in. Elevation is
       // the release's own, 0 when it sends none.
       await tx`
-        INSERT INTO landmarks (id, name, model_id, detail_model_id, detail_zoom, geom, reach, bearing, scale, elevation,
+        INSERT INTO landmarks (id, name, model_id, detail_model_id, detail_zoom, geom, reach, bearing, scale, elevation, fill_holes,
                                min_zoom, replaces, wikidata, entrances, opening, below_model_id, source_id, origin)
         SELECT ${r.id}, ${r.name}, ${r.low.modelId}, ${r.detail?.modelId ?? null}, ${r.detailZoom}, p.geom,
                ST_Expand(ST_Transform(p.geom, 3857), ${radius} / cos(radians(${r.lat}))),
-               0, 1, ${r.elevation}, ${r.minZoom}, ${r.replaces}, ${r.wikidata}, ${r.entrances ? JSON.stringify(r.entrances) : null}::jsonb,
+               0, 1, ${r.elevation}, ${r.fillHoles}, ${r.minZoom}, ${r.replaces}, ${r.wikidata}, ${r.entrances ? JSON.stringify(r.entrances) : null}::jsonb,
                ${r.opening}, ${r.below?.modelId ?? null}, ${r.sourceId}, ${source.id}
         FROM (SELECT ST_SetSRID(ST_MakePoint(${r.lng}, ${r.lat}), 4326) AS geom) p
         ON CONFLICT (id) DO UPDATE SET
           name = EXCLUDED.name, model_id = EXCLUDED.model_id, detail_model_id = EXCLUDED.detail_model_id,
           detail_zoom = EXCLUDED.detail_zoom, geom = EXCLUDED.geom, reach = EXCLUDED.reach,
-          bearing = 0, scale = 1, elevation = EXCLUDED.elevation, min_zoom = EXCLUDED.min_zoom, replaces = EXCLUDED.replaces,
+          bearing = 0, scale = 1, elevation = EXCLUDED.elevation, fill_holes = EXCLUDED.fill_holes, min_zoom = EXCLUDED.min_zoom, replaces = EXCLUDED.replaces,
           wikidata = EXCLUDED.wikidata, entrances = EXCLUDED.entrances, opening = EXCLUDED.opening,
           below_model_id = EXCLUDED.below_model_id, source_id = EXCLUDED.source_id,
           origin = EXCLUDED.origin, updated_at = now()`
