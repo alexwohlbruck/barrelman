@@ -48,7 +48,7 @@ async function publish(release: string, open: boolean) {
   const asset = {
     id: 'pool', name: 'Pool', anchor: [lng, lat], heading: 0, axes: 'X east / Y up / Z south', minZoom: 14,
     lods: { low: await lod('low', glb(30, 0, 1)) },
-    ...(open && { opening: { outline: [[[-5, -5], [5, -5], [5, 5]]], below: await lod('below', glb(31, -15, 1)) } }),
+    ...(open && { fillHoles: true, opening: { outline: [[[-5, -5], [5, -5], [5, 5]]], below: await lod('below', glb(31, -15, 1)) } }),
   }
   await Bun.write(join(dir, 'api/v1/latest.json'), JSON.stringify({ release, catalogue: '/catalogue.json' }))
   await Bun.write(join(dir, 'catalogue.json'), JSON.stringify({ assets: '/assets.json' }))
@@ -88,8 +88,8 @@ const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]))
     expect(open).toContain('-5 -5 5 -5 5 5')
     const file = open.match(/pool-below\.[0-9a-f]{12}\.glb/)?.[0]
     expect(file).toBeDefined()
-    const { opening, below, ...rest } = await properties()
-    expect([opening, below]).toEqual(['-5 -5 5 -5 5 5', file!])
+    const { opening, below, fillholes, ...rest } = await properties()
+    expect([opening, below, fillholes]).toEqual(['-5 -5 5 -5 5 5', file!, true])
     await refreshModelFiles()
     expect(await modelPath(file!)).toStartWith(dir)
     // The tile's height is still the model's own, not the depth of the pit.

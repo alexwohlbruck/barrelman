@@ -324,6 +324,8 @@ export function ensureLandmarksSchema(): Promise<void> {
     // client leaves that ground out.
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS opening text`
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS below_model_id text REFERENCES landmark_models(id) ON DELETE SET NULL`
+    // The terrain has a hole under it that is not there, for a client to fill.
+    await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS fill_holes boolean NOT NULL DEFAULT false`
     // The landmark's id in its source, when that differs from ours.
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS source_id text`
     await sql`ALTER TABLE landmarks ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true`
@@ -454,7 +456,8 @@ export const modelPath = modelIndex.path
  *
  * MVT has no array type, so `replaces` travels as a space-separated string
  * and `entrances` as JSON text. A landmark without an opening has neither
- * `opening` nor `below` among its properties.
+ * `opening` nor `below` among its properties, and one on sound ground has no
+ * `fillholes`.
  */
 export async function landmarkTile(z: number, x: number, y: number): Promise<Uint8Array> {
   if (z < LANDMARKS_MIN_TILE_ZOOM) return new Uint8Array()
@@ -462,7 +465,7 @@ export async function landmarkTile(z: number, x: number, y: number): Promise<Uin
     WITH bounds AS (SELECT ST_TileEnvelope(${z}, ${x}, ${y}) AS env)
     SELECT ST_AsMVT(t, ${LANDMARKS_LAYER}, 4096, 'geom', 'fid') AS mvt FROM (
       SELECT l.fid, l.id, l.name, m.file AS model, d.file AS detail, l.detail_zoom AS detailzoom,
-             l.bearing, l.scale, l.elevation, l.min_zoom AS minzoom,
+             l.bearing, l.scale, l.elevation, nullif(l.fill_holes, false) AS fillholes, l.min_zoom AS minzoom,
              -- How high it reaches above the ground it stands on: a model
              -- raised or sunk by its elevation reaches that much higher or lower.
              round((m.height_m * l.scale + l.elevation)::numeric, 1)::real AS height,
