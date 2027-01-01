@@ -113,6 +113,18 @@ describe('shapeDecks', () => {
     expect(Math.min(...alone!.sides[0].slice(1, -1))).toBeGreaterThan(heldTo(4) + 2)
   })
 
+  it('tells an outline that is one deck with a junction on it', () => {
+    const plaza = outline('way/1', [[0, 40], [120, 40], [120, -40], [0, -40]])
+    const crossing = { ...deck(0, 0), points: resample([at(60, -38), at(60, 38)], 6) }
+    const none: [boolean, boolean] = [false, false]
+    const whole = (decks: Array<ReturnType<typeof deck>>) => shapeDecks(decks, [plaza], decks.map(() => none)).map(s => s!.whole)
+    expect(whole([deck(0, 120), crossing])).toEqual([true, true])
+    // A road over the junction on a layer of its own is a second deck.
+    expect(whole([deck(0, 120), crossing, deck(0, 120, 20, 4, 2)])).toEqual([false, false, false])
+    // Without a junction its roads share all of it between them.
+    expect(whole([deck(0, 120, -15), deck(0, 120, 15)])).toEqual([false, false])
+  })
+
   it('moves a grounded end to the skewed end of its outline', () => {
     // The west end of the outline is skewed: its south corner 8 m short of the
     // deck's start, its north corner 8 m past it; the east end is square.

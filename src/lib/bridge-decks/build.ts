@@ -154,6 +154,8 @@ export type Deck = {
   midpoint: Point
   /** The road on from each end to where the terrain is the road's again, where the end stands over it. */
   approaches?: Approach[]
+  /** Its bridge's outline, outer ring first, where that is one deck from edge to edge and its roads' sides leave most of it out. */
+  whole?: Point[][]
 }
 
 const key = (p: Point) => `${p[0]},${p[1]}`
@@ -165,7 +167,7 @@ function filled(values: number[]): number[] | null {
   return values.map((v, i) => (Number.isNaN(v) ? values[known.reduce((b, k) => (Math.abs(k - i) < Math.abs(b - i) ? k : b))] : v))
 }
 
-type Fitted = Chain & { outline: string | null; caps?: [number, number, number, number]; lanes?: [number, number]; el?: boolean; lid?: [boolean, boolean]; single?: boolean }
+type Fitted = Chain & { outline: string | null; caps?: [number, number, number, number]; lanes?: [number, number]; el?: boolean; lid?: [boolean, boolean]; single?: boolean; whole?: boolean; stands?: boolean }
 
 /**
  * Each road deck named for the bridge outline it lies in, which shapes it
@@ -316,7 +318,7 @@ function fixedNeeds(s: Pick<Solved, 'chain' | 'd' | 'g' | 'pins'>, input: DeckIn
   const depth = s.chain.kind === 'rail' ? TRACK_DEPTH : 0
   for (const { kind, at, level, covered } of crossedBy.get(s.chain) ?? []) {
     const under = heightAt(s.d, s.g, at)
-    if (level !== null && isLid(s, at, under, level)) continue
+    if (level !== null && (s.chain.stands || isLid(s, at, under, level))) continue
     out.push({ at, height: (level !== null && covered ? Math.min(level, under) : under) + CLEARANCE[kind] + depth })
   }
   const water = input.water.filter(ring => meet(own, box(ring)))
@@ -546,8 +548,9 @@ async function crossedLevels(shaped: Fitted[], nodes: Array<Set<string>>, input:
 /**
  * A lid: how much lower the way it lies over must run beside it, how level the terrain must lie along the deck this far to
  * either side of that way, and on the whole for `wide` metres, and how near the line between the deck's ends, in metres.
+ * `ease`: the length its surface is averaged over, which takes the terrain's noise out of it.
  */
-const LID = { over: 2, reach: 20, level: 0.75, wide: 60, off: 1.5 }
+const LID = { over: 2, reach: 20, level: 0.75, wide: 60, off: 1.5, ease: 24 }
 
 /**
  * Whether the terrain where a deck crosses a way is the deck itself, kept as
@@ -586,6 +589,9 @@ function lidEnds(shaped: Fitted[], under: Array<number[] | null>, input: DeckInp
     })
     if (found.length) for (const id of [chain, structure(chain) ?? chain]) levels.set(id, [...(levels.get(id) ?? []), ...found])
   })
+  // Where the outline is one deck from edge to edge, the terrain is that deck under every road on it, however short or bent:
+  // what crosses one passes well below, or meets it on the lid.
+  for (const chain of shaped) if (chain.whole && levels.has(structure(chain)!)) chain.stands = true
   const out = shaped.map((chain, k) => {
     const g = under[k]
     const lids = g ? levels.get(structure(chain) ?? chain) ?? [] : []
@@ -1852,7 +1858,7 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   const shaped: Fitted[] = clearOfWalkways(resampled.map(({ fit, ...c }, k) => {
     const shape = shapes[k]
     if (!shape) return widen(fit ? { ...c, edges: fit } : c, STEP)
-    return widen({ ...c, sides: shape.sides, caps: shape.caps, edges: [Math.max(...shape.sides[0]), Math.max(...shape.sides[1])] }, STEP)
+    return widen({ ...c, whole: shape.whole, sides: shape.sides, caps: shape.caps, edges: [Math.max(...shape.sides[0]), Math.max(...shape.sides[1])] }, STEP)
   }))
   liftPassages(shaped, decks.map(c => [c.points[0], c.points[c.points.length - 1]].map(key)))
   markSidewalks(shaped)
@@ -1971,9 +1977,27 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
   const depth = (s: Solved, seen = new Set<Solved>()): number => (seen.has(s) ? 0 : (seen.add(s), Math.max(0, ...s.on.map(r => 1 + depth(r.deck, seen)))))
   for (const s of [...solved].sort((a, b) => depth(a) - depth(b))) merged(s)
   for (let pass = 0; pass < SETTLE; pass++) for (const s of solved) meetRests(s)
+  await layOnLids(solved, ground)
   // Bringing ends onto what they rest on and merges may have moved a pinned deck a little off its pins: put back.
   for (const s of solved) repinned(s)
   return solved
+}
+
+/**
+ * Roads on a lid the terrain has as its ground lie on that, not on an arch from
+ * one end to the other: a lid falls and rises with the streets it joins.
+ */
+async function layOnLids(solved: Solved[], ground: Ground) {
+  const lying = solved.filter(s => s.chain.stands && !s.pins.length)
+  for (let i = 0; i < lying.length; i += GROUND_BATCH) {
+    const batch = lying.slice(i, i + GROUND_BATCH)
+    await ground.load(batch.flatMap(s => s.chain.points))
+    for (const s of batch) {
+      const z = filled(s.chain.points.map(p => ground.at(p)))
+      if (z) s.z = smooth(z, s.d, z.map(() => -Infinity), LID.ease)
+    }
+  }
+  for (let pass = 0; pass < SETTLE; pass++) for (const s of lying) meetRests(s)
 }
 
 /**
@@ -2151,6 +2175,8 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
   const ids = numbered(placed.map(p => p.place), placed.map(p => p.midpoint), solved.map(s => s.chain.ways))
   return solved.map((s, k) => {
     const { midpoint, heading } = placed[k]
+    // A relation may draw several areas under one id.
+    const whole = s.chain.whole ? input.outlines.find(o => o.id === s.chain.outline && inOutline(s.chain.points, o.rings))?.rings : undefined
     const round = (v: number) => Math.round(v * 100) / 100
     return {
       id: ids[k],
@@ -2168,6 +2194,7 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
       piers: rows[k],
       midpoint,
       ...(approaches[k].length ? { approaches: approaches[k].map(a => ({ ...a, heights: a.heights.map(round) })) } : {}),
+      ...(whole ? { whole } : {}),
     }
   })
 }

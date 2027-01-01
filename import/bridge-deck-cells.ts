@@ -495,18 +495,19 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
         // One with no way named is of no use to a map: nothing says which road it is.
         approaches: d.approaches?.filter(a => a.ways.length).map(a => ({ ways: a.ways, line: a.points.map(q => lngLat(q)), heights: a.heights, half: a.half })) ?? null,
         line: `LINESTRING(${lngLats.map(p => p.join(' ')).join(',')})`,
+        whole: d.whole ? `POLYGON(${d.whole.map(ring => `(${ring.map(q => lngLat(q).join(' ')).join(',')})`).join(',')})` : null,
       }))
       // The boxes' own decks are gone by now, so a clash is with a deck
       // another box owns, under the same id: refuse rather than take it over.
       const stored: Array<{ id: string }> = await tx`
         INSERT INTO bridge_decks (id, bridge, ways, kind, layer, edges, grounded, step, length, heights, ground, piers, anchor, anchor_x, anchor_y, geom,
-          format, left_edges, right_edges, caps, approaches)
+          format, left_edges, right_edges, caps, approaches, whole)
         SELECT r.id, r.bridge, r.ways, r.kind, r.layer, r.edges, r.grounded, ${STEP}, r.length, r.heights, r.ground, r.piers,
                ST_SetSRID(ST_MakePoint(r.x / ${UNITS_PER_DEGREE}::float8, r.y / ${UNITS_PER_DEGREE}::float8), 4326), r.x, r.y,
-               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.approaches
+               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.approaches, ST_GeomFromText(r.whole, 4326)
         FROM jsonb_to_recordset(${tx.json(batch)}::jsonb) AS r(id text, bridge text, ways bigint[], kind text, layer int,
           edges real[], grounded boolean[], length real, heights real[], ground real[], piers real[], x int, y int, line text,
-          left_edges real[], right_edges real[], caps real[], approaches jsonb)
+          left_edges real[], right_edges real[], caps real[], approaches jsonb, whole text)
         ON CONFLICT (id) DO NOTHING
         RETURNING id`
       if (stored.length < batch.length) {

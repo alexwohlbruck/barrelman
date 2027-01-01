@@ -20,6 +20,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
+* `bridge_decks` tiles carry `outline`, the mapped edge of a bridge that is one deck with a junction on it, such as a lid over a freeway, so that a map can draw the paving between its roads. Run Build Bridge Decks to fill it in.
+* Roads on such a deck that the terrain has as its ground, as over a sunken freeway, lie on its surface rather than on an arch from one end to the other. In Atlanta, at Capitol Avenue and Memorial Drive, that arch stood up to 1.6 m over the deck.
 * **Names of areas stand where OpenStreetMap puts them.** `campus_labels` and `aboriginal_lands` read a relation's `label` member, then its `admin_centre`, then a quarter or neighbourhood node of the same name, each only if it lies inside the area. Only without any of them is the name at the middle of the area's widest part, as before. No new import is needed: the next OSM Update fills the new `area_label_nodes` table from the extract it follows.
 
 * **Dumpster orientation.** The next rebuild of `street_furniture` (v9) adds facing directions for dumpsters and includes small disposal areas that are not buildings. Refresh cached furniture tiles after the rebuild.

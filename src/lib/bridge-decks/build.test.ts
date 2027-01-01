@@ -657,6 +657,22 @@ describe('buildDecks on a lid over a sunken road', () => {
     ways: [way(1, 0, 300)], outlines: [lid], onGround: new Set([key(east(0)), key(east(300))]), crossed,
   }), terrain).then(([deck]) => Math.max(...deck.heights))
 
+  it('lays every road of a junction on the lid, which falls and rises with the streets', async () => {
+    // The lid sags by 1.5 m in its middle, and an aisle ends 15 m past the crossing, too short to tell by itself.
+    const sag = ([x]: Point) => 1.5 * (1 - Math.min(1, Math.abs(x - east(150)[0]) / (east(300)[0] - east(150)[0])) ** 2)
+    const ground = { async load() {}, at: (p: Point) => trench.at(p) - (trench.at(p) === 200 ? sag(p) : 0) }
+    const aisle = { ...way(2, 0, 0), points: [east(120), east(120, 30), east(165, 30)] }
+    const decks = await buildDecks(input({
+      ways: [way(1, 0, 120), way(3, 120, 300), aisle], outlines: [lid], onGround: new Set([key(east(0)), key(east(300))]), crossed: [motorway(true)],
+    }), ground)
+    expect(decks.flatMap(d => d.ways).sort()).toEqual([1, 2, 3])
+    for (const d of decks) {
+      d.heights.forEach((h, i) => expect(Math.abs(h - ground.at(d.points[i]))).toBeLessThan(0.2))
+      // And each tells the whole of the lid.
+      expect(d.whole).toEqual(lid.rings)
+    }
+  })
+
   it('stays on the lid over a covered road under it, cleared from the road\'s own level beyond it', async () => {
     expect(await street([motorway(true)])).toBeLessThan(200.5)
     // So it does over one not mapped as covered, where the terrain shows no cutting under it: that is the lid.

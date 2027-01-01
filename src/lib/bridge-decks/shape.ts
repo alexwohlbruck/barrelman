@@ -16,9 +16,10 @@ export type Outline = { id: string; rings: Point[][] } & OutlineLevel
 /**
  * Metres from the centreline to each edge at every sample, and how far each
  * side stops short of the deck's ends: [start left, start right, end left,
- * end right], negative where it runs on past them.
+ * end right], negative where it runs on past them. `whole`: the outline is one
+ * deck from edge to edge, with more on it than its roads' own strips.
  */
-export type Shape = { sides: [number[], number[]]; caps: [number, number, number, number] }
+export type Shape = { sides: [number[], number[]]; caps: [number, number, number, number]; whole: boolean }
 
 /** Farthest an end may move to meet its outline's end, in metres: a wide bridge crossing at a skew reaches far on one side. */
 export const CAP_MAX = 20
@@ -206,6 +207,10 @@ export function shapeDecks(decks: Deck[], outlines: Outline[], grounded: Array<[
   const junction = decks.map((deck, k) => !!deck.outline && meetingIn(k).some(j => across(deck.points, decks[j].points)))
   // An outline carrying a junction is drawn round the whole interchange: the room in it between its roads is no one deck's.
   const interchanges = new Set(decks.flatMap((d, k) => (junction[k] ? [d.outline] : [])))
+  // With all its roads on one layer such an outline is a single deck, as a lid over a freeway is. Mappers trace those
+  // along the structure's edge and draw what is open in it as holes. Roads on several layers are several decks.
+  const layers = new Map<string, Set<number>>()
+  for (const d of decks) if (d.outline) layers.set(d.outline, (layers.get(d.outline) ?? new Set()).add(d.layer))
   return decks.map((deck, k) => {
     if (!deck.outline) return null
     const pts = deck.points
@@ -304,7 +309,7 @@ export function shapeDecks(decks: Deck[], outlines: Outline[], grounded: Array<[
         if (nearEnd.some(i => reached[side][i]))
           caps[end * 2 + side] = capOf(pts, d, end, side, shaped[side][end ? n - 1 : 0], outlines[homeAt(end)].rings)
     }
-    return { sides: shaped, caps }
+    return { sides: shaped, caps, whole: interchange && layers.get(deck.outline)!.size === 1 }
   })
 }
 
