@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { buildDecks, CLEARANCE, numbered, STEP, TRACK_DEPTH, type DeckInput } from './build'
 import { Dem, demConfigured, sampleHeights, type Heights } from './dem'
 import { DECK_DEPTH, deckLevel } from './elevation'
-import { along, mercator, type Point, type Way } from './profile'
+import { along, heightAt, mercator, type Point, type Way } from './profile'
 import type { Charted } from './charted'
 import { recorded } from './recorded'
 
@@ -497,6 +497,18 @@ describe('buildDecks', () => {
       expect(await crest('betsy-ross-bridge', 30071247)).toBeGreaterThan(18)
       expect(await crest('betsy-ross-bridge', 11595934)).toBeGreaterThan(18)
     })
+  })
+
+  it('runs through every height on its nodes, also under the bank of a slope it is built into', async () => {
+    // The second lies 2 m under the bank beside it, which the terrain takes across the deck.
+    const pins = [[61, 210], [123, 208], [188, 210.5], [251, 207]] as const
+    const points = [east(0), ...pins.map(p => east(p[0])), east(310)]
+    const deck = await buildDecks(input({
+      ways: [{ ...way(1, 0, 310), points, pins: pins.map(([, height], i) => ({ vertex: i + 1, height })) }],
+      onGround: new Set([key(east(0)), key(east(310))]),
+    }), { async load() {}, at: (p: Point) => 205 + 5 * Math.max(0, 1 - Math.abs(p[0] - east(123)[0]) / (east(40)[0] - east(0)[0])) })
+    const d = along(deck[0].points)
+    for (const [at, height] of pins) expect(Math.abs(heightAt(d, deck[0].heights, at) - height)).toBeLessThan(0.05)
   })
 
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {

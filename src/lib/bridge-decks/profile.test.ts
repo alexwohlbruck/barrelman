@@ -560,6 +560,12 @@ describe('holdGores', () => {
     holdGores([M, Object.assign(R, { pins: d.map((at, i) => ({ at, height: own[i], surveyed: true })) })])
     expect(R.z).toEqual(own)
   })
+
+  it('never takes a ramp off a height on one of its nodes', () => {
+    const { M, R, own } = pair(0.03)
+    holdGores([M, Object.assign(R, { pins: [{ at: 12, height: 100.36 }] })])
+    expect(R.z).toEqual(own)
+  })
 })
 
 describe('paveGores between two ramps', () => {
