@@ -14,6 +14,12 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Lawns and beds on decks.** Raw road tiles (`osm_roads`) carry planted areas mapped above the ground: `landuse=grass`, `flowerbed`, `meadow` and `village_green`, `leisure=garden`, and `natural=shrubbery`, `scrub`, `grassland` and `heath`, with a `layer` of 1 or more. A map that lays planting on the terrain hides these under the deck they are on. The format is unchanged. An instance that serves these tiles from a file has them after the file is built again.
 
+## [0.10.109] - 2027-01-02
+
+### Fixed
+
+* **Long bridges drawn by several models follow every survey.** A road mapped as one way across several landmark models took its heights from only one of them, so the rest of the bridge stood at guessed heights: up to 15 m too low on the Pulaski Skyway. Rebuild the bridge decks there after upgrading.
+
 ## [0.10.108] - 2027-01-01
 
 ### Fixed
