@@ -3880,6 +3880,9 @@ ALTER TABLE bridge_decks
   ADD COLUMN IF NOT EXISTS approaches jsonb,
   ADD COLUMN IF NOT EXISTS caps real[],
   ADD COLUMN IF NOT EXISTS mesh text,
+  -- The bridge's outline where it is one deck from edge to edge with a junction
+  -- on it, as a lid over a freeway is: its roads' own edges leave the rest out.
+  ADD COLUMN IF NOT EXISTS whole geometry(Polygon, 4326),
   -- Set by hand where the stored heights are known to be better than what the
   -- rules make: a rebuild leaves the row as it is while its bridge is the same
   -- in OSM, and else replaces it, unmarked (keptIds in import/bridge-deck-cells.ts).
@@ -3937,7 +3940,17 @@ SELECT id, bridge, kind, layer, edges[1] AS left_edge, edges[2] AS right_edge,
        CASE WHEN left_edges IS NOT NULL THEN array_to_string(ARRAY(SELECT round(e * 10)::int FROM unnest(left_edges) e), ',') END AS left_edges,
        CASE WHEN right_edges IS NOT NULL THEN array_to_string(ARRAY(SELECT round(e * 10)::int FROM unnest(right_edges) e), ',') END AS right_edges,
        CASE WHEN caps IS NOT NULL THEN array_to_string(ARRAY(SELECT round(c * 10)::int FROM unnest(caps) c), ',') END AS caps,
-       mesh
+       mesh,
+       -- Rings written as `line` is, joined by bars, the outer one first. Every
+       -- deck of a bridge has the same text, which a tile holds once.
+       CASE WHEN whole IS NOT NULL THEN
+         (SELECT string_agg(ring, '|' ORDER BY r)
+          FROM (SELECT r, string_agg(CASE WHEN n = 1 THEN x || ',' || y ELSE (x - px) || ',' || (y - py) END, ';' ORDER BY n) AS ring
+                FROM (SELECT r, n, x, y, lag(x) OVER (PARTITION BY r ORDER BY n) AS px, lag(y) OVER (PARTITION BY r ORDER BY n) AS py
+                      FROM (SELECT (dp).path[1] AS r, (dp).path[2] AS n, round(ST_X((dp).geom) * 1e7)::bigint AS x, round(ST_Y((dp).geom) * 1e7)::bigint AS y
+                            FROM ST_DumpPoints(whole) AS dp) points) steps
+                GROUP BY r) rings)
+       END AS outline
 FROM bridge_decks;
 
 -- Tunnel cuts: the cut dug down to each portal where a tunnel comes out of the

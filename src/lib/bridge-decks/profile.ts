@@ -31,6 +31,8 @@ export type Way = {
   /** OSM `layer`, at least 1; `untagged` where the way has none and 1 is assumed. */
   layer: number
   untagged?: boolean
+  /** Its `layer` and `level` as mapped, `/` between them: ways that say different things are not on one surface. */
+  storey?: string
   /** Whether it is a span that opens for ships. */
   movable?: boolean
   /** Whether it is a rack railway, which climbs steeper than a train. */
@@ -1362,6 +1364,8 @@ export function holdGores(decks: GoreDeck[]) {
 
 /** Farthest a ramp is held off its survey, in metres. */
 const OFF_SURVEY = 0.3
+/** And off a height tagged on one of its nodes. */
+const OFF_PIN = 0.02
 
 /** The heights a ramp would be held at against the deck it leaves, or null where the hold is not made. */
 function holdOf(decks: GoreDeck[], A: GoreDeck, B: GoreDeck, order: number[]): number[] | null {
@@ -1387,8 +1391,9 @@ function holdOf(decks: GoreDeck[], A: GoreDeck, B: GoreDeck, order: number[]): n
   }
   const moved = z.flatMap((v, i) => (Math.abs(v - A.z[i]) > 0.01 ? [d[i]] : []))
   if (!rejoined || !moved.length) return null
-  // A survey says where the ramp runs, level with the other or not.
-  if (A.pins?.some(pin => pin.surveyed && Math.abs(heightAt(d, z, pin.at) - pin.height) > OFF_SURVEY)) return null
+  // A survey says where the ramp runs, level with the other or not, and a height on one of its nodes says so exactly.
+  const off = (pin: Pin) => Math.abs(heightAt(d, z, pin.at) - pin.height)
+  if (A.pins?.some(pin => off(pin) > (pin.surveyed ? OFF_SURVEY : Math.max(OFF_PIN, Math.abs(heightAt(d, A.z, pin.at) - pin.height))))) return null
   const [from, to] = [Math.min(...moved) - HOLD_CLEAR, Math.max(...moved) + HOLD_CLEAR]
   const farEnd = d[order[order.length - 1]]
   const short = A.needs?.some(need => heightAt(d, z, need.at) < Math.min(need.height, heightAt(d, A.z, need.at)) - 0.05)

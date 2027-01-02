@@ -10,6 +10,18 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Lids and other wide decks are sent whole.** `bridge_decks` tiles carry `outline`, the mapped edge of a bridge that is one deck with a junction on it, such as a lid over a freeway, so that a map can draw the paving between its roads. It is left out where roads in the outline cross without sharing a node, or are on different layers or levels. Run Build Bridge Decks to fill it in, after the API and the worker run this version: an older one writes rows without it.
+
+### Changed
+
+* Roads on such a deck that the terrain has as its ground, as over a sunken freeway, lie on its surface rather than on an arch from one end to the other. In Atlanta, at Capitol Avenue and Memorial Drive, that arch stood up to 1.6 m over the deck.
+
+### Fixed
+
+* **Bridges built into a slope keep every height mapped on them.** An `ele` on a deck's node was left out where the terrain lies more than 1 m over it, though the terrain there is the bank or the deck above. It now counts where the deck runs through it from the heights on either side. Levelling a ramp with the road beside it no longer moves it off such a height either. Rebuild the decks concerned to see it. A deck that comes out from under another at its end lands on the road there, no longer 2 m below its last mapped height. Nor does a deck climb to the street over a tunnel it runs into, or to a wall where it goes on as another deck.
+
 ## [0.10.109] - 2027-01-02
 
 ### Fixed

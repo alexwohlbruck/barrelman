@@ -19,6 +19,9 @@
 --     before the diff any node on it, or uncategorised beside it, as those
 --     nodes are. A node's tags are its own, so its way is only rewritten, and
 --     queues nothing itself, when `ele` is added, changed or taken off.
+--   * all of a man_made=bridge outline a bridge way on it is added to, changed on
+--     or taken off: whether the outline is one deck, which every deck on it
+--     tells, depends on how its roads meet (oneSurface in build.ts).
 -- A deck is queued as its own box, not the box of what touched it, so editing
 -- a long river or a county road queues only the decks along it. A row the
 -- cycle only rewrote, because a node of it changed while its shape did not
@@ -112,8 +115,22 @@ BEGIN
     JOIN bridge_decks b ON b.geom && ST_Expand(t.geom, t.reach)
      AND CASE WHEN t.geom_type = 'area' THEN ST_Intersects(t.geom, b.geom) ELSE ST_DWithin(b.geom, t.geom, t.reach) END
   ),
+  -- The bridge ways of the diff, as they are and as they were.
+  spans AS (
+    SELECT geom FROM bridges WHERE GeometryType(geom) LIKE '%LINESTRING'
+    UNION ALL
+    SELECT o.geom FROM osm_replay.old_places o
+    WHERE o.osm_type = 'W' AND o.geom_type = 'line' AND o.geom IS NOT NULL AND o.id NOT IN (SELECT id FROM same)
+      AND EXISTS (SELECT 1 FROM bridge_decks b WHERE b.geom && ST_Expand(o.geom, 0.00002) AND o.osm_id = ANY(b.ways))
+  ),
+  outlines AS (
+    SELECT DISTINCT g.id, g.geom FROM spans s
+    JOIN geo_places g ON g.geom && s.geom AND g.geom_type = 'area' AND g.tags @> '{"man_made": "bridge"}' AND ST_Intersects(g.geom, s.geom)
+  ),
   boxes AS (
     SELECT ST_Envelope(ST_Expand(geom, 0.0005)) AS box FROM bridges
+    UNION
+    SELECT ST_Envelope(ST_Expand(geom, 0.0005)) FROM outlines
     UNION
     SELECT ST_Envelope(ST_Expand(geom, 0.0005)) FROM decks
   ),

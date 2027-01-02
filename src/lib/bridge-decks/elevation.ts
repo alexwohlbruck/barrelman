@@ -48,7 +48,7 @@
  * deck height by the bridge's Wikidata item; see that file.
  */
 import { readFileSync } from 'node:fs'
-import { along, beside, heightAt, metresPerUnit, type Need, type Pin, type Point } from './profile'
+import { along, beside, heightAt, MAX_GRADE, metresPerUnit, type Need, type Pin, type Point } from './profile'
 
 /** Metres from a bridge's charted clearance to its roadway: the depth of its deck. */
 export const DECK_DEPTH = 2
@@ -239,14 +239,21 @@ export function hungStretch(points: Point[], within: boolean[], level: OutlineLe
  * The pins to believe of a deck's nodes tagged `ele`, `ground` being the
  * ground under it at each of `d`. A pin below the ground (by more than
  * PIN_BELOW) cannot be the deck's surface, unless it is `under` a roof the
- * terrain takes for ground, as a covered way's is; and one more than MAX_DECK
- * above it is a typo or another datum. Either is left out, and the deck takes
- * its height by rule there, as if the tag were not there.
+ * terrain takes for ground, as a covered way's is, or a deck could run
+ * through it from the believed pins on either side: then the terrain there
+ * is the slope the deck is built into, or the deck above. One more than
+ * MAX_DECK above it is a typo or another datum. Either is left out, and the
+ * deck takes its height by rule there, as if the tag were not there.
  */
 export function trustedPins(pins: Pin[], d: number[], ground: number[]): Pin[] {
-  return pins.filter(p => {
-    const g = heightAt(d, ground, p.at)
-    return (p.under || p.height >= g - PIN_BELOW) && p.height <= g + MAX_DECK
+  const low = pins.filter(p => p.height <= heightAt(d, ground, p.at) + MAX_DECK)
+  const sure = low.filter(p => p.under || p.height >= heightAt(d, ground, p.at) - PIN_BELOW)
+  const reached = (p: Pin, q?: Pin) => q !== undefined && Math.abs(p.height - q.height) <= MAX_GRADE * Math.abs(p.at - q.at)
+  return low.flatMap(p => {
+    if (sure.includes(p)) return [p]
+    const before = sure.filter(q => q.at < p.at).sort((a, b) => b.at - a.at)[0]
+    const after = sure.filter(q => q.at > p.at).sort((a, b) => a.at - b.at)[0]
+    return reached(p, before) && reached(p, after) ? [{ ...p, under: true }] : []
   })
 }
 

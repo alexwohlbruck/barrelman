@@ -64,12 +64,12 @@ const SUPPORT_NEAR = 60
 const INSERT_BATCH = 500
 
 
-type Row = { id: string; kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
+type Row = { id: string; kind: Kind; highway: string | null; road: string | null; layer: string | null; level: string | null; width: string | null;
   lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; movable: boolean; rack: boolean; pier?: boolean; coords: number[][] }
 
 const bridgeWays = (sql: Sql) => sql`
   SELECT osm_id::text AS id, bridge_deck_class(tags) AS kind, bridge_deck_highway(tags) AS highway,
-         COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') AS road, tags->>'layer' AS layer,
+         COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') AS road, tags->>'layer' AS layer, tags->>'level' AS level,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'oneway' AS oneway,
          COALESCE(tags->>'bridge:wikidata', tags->>'wikidata') AS wikidata, tags->>'ele' AS ele, tags->>'covered' AS covered,
          tags->>'footway' AS footway, tags->>'bridge' = 'movable' OR tags ? 'bridge:movable' AS movable, COALESCE(tags->>'rack', 'no') <> 'no' AS rack, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
@@ -98,7 +98,7 @@ function toWay(r: Row, pins: Map<string, number>): Way {
   const taggedEle = metres(r.ele)
   const ele = taggedEle === null ? null : terrainHeight(taggedEle, middle[0], middle[1])
   return {
-    id: Number(r.id), points: r.coords.map(([lng, lat]) => mercator(lng, lat)), kind, layer: Math.max(1, layer || 1), untagged: Number.isNaN(layer), width, road: r.road ?? undefined,
+    id: Number(r.id), points: r.coords.map(([lng, lat]) => mercator(lng, lat)), kind, layer: Math.max(1, layer || 1), untagged: Number.isNaN(layer), ...(r.layer || r.level ? { storey: `${r.layer ?? ''}/${r.level ?? ''}` } : {}), width, road: r.road ?? undefined,
     ...(vertices.length ? { pins: vertices } : {}), ...(ele !== null ? { ele } : {}), ...(r.footway === 'sidewalk' ? { sidewalk: true } : {}), ...(r.movable ? { movable: true } : {}), ...(r.rack ? { rack: true } : {}), ...(r.pier ? { pier: true } : {}),
   }
 }
@@ -172,6 +172,11 @@ function jointsIn(rows: Row[], [w, s, e, n]: Bbox): number[][] {
 export async function waysAround(sql: Sql, [w, s, e, n]: Bbox): Promise<Row[]> {
   const margin = 0.01
   const rows: Row[] = await sql`${bridgeWays(sql)} WHERE geom && ST_MakeEnvelope(${w - margin}, ${s - margin}, ${e + margin}, ${n + margin}, 4326) AND ${isBridge(sql)}`
+  // And all of each outline that reaches in: whether it is one deck is asked of every road on it, or boxes along it would answer differently.
+  rows.push(...await sql<Row[]>`${bridgeWays(sql)} WHERE osm_id::text <> ALL(${rows.map(r => r.id)}::text[]) AND ${isBridge(sql)} AND osm_id = ANY(ARRAY(
+    SELECT g.osm_id FROM geo_places o JOIN geo_places g ON g.geom && o.geom AND ST_Intersects(g.geom, o.geom)
+    WHERE o.tags @> '{"man_made": "bridge"}' AND o.geom_type = 'area' AND o.geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)
+      AND g.osm_type = 'W' AND g.geom_type = 'line' AND COALESCE(g.tags->>'bridge', 'no') <> 'no'))`)
   const seen = new Set(rows.map(r => r.id))
   // Ends already looked beyond: each round asks only about the ends the last one opened.
   const asked = new Set<string>()
@@ -414,6 +419,9 @@ const envelope = (sql: Sql, [w, s, e, n]: UnitBox) =>
 /** How far a deck's line may lie from the stored one and still be the same, in metres: what rounding it to degrees moves it. */
 const SAME_LINE = 0.05
 
+/** A deck's `whole` as WKT, or null. */
+const wholeText = (d: Deck) => (d.whole ? `POLYGON(${d.whole.map(ring => `(${ring.map(q => lngLat(q).join(' ')).join(',')})`).join(',')})` : null)
+
 /**
  * The stored rows marked `kept` that a rebuild of `boxes` leaves alone: those
  * it builds again under the same id, of the same ways and layer, along the
@@ -495,18 +503,19 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
         // One with no way named is of no use to a map: nothing says which road it is.
         approaches: d.approaches?.filter(a => a.ways.length).map(a => ({ ways: a.ways, line: a.points.map(q => lngLat(q)), heights: a.heights, half: a.half })) ?? null,
         line: `LINESTRING(${lngLats.map(p => p.join(' ')).join(',')})`,
+        whole: wholeText(d),
       }))
       // The boxes' own decks are gone by now, so a clash is with a deck
       // another box owns, under the same id: refuse rather than take it over.
       const stored: Array<{ id: string }> = await tx`
         INSERT INTO bridge_decks (id, bridge, ways, kind, layer, edges, grounded, step, length, heights, ground, piers, anchor, anchor_x, anchor_y, geom,
-          format, left_edges, right_edges, caps, approaches)
+          format, left_edges, right_edges, caps, approaches, whole)
         SELECT r.id, r.bridge, r.ways, r.kind, r.layer, r.edges, r.grounded, ${STEP}, r.length, r.heights, r.ground, r.piers,
                ST_SetSRID(ST_MakePoint(r.x / ${UNITS_PER_DEGREE}::float8, r.y / ${UNITS_PER_DEGREE}::float8), 4326), r.x, r.y,
-               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.approaches
+               ST_GeomFromText(r.line, 4326), ${FORMAT}, r.left_edges, r.right_edges, r.caps, r.approaches, ST_GeomFromText(r.whole, 4326)
         FROM jsonb_to_recordset(${tx.json(batch)}::jsonb) AS r(id text, bridge text, ways bigint[], kind text, layer int,
           edges real[], grounded boolean[], length real, heights real[], ground real[], piers real[], x int, y int, line text,
-          left_edges real[], right_edges real[], caps real[], approaches jsonb)
+          left_edges real[], right_edges real[], caps real[], approaches jsonb, whole text)
         ON CONFLICT (id) DO NOTHING
         RETURNING id`
       if (stored.length < batch.length) {
@@ -517,6 +526,11 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
       }
     }
     for (const [id, mesh] of meshes) await tx`UPDATE bridge_decks SET mesh = ${mesh} WHERE id = ${id}`
+    // A row kept for its heights still tells the bridge's outline as it is now.
+    const outlined = own.filter(p => kept.has(p.d.id)).map(({ d }) => ({ id: d.id, whole: wholeText(d) }))
+    if (outlined.length)
+      await tx`UPDATE bridge_decks b SET whole = ST_GeomFromText(r.whole, 4326)
+        FROM jsonb_to_recordset(${tx.json(outlined)}::jsonb) AS r(id text, whole text) WHERE b.id = r.id`
     for (const [w, s, e, n] of record)
       await tx`INSERT INTO bridge_deck_cells (cell, w, s, e, n, box)
         VALUES (${[w, s, e, n].join(',')}, ${w}, ${s}, ${e}, ${n},
