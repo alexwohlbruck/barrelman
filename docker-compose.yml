@@ -656,6 +656,7 @@ services:
       # Terrain for Build Bridge Decks (import/generate-bridge-decks.ts), which
       # runs here. Blank reads Mapterhorn's public tiles.
       BRIDGE_MESH_DIR: ${BRIDGE_MESH_DIR:-/data/bridge-meshes}
+      BRIDGE_DECKS_LIDAR: ${BRIDGE_DECKS_LIDAR:-}
       BRIDGE_DECKS_DEM_TILES: ${BRIDGE_DECKS_DEM_TILES:-}
       # Contour lines (scripts/build-contours.sh). See .env.example.
       CONTOUR_COVERAGE: ${CONTOUR_COVERAGE:-}

@@ -9,6 +9,8 @@
  * in: those anchored there are deleted and those whose midpoint falls there
  * written, in one transaction. Any box works, on any grid, as often as wanted.
  */
+import { readFileSync, statSync } from 'node:fs'
+import { LIDAR_BYTES, readLidar, type Member } from '../src/lib/bridge-decks/lidar'
 import type postgres from 'postgres'
 import { bakeDeckFiles } from './bridge-meshes'
 import type { Bbox } from '../src/config/regions'
@@ -20,6 +22,7 @@ import type { Built } from '../src/lib/bridge-decks/queue'
 import { clearance, deckLevel, metres, TOWER, type Seamark, type Support } from '../src/lib/bridge-decks/elevation'
 import { chartedIn } from '../src/lib/bridge-decks/charted'
 import { geoidGap, terrainHeight } from '../src/lib/bridge-decks/datum'
+import { turns } from '../src/lib/structure-audit/order'
 import { surveyedWays, type Surveyed } from '../src/lib/bridge-decks/surveyed'
 import { box, chains, inside, lngLat, meet, mercator, metresPerUnit, type Kind, type Point, type Way } from '../src/lib/bridge-decks/profile'
 
@@ -64,14 +67,16 @@ const SUPPORT_NEAR = 60
 const INSERT_BATCH = 500
 
 
-type Row = { id: string; kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
-  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; covered: string | null; footway: string | null; movable: boolean; rack: boolean; pier?: boolean; coords: number[][] }
+type Row = Member & { kind: Kind; highway: string | null; road: string | null; layer: string | null; width: string | null;
+  lanes: string | null; oneway: string | null; wikidata: string | null; ele: string | null; footway: string | null; movable: boolean; rack: boolean; pier?: boolean; coords: number[][] }
 
 const bridgeWays = (sql: Sql) => sql`
   SELECT osm_id::text AS id, bridge_deck_class(tags) AS kind, bridge_deck_highway(tags) AS highway,
          COALESCE(tags->>'highway', tags->>'railway') || '/' || COALESCE(tags->>'ref', tags->>'name', '') AS road, tags->>'layer' AS layer,
          COALESCE(tags->>'width:carriageway', tags->>'width') AS width, tags->>'lanes' AS lanes, tags->>'oneway' AS oneway,
          COALESCE(tags->>'bridge:wikidata', tags->>'wikidata') AS wikidata, tags->>'ele' AS ele, tags->>'covered' AS covered,
+         json_build_array(tags->>'start_date', tags->>'bridge:start_date', tags->>'opening_date', tags->>'reconstruction_date',
+               tags->>'bridge:reconstruction_date', tags->>'year_built') AS dates,
          tags->>'footway' AS footway, tags->>'bridge' = 'movable' OR tags ? 'bridge:movable' AS movable, COALESCE(tags->>'rack', 'no') <> 'no' AS rack, ST_AsGeoJSON(geom)::json->'coordinates' AS coords
   FROM geo_places`
 // Which ways make decks is bridge_deck_class() in create-detail-views.sql,
@@ -256,7 +261,47 @@ export async function surveyedNear(sql: Sql, [w, s, e, n]: Bbox): Promise<Survey
   return rows.map(r => ({ kind: r.kind, layer: r.layer, ways: r.ways.map(Number), line: r.coords.map(([lng, lat], i) => [lng, lat, r.heights[i]] as [number, number, number]) }))
 }
 
-export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
+// One immutable snapshot per run, shared by all its cells.
+let cache: { path: string; sha256: string; profiles: ReturnType<typeof readLidar> } | undefined
+/**
+ * The measured profiles BRIDGE_DECKS_LIDAR names, read whole and checked, or undefined where it names none. A run asks
+ * for them before it touches the queue or a cell: a broken file is an error of the run, not of the first cell that needs it.
+ */
+export function lidarFile(path = process.env.BRIDGE_DECKS_LIDAR) {
+  if (!path) return undefined
+  if (cache?.path === path) return cache
+  try {
+    const { size } = statSync(path)
+    if (size > LIDAR_BYTES) throw new Error(`${size} bytes, over the ${LIDAR_BYTES} that are read`)
+    const text = readFileSync(path, 'utf8')
+    return (cache = { path, sha256: JSON.parse(text.slice(0, text.indexOf('\n')) || 'null')?.sha256, profiles: readLidar(text) })
+  } catch (err) {
+    throw new Error(`bridge deck heights in ${path} cannot be used: ${(err as Error).message}`)
+  }
+}
+function lidarFor(rows: Row[], without: ReadonlySet<string>) {
+  const file = lidarFile()
+  if (!file) return undefined
+  const profiles = without.size ? new Map([...file.profiles].filter(([id]) => !without.has(id))) : file.profiles
+  return { profiles, members: new Map(rows.map(r => [Number(r.id), r])) }
+}
+
+/**
+ * Why a run may not write decks: a rollout (roll-out-bridge-decks.ts) stands with other heights than this run would build
+ * with, so that it would undo it, or bring back what was rolled back, cell by cell.
+ */
+export async function lidarMismatch(sql: Sql): Promise<string | null> {
+  const file = lidarFile()
+  const [{ known }] = await sql`SELECT to_regclass('bridge_deck_rollouts') IS NOT NULL AS known`
+  if (!known) return null
+  const [last] = await sql`SELECT name, state, sha256 FROM bridge_deck_rollouts ORDER BY changed_at DESC, name LIMIT 1`
+  if (!last) return null
+  if (last.state !== 'rolled back' && file?.sha256 !== last.sha256) return `rollout ${last.name} was built with other heights than BRIDGE_DECKS_LIDAR ${file ? 'holds' : 'names, which is unset'}`
+  if (last.state === 'rolled back' && file?.sha256 === last.sha256) return `rollout ${last.name} was rolled back, and BRIDGE_DECKS_LIDAR still names its heights`
+  return null
+}
+
+export async function inputFor(sql: Sql, rows: Row[], without: ReadonlySet<string> = new Set()): Promise<DeckInput> {
   const pins = await nodeHeights(sql, rows.map(r => r.id))
   const tagged = rows.map(r => toWay(r, pins))
   const xs = rows.flatMap(r => r.coords.map(c => c[0]))
@@ -382,13 +427,18 @@ export async function inputFor(sql: Sql, rows: Row[]): Promise<DeckInput> {
   const shipping = shippingRows.flatMap(r => (r.line?.length ? [r.line.map(([lng, lat]) => mercator(lng, lat))] : []))
 
   // The ends of roads mapped as tunnels, near the decks: a street that goes on into one is not the terrain straight on.
-  const mouthRows: Array<{ lng: number; lat: number }> = await sql`
-    SELECT DISTINCT ST_X(e) AS lng, ST_Y(e) AS lat FROM geo_places g, LATERAL (VALUES (ST_StartPoint(g.geom)), (ST_EndPoint(g.geom))) v(e)
+  const lidar = lidarFor(rows, without)
+  const mouthRows: Array<{ x: number; y: number; u: number; v: number; length: number }> = await sql`
+    SELECT ST_X(ST_StartPoint(g.geom)) AS x, ST_Y(ST_StartPoint(g.geom)) AS y,
+           ST_X(ST_EndPoint(g.geom)) AS u, ST_Y(ST_EndPoint(g.geom)) AS v,
+           ${lidar ? sql`ST_Length(g.geom::geography)` : sql`0`} AS length
+    FROM geo_places g
     WHERE g.geom_type = 'line' AND g.tags ? 'highway' AND g.geom && ${box} AND COALESCE(g.tags->>'tunnel', 'no') <> 'no' AND GeometryType(g.geom) = 'LINESTRING'`
-  const mouths = new Set(mouthRows.map(r => mercator(r.lng, r.lat).join(',')))
+  const tunnels = mouthRows.map(r => ({ a: mercator(r.x, r.y), b: mercator(r.u, r.v), length: r.length }))
+  const mouths = new Set(tunnels.flatMap(t => [t.a.join(','), t.b.join(',')]))
 
   const wikidata = new Map(rows.flatMap(r => (r.wikidata ? [[Number(r.id), r.wikidata] as [number, string]] : [])))
-  return { ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
+  return { lidar: lidar && { ...lidar, tunnels }, ways, onGround, raised, outlines, kerbs, crossed, water, wikidata, surfaces: groundSurfaces, seamarks, charted: chartedIn([w, s, e, n]), shipping, mouths }
 }
 
 /**
@@ -459,10 +509,54 @@ async function keptIds(sql: Sql, boxes: UnitBox[], built: Deck[], ways: Way[]): 
  * deck now belongs to.
  */
 export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record: UnitBox[] = []): Promise<{ stored: number; built: Built[]; moved: UnitPoint[] }> {
+  let ready = await prepareBoxes(sql, dem, boxes)
+  // The decks around were built with these, but in cells of their own, which may have settled a doubtful reading otherwise.
+  const without = new Set<string>()
+  for (let round = 0; lidarFile() && round < TURN_ROUNDS; round++) {
+    const wrong = (await turnedOutside(sql, ready)).filter(id => !without.has(id))
+    if (!wrong.length) break
+    for (const id of wrong) without.add(id)
+    console.warn(`  built without a measured height, which would turn over a crossing with a deck of another cell: ${wrong.join(', ')}`)
+    ready = await prepareBoxes(sql, dem, boxes, without)
+  }
+  const deleted = await sql.begin(tx => writeBoxes(tx as unknown as Sql, [ready], record)) as Set<string>
+  if (ready.replaced.length) console.log(`  marked as kept, but replaced: ${ready.replaced.join(', ')}`)
+  const written = new Set(ready.mine.map(p => p.d.id))
+  return {
+    stored: ready.mine.length,
+    built: ready.placed.map(p => ({ id: p.d.id, anchor: p.at, box: p.box })),
+    moved: ready.placed.filter(p => deleted.has(p.d.id) && !written.has(p.d.id)).map(p => p.at),
+  }
+}
+
+/** Times a build is done again without the readings that put its decks wrong to those stored around it. */
+const TURN_ROUNDS = 4
+
+/** The decks of a build that would change places with a stored deck of another box, or come too near it, though they stood right before. */
+async function turnedOutside(sql: Sql, { boxes, mine }: Prepared): Promise<string[]> {
+  if (!mine.length) return []
+  const [w, s, e, n] = [0, 1, 2, 3].map(i => (i < 2 ? Math.min : Math.max)(...mine.map(p => p.box[i])))
+  const rows: Array<{ id: string; kind: Kind; layer: number; edges: [number, number]; lefts: number[] | null; rights: number[] | null; heights: number[]; x: number; y: number; coords: number[][] }> = await sql`
+    SELECT id, kind, layer, edges, left_edges AS lefts, right_edges AS rights, heights, anchor_x AS x, anchor_y AS y, ST_AsGeoJSON(geom, 9)::json->'coordinates' AS coords
+    FROM bridge_decks WHERE geom && ST_MakeEnvelope(${w}, ${s}, ${e}, ${n}, 4326)`
+  const stored = rows.map(r => ({ ...r, points: r.coords.map(([lng, lat]) => mercator(lng, lat)), sides: r.lefts && r.rights ? [r.lefts, r.rights] as [number[], number[]] : null }))
+  const now = new Map(mine.map(p => [p.d.id, p.d.heights]))
+  const own = stored.filter(r => now.get(r.id)?.length === r.heights.length)
+  const others = stored.filter(r => !now.has(r.id) && !boxes.some(b => contains(b, [r.x, r.y])))
+  const decks = [...own, ...others]
+  const before = decks.map(d => d.heights)
+  const outside = new Set(others.map(d => d.id))
+  return turns(decks, before, before.map((z, i) => (i < own.length ? now.get(decks[i].id)! : z)))
+    .flatMap(t => (outside.has(t.deck) === outside.has(t.other) ? [] : [outside.has(t.deck) ? t.other : t.deck]))
+    .filter(id => lidarFile()!.profiles.has(id))
+}
+
+/** The decks of `boxes` as a build makes them, their meshes written to files and nothing yet to the database; `without` the readings of these decks. */
+export async function prepareBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], without?: ReadonlySet<string>) {
   const around: Bbox = degreeBox([Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
     Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))])
   const rows = await waysAround(sql, around)
-  const input = rows.length ? await inputFor(sql, rows) : null
+  const input = rows.length ? await inputFor(sql, rows, without) : null
   const decks: Deck[] = input ? await buildDecks(input, dem) : []
   const placed = decks.map(d => {
     const lngLats = d.points.map(p => lngLat(p) as [number, number])
@@ -475,16 +569,24 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
   const { kept, replaced } = await keptIds(sql, boxes, own.map(p => p.d), input?.ways ?? [])
   const mine = own.filter(p => !kept.has(p.d.id))
   const meshes = await bakeDeckFiles(sql, dem, mine.map(p => p.d), decks)
+  return { boxes, placed, mine, kept, replaced, meshes }
+}
+export type Prepared = Awaited<ReturnType<typeof prepareBoxes>>
+
+/**
+ * Swaps prepared boxes in, all of them in the caller's transaction: their stored decks are deleted before any is
+ * written, so none of them is in another's way. Returns the ids it deleted. A DeckConflict is with a deck of no box here.
+ */
+export async function writeBoxes(tx: Sql, ready: Prepared[], record: UnitBox[] = []): Promise<Set<string>> {
   const deleted = new Set<string>()
-  await sql.begin(async rawTx => {
-    const tx = rawTx as unknown as Sql
-    for (const box of boxes) {
-      const [w, s, e, n] = box
-      const gone: Array<{ id: string }> = await tx`DELETE FROM bridge_decks WHERE anchor && ${envelope(tx, box)}
-        AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n} AND id <> ALL(${[...kept]}::text[])
-        RETURNING id`
-      for (const { id } of gone) deleted.add(id)
-    }
+  for (const { boxes, kept } of ready) for (const box of boxes) {
+    const [w, s, e, n] = box
+    const gone: Array<{ id: string }> = await tx`DELETE FROM bridge_decks WHERE anchor && ${envelope(tx, box)}
+      AND anchor_x >= ${w} AND anchor_x < ${e} AND anchor_y >= ${s} AND anchor_y < ${n} AND id <> ALL(${[...kept]}::text[])
+      RETURNING id`
+    for (const { id } of gone) deleted.add(id)
+  }
+  for (const { mine, meshes } of ready) {
     for (let i = 0; i < mine.length; i += INSERT_BATCH) {
       // One row per deck as JSON, unpacked by jsonb_to_recordset: a multi-row
       // VALUES list cannot carry the arrays, and unnest would flatten them.
@@ -517,19 +619,13 @@ export async function rebuildBoxes(sql: Sql, dem: Dem, boxes: UnitBox[], record:
       }
     }
     for (const [id, mesh] of meshes) await tx`UPDATE bridge_decks SET mesh = ${mesh} WHERE id = ${id}`
-    for (const [w, s, e, n] of record)
-      await tx`INSERT INTO bridge_deck_cells (cell, w, s, e, n, box)
-        VALUES (${[w, s, e, n].join(',')}, ${w}, ${s}, ${e}, ${n},
-                ST_MakeEnvelope(${toDegrees(w)}, ${toDegrees(s)}, ${toDegrees(e)}, ${toDegrees(n)}, 4326))
-        ON CONFLICT (cell) DO NOTHING`
-  })
-  if (replaced.length) console.log(`  marked as kept, but replaced: ${replaced.join(', ')}`)
-  const written = new Set(mine.map(p => p.d.id))
-  return {
-    stored: mine.length,
-    built: placed.map(p => ({ id: p.d.id, anchor: p.at, box: p.box })),
-    moved: placed.filter(p => deleted.has(p.d.id) && !written.has(p.d.id)).map(p => p.at),
   }
+  for (const [w, s, e, n] of record)
+    await tx`INSERT INTO bridge_deck_cells (cell, w, s, e, n, box)
+      VALUES (${[w, s, e, n].join(',')}, ${w}, ${s}, ${e}, ${n},
+              ST_MakeEnvelope(${toDegrees(w)}, ${toDegrees(s)}, ${toDegrees(e)}, ${toDegrees(n)}, 4326))
+      ON CONFLICT (cell) DO NOTHING`
+  return deleted
 }
 
 /** The recorded build cells a box overlaps, clipped to it: where an update may write. */

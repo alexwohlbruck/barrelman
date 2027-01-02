@@ -19,7 +19,8 @@
  * queued. So a change shows after the next run however long the queue is, and a
  * backlog gets the cells left over, along with every entry the run's cells
  * cover anyway. An entry over a cell that fails is retried in later runs, and
- * dropped after three. Steps aside, leaving the queue, while Build Bridge Decks runs.
+ * dropped after three. Steps aside, leaving the queue, while Build Bridge Decks runs,
+ * and where the file BRIDGE_DECKS_LIDAR names is broken or not the one a rollout stands on.
  *
  * With BRIDGE_DECKS_LANDMARKS=1 it takes only the entries a landmark import
  * queued, and leaves the rest waiting. The import job starts that itself, so a
@@ -36,7 +37,7 @@ import { Dem, DEM_TILES, demConfigured } from '../src/lib/bridge-decks/dem'
 import { mercator } from '../src/lib/bridge-decks/profile'
 import { blockOf, cells, entriesOver, entryIndex, maxCellsFrom, pick, skipReason, strays, type Entry } from '../src/lib/bridge-decks/queue'
 import { landmarkDecksWaiting } from '../src/services/landmark-import.service'
-import { coveredParts, LOCK, missingTables, rebuildCells } from './bridge-deck-cells'
+import { coveredParts, lidarFile, lidarMismatch, LOCK, missingTables, rebuildCells } from './bridge-deck-cells'
 
 const MAX_ATTEMPTS = 3
 
@@ -79,6 +80,15 @@ async function main(sql: Sql, maxCells: number, landmarks: boolean): Promise<num
 /** One run over the queue, or only over what landmark imports put in it; 1 when something failed and is left for the next. */
 export async function updateDecks(sql: Sql, dem: Dem, maxCells: number, landmarks = false): Promise<number> {
   if (!Number.isInteger(maxCells) || maxCells < 1) throw new Error(`cells per run must be a whole number of at least 1, got ${maxCells}`)
+  // Before the queue is read or its tries are counted: a file that cannot be used is no fault of the entries.
+  try {
+    lidarFile()
+    const wrong = await lidarMismatch(sql)
+    if (wrong) throw new Error(wrong)
+  } catch (err) {
+    console.error(`ERROR: bridge decks: ${(err as Error).message}; the queue is left for the next run.`)
+    return 1
+  }
   const [{ gaveUp, unbuilt }] = await sql`
     WITH gone AS (
       DELETE FROM detail_dirty d

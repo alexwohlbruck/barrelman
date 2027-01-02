@@ -7,7 +7,8 @@
  * and can be repeated whenever the map changes. Where OSM gives a deck's
  * height outright, on its nodes' `ele`, the deck is pinned to it.
  */
-import { APPROACH_REACH, approachHeights, betweenDecks, carriedOn, followed, ONWARD_COS, type Approach } from './approaches'
+import { pinLidar, type Lidar } from './lidar'
+import { APPROACH_REACH, approachHeights, betweenDecks, carriedOn, followed, ONWARD_COS, type Approach, type From } from './approaches'
 import {
   absorbPaths,
   absorbTracks,
@@ -103,6 +104,7 @@ export type Ground = { load(points: Point[]): Promise<void>; at(p: Point): numbe
 export type Crossed = { id?: number; kind: 'road' | 'rail' | 'path' | 'water'; points: Point[]; half?: number; covered?: boolean }
 
 export type DeckInput = {
+  lidar?: Lidar
   ways: Way[]
   /** Way ends (by `${x},${y}`) that meet a road or railway on the ground. */
   onGround: Set<string>
@@ -2017,45 +2019,87 @@ async function ranOut(input: DeckInput, solved: Solved[], ground: Ground) {
 /** Metres past APPROACH_REACH within which a road is still seen to end at another deck. */
 const MEETS_ON = 30
 
-/** The road on from each deck's ends that stand over the terrain; a road between two decks once, with the first. */
-async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground): Promise<Approach[][]> {
+/** Metres a road's end may stand over the terrain for the MapLibre map to lay a bed from it; without one the whole height is a step. */
+const BED_FROM = 1.5
+
+/**
+ * What is left between a grounded end and the way beyond it: with the heights a deck's road is given on from there, where
+ * those end, and in a map that lays a bed of its own from the deck's end, or none.
+ */
+function stepsAt(landing: LandingRoad | undefined, s: Solved, end: 0 | 1, heights: (s: Solved) => number[]): number[] {
+  const z = heights(s), i = end ? z.length - 1 : 0
+  const off = Math.abs(z[i] - s.g[i])
+  if (s.chain.kind !== 'road') return [off]
+  const bed = off > BED_FROM ? off : 0
+  const line = landing && approachOn(landing, heights)
+  if (!line) return [off, bed]
+  const last = line.length - 1
+  const met = landing.next && line.length === landing.under.length
+  return [met ? 0 : Math.abs(line[last] - landing.under[last]), bed]
+}
+
+const byWay = new WeakMap<Way[], Map<number, Way>>()
+/** Whether OSM gives a way a height, on itself or on a node of it. */
+function tagged(id: number, input: DeckInput): boolean {
+  let ways = byWay.get(input.ways)
+  if (!ways) byWay.set(input.ways, (ways = new Map(input.ways.map(w => [w.id, w]))))
+  const w = ways.get(id)
+  return w?.ele !== undefined || !!w?.pins?.length
+}
+
+/** The road on the ground from a deck's end, with the terrain along it, and the deck it ends at. */
+type LandingRoad = { s: Solved; k: number; end: 0 | 1; road: NonNullable<ReturnType<typeof followed>>; d: number[]; under: number[]; next?: { s: Solved; end: 0 | 1 }; from: From; back?: From }
+
+/** Heights of the road on from a deck's end; null where it is on the ground all along. */
+function approachOn({ s, end, under, d, next, from, back }: LandingRoad, heights: (s: Solved) => number[] = o => o.z): number[] | null {
+  const at = (o: Solved, e: 0 | 1) => { const z = heights(o); return z[e ? z.length - 1 : 0] }
+  return next ? betweenDecks(at(s, end), at(next.s, next.end), under, d, from, back) : approachHeights(at(s, end), under, d, from)
+}
+
+async function landingsOf(solved: Solved[], input: DeckInput, ground: Ground): Promise<LandingRoad[]> {
   const roads = input.crossed.filter(c => c.kind === 'road')
   const lines = roads.map(r => r.points)
-  const tops = new Map<string, number>()
   const landing = new Map<string, { s: Solved; end: 0 | 1 }>()
   for (const s of solved) if (s.chain.kind === 'road') for (const end of [0, 1] as const) {
-    tops.set(key(s.ends[end]), s.z[end ? s.z.length - 1 : 0])
     landing.set(key(s.ends[end]), { s, end })
   }
   const found = solved.flatMap((s, k) => (s.chain.kind !== 'road' ? [] : ([0, 1] as const).flatMap(end => {
     if (!input.onGround.has(key(s.ends[end]))) return []
     // A little past where a road's heights end, it may still end at a deck.
     const far = followed(s.chain.points, end, roads, APPROACH_REACH + MEETS_ON)
-    const road = far?.whole && tops.has(key(far.points[far.points.length - 1])) ? far : followed(s.chain.points, end, roads)
+    const road = far?.whole && landing.has(key(far.points[far.points.length - 1])) ? far : followed(s.chain.points, end, roads)
     return road ? [{ s, k, end, road }] : []
   })))
-  const out: Approach[][] = solved.map(() => [])
-  const between = new Set<string>()
+  const out: LandingRoad[] = []
   for (let i = 0; i < found.length; i += GROUND_BATCH) {
     const batch = found.slice(i, i + GROUND_BATCH)
     await ground.load(batch.flatMap(f => f.road.points))
     for (const { s, k, end, road } of batch) {
       const under = filled(road.points.map(p => ground.at(p)))
       if (!under) continue
-      const meets = road.whole ? tops.get(key(road.points[road.points.length - 1])) ?? null : null
-      const known = (o: Solved, e: 0 | 1) => ({ land: o.lands[e], room: Math.max(0, junctionAhead(o.chain.points, e, lines) - JUNCTION_ROOM) || Infinity })
-      const next = meets === null ? undefined : landing.get(key(road.points[road.points.length - 1]))
-      const top = s.z[end ? s.z.length - 1 : 0]
-      const heights = next ? betweenDecks(top, meets!, under, along(road.points), known(s, end), known(next.s, next.end)) : approachHeights(top, under, along(road.points), known(s, end))
-      if (!heights) continue
-      const ways = road.ways.flatMap(w => (w.id === undefined ? [] : [w.id]))
-      const same = [...ways].sort((a, b) => a - b).join()
-      if (meets !== null && heights.length === road.points.length) {
-        if (ways.length && between.has(same)) continue
-        between.add(same)
-      }
-      out[k].push({ ways, points: road.points.slice(0, heights.length), heights, half: road.ways[0].half ?? 0 })
+      const known = (o: Solved, e: 0 | 1): From => ({ land: o.lands[e], room: Math.max(0, junctionAhead(o.chain.points, e, lines) - JUNCTION_ROOM) || Infinity })
+      const next = road.whole ? landing.get(key(road.points[road.points.length - 1])) : undefined
+      out.push({ s, k, end, road, d: along(road.points), under, next, from: known(s, end), ...(next ? { back: known(next.s, next.end) } : {}) })
     }
+  }
+  return out
+}
+
+/** The road on from each deck's ends that stand over the terrain; a road between two decks once, with the first. */
+async function approachesOf(solved: Solved[], input: DeckInput, ground: Ground): Promise<Approach[][]> {
+  const out: Approach[][] = solved.map(() => [])
+  const between = new Set<string>()
+  for (const landing of await landingsOf(solved, input, ground)) {
+    const { k, road, next } = landing
+    const heights = approachOn(landing)
+    if (!heights) continue
+    const ways = road.ways.flatMap(w => (w.id === undefined ? [] : [w.id]))
+    const same = [...ways].sort((a, b) => a - b).join()
+    if (next && heights.length === road.points.length) {
+      if (ways.length && between.has(same)) continue
+      between.add(same)
+    }
+    out[k].push({ ways, points: road.points.slice(0, heights.length), heights, half: road.ways[0].half ?? 0 })
   }
   return out
 }
@@ -2070,6 +2114,20 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
   holdGores(solved)
   // Held beside the road it leaves, a ramp may bend sharply again to where a survey has it.
   for (const [s, before] of moved ?? []) s.z = unbent(s.z, s.d, before)
+  const placed = solved.map(s => {
+    const midpoint = s.chain.points[Math.floor(s.chain.points.length / 2)]
+    const heading = bearing(s.chain.points)
+    return { midpoint, heading, place: `${placeKey(midpoint, heading, 4)}/${s.chain.layer}` }
+  })
+  const ids = numbered(placed.map(p => p.place), placed.map(p => p.midpoint), solved.map(s => s.chain.ways))
+  if (input.lidar) {
+    const landings = await landingsOf(solved, input, ground)
+    pinLidar(solved, ids, input.lidar, {
+      mapped: (s: Solved) => s.chain.ways.some(w => tagged(w, input)) || outlineOf(s.chain, input.outlines)?.top !== undefined,
+      under: (s: Solved) => (crossedBy.get(s.chain) ?? []).map(({ at, level, kind }) => ({ at, kind, level: level ?? heightAt(s.d, s.g, at) })),
+      steps: (s: Solved, end, heights) => stepsAt(landings.find(l => l.s === s && l.end === end), s, end, heights),
+    })
+  }
   const rows = piers(solved, input)
   // After the piers, which keep off what lies under a deck's carriageway, not under its gore.
   paveGores(solved)
@@ -2080,12 +2138,6 @@ export async function buildDecks(asked: DeckInput, ground: Ground): Promise<Deck
 
   const approaches = await approachesOf(solved, input, ground)
   const wiki = (s: Solved) => s.chain.ways.map(w => input.wikidata.get(w)).find(Boolean)
-  const placed = solved.map(s => {
-    const midpoint = s.chain.points[Math.floor(s.chain.points.length / 2)]
-    const heading = bearing(s.chain.points)
-    return { midpoint, heading, place: `${placeKey(midpoint, heading, 4)}/${s.chain.layer}` }
-  })
-  const ids = numbered(placed.map(p => p.place), placed.map(p => p.midpoint), solved.map(s => s.chain.ways))
   return solved.map((s, k) => {
     const { midpoint, heading } = placed[k]
     const round = (v: number) => Math.round(v * 100) / 100

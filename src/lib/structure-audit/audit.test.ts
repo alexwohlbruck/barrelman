@@ -44,6 +44,14 @@ describe('deckIssues', () => {
 })
 
 describe('between decks', () => {
+  it('reports a walkway that crosses a road too near it, as it does a road', () => {
+    const under = deck('under', line(-74, 40.7, 21), Array(21).fill(0))
+    for (const [kind, z, found] of [['road', 3, 1], ['path', 3, 1], ['path', 6, 0], ['path', 0.1, 0]] as const) {
+      const over = { ...deck('over', line(-74 + 60 / 84_300, 40.7 - 60 / 111_000, 21, true), Array(21).fill(z)), kind }
+      expect(clashes([under, over])).toHaveLength(found)
+    }
+  })
+
   it('flags decks crossing too close to clear each other, but not one passing well over', () => {
     const under = deck('under', line(-74.0005, 40.7005, 20), Array(20).fill(10))
     const near = deck('near', line(-74, 40.7, 20, true), Array(20).fill(12))
