@@ -511,6 +511,23 @@ describe('buildDecks', () => {
     for (const [at, height] of pins) expect(Math.abs(heightAt(d, deck[0].heights, at) - height)).toBeLessThan(0.05)
   })
 
+  it('comes out from under a higher deck on the road at its end, not below it', async () => {
+    // The terrain is the deck over it until 270 m, then the road that goes on from it.
+    const pins = [[60, 207], [180, 209], [274, 210]] as const
+    const points = [east(0), ...pins.map(p => east(p[0])), east(310)]
+    const end = async (height: number) => {
+      const deck = await buildDecks(input({
+        ways: [{ ...way(1, 0, 310), points, pins: pins.map(([, height], i) => ({ vertex: i + 1, height, under: true })) }],
+        onGround: new Set([key(east(0)), key(east(310))]),
+      }), { async load() {}, at: (p: Point) => (p[0] < east(270)[0] && p[0] > east(20)[0] ? 216 : p[0] >= east(270)[0] ? height : 206) })
+      expect(Math.abs(heightAt(along(deck[0].points), deck[0].heights, 274) - 210)).toBeLessThan(0.05)
+      return deck[0].heights.at(-1)!
+    }
+    expect(await end(211.5)).toBeCloseTo(211.5, 1)
+    // Farther up than a road climbs from the last height, the terrain is still the roof.
+    expect(await end(216)).toBeCloseTo(210, 1)
+  })
+
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {
     const decks = await buildDecks(input({
       ways: [{ id: 1, points: [east(0), east(20)], kind: 'path', layer: 1, width: 3 }, { id: 2, points: [east(0, 50), east(20, 50)], kind: 'road', layer: 1, width: 8 }],

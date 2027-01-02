@@ -12,7 +12,7 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
-* **Bridges built into a slope keep every height mapped on them.** An `ele` on a deck's node was left out where the terrain lies more than 1 m over it, though the terrain there is the bank or the deck above. It now counts where the deck runs through it from the heights on either side. Levelling a ramp with the road beside it no longer moves it off such a height either. Rebuild the decks concerned to see it.
+* **Bridges built into a slope keep every height mapped on them.** An `ele` on a deck's node was left out where the terrain lies more than 1 m over it, though the terrain there is the bank or the deck above. It now counts where the deck runs through it from the heights on either side. Levelling a ramp with the road beside it no longer moves it off such a height either. Rebuild the decks concerned to see it. A deck that comes out from under another at its end lands on the road there, no longer 2 m below its last mapped height.
 * Updating no longer leaves campus and Indigenous land labels unreadable while their new version is built: the old one is served until then. Map layers that fail to build after an update are tried again, and the log says whether all are current.
 * The daily update gives the database container the scripts it runs there, so an API and worker update does not need a new database container.
 * Offline street and corridor downloads retry interrupted bridge and tunnel height lookups on the next request. The cached graph keeps completed profiles and leaves structures with no known height unprofiled.

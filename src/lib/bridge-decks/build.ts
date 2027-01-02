@@ -1697,9 +1697,11 @@ function pinsAlong(chain: Chain, d: number[], g: number[]): Pin[] {
 /**
  * The ground under a deck, no higher than DECK_DEPTH under its pins `under`
  * a roof: there the terrain is the roof, as over a covered way, and the deck
- * runs beneath it. Past the first and last of them the nearest holds.
+ * runs beneath it. Past the first and last of them the nearest holds, but
+ * toward an end that is `grounded` the roof ends: the road comes out on the
+ * terrain there, or as high as that pin where no road climbs so far.
  */
-function roofed(g: number[], d: number[], pins: Pin[]): number[] {
+function roofed(g: number[], d: number[], pins: Pin[], grounded: [boolean, boolean]): number[] {
   const roof = pins.filter(p => p.under).sort((a, b) => a.at - b.at)
   if (!roof.length) return g
   const road = (at: number) => {
@@ -1709,7 +1711,19 @@ function roofed(g: number[], d: number[], pins: Pin[]): number[] {
     const [a, b] = [roof[j - 1], roof[j]]
     return a.height + ((b.height - a.height) * (at - a.at)) / (b.at - a.at || 1)
   }
-  return g.map((v, i) => Math.min(v, road(d[i]) - DECK_DEPTH))
+  const out = g.map((v, i) => Math.min(v, road(d[i]) - DECK_DEPTH))
+  for (const end of [0, 1] as const) {
+    const [pin, last] = end ? [roof[roof.length - 1], g.length - 1] : [roof[0], 0]
+    const run = Math.abs(d[last] - pin.at)
+    // A pin past the roof has the deck come out before it.
+    if (!grounded[end] || run <= END_PIN || pins.some(p => (end ? p.at > pin.at : p.at < pin.at))) continue
+    const lands = Math.abs(g[last] - pin.height) <= MAX_GRADE * run ? g[last] : Math.min(g[last], pin.height)
+    for (const [i, at] of d.entries()) {
+      const past = (end ? at - pin.at : pin.at - at) / run
+      if (past > 0) out[i] = Math.min(g[i], pin.height - DECK_DEPTH + (lands - pin.height + DECK_DEPTH) * past)
+    }
+  }
+  return out
 }
 
 /** The samples either side of a distance along a deck, or the one at it. */
@@ -1834,7 +1848,7 @@ async function settled(input: DeckInput, ground: Ground, surveyedWays = input.wa
     const d = along(chain.points)
     if (!under[k]) continue
     const pins = pinsAlong(chain, d, under[k])
-    const g = roofed(under[k], d, pins)
+    const g = roofed(under[k], d, pins, grounded[k])
     const need = needs({ chain, d, g, pins }, input, solved.filter(o => o.chain.layer < chain.layer), bases)
     const own = decks[k].points
     const landed = lands[k].map(l => l?.height ?? null) as [number | null, number | null]
