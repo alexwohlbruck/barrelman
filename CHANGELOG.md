@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Lawns and beds on decks.** Raw road tiles (`osm_roads`) carry planted areas mapped above the ground: `landuse=grass`, `flowerbed`, `meadow` and `village_green`, `leisure=garden`, and `natural=shrubbery`, `scrub`, `grassland` and `heath`, with a `layer` of 1 or more. A map that lays planting on the terrain hides these under the deck they are on. The format is unchanged. An instance that serves these tiles from a file has them after the file is built again.
+
 ## [0.10.108] - 2027-01-01
 
 ### Fixed

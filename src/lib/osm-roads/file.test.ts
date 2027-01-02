@@ -177,7 +177,7 @@ describe('which ways are roads', () => {
       { highway: 'construction', footway: 'sidewalk' }, { highway: 'construction', path: 'crossing' }, { highway: 'construction', cycleway: 'crossing' },
       { public_transport: 'platform' }, { man_made: 'pier' }, { barrier: 'kerb' }, { aeroway: 'runway' },
       { 'area:highway': 'prohibited' }, { amenity: 'parking' }, { amenity: 'parking_space' },
-      { road_marking: 'restriction' }, { traffic_calming: 'painted_island' },
+      { road_marking: 'restriction' }, { traffic_calming: 'painted_island' }, { landuse: 'grass', layer: '1' },
     ]
     for (const tags of wanted) {
       expect([tags, roadReach(tags, true) ?? roadReach(tags, false)]).not.toEqual([tags, null])
@@ -215,6 +215,16 @@ describe('which ways are roads', () => {
       expect(roadReach({ aeroway: 'taxiway' }, closed)).toBeNull()
       expect(roadReach({ railway: 'abandoned' }, closed)).toBeNull()
     }
+  })
+
+  test('planting only above the ground, where the terrain cannot show it', () => {
+    for (const tags of [{ landuse: 'grass' }, { landuse: 'flowerbed' }, { leisure: 'garden' }, { natural: 'shrubbery' }] as Record<string, string>[]) {
+      expect(roadReach({ ...tags, layer: '1' }, true)).toBe('near')
+      expect(roadReach({ ...tags, layer: '1' }, false)).toBeNull()
+      for (const layer of ['0', '-1', 'x']) expect(roadReach({ ...tags, layer }, true)).toBeNull()
+      expect(roadReach(tags, true)).toBeNull()
+    }
+    expect(roadReach({ leisure: 'pitch', layer: '1' }, true)).toBeNull()
   })
 
   test('a closed road is a loop unless it says it is an area', () => {

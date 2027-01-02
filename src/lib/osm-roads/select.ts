@@ -5,7 +5,7 @@
  * file rather than the database, and as import/osm2pgsql.lua for what counts
  * as an area.
  */
-import { isPaintedArea, type RawTags } from './tags'
+import { isPaintedArea, isRaisedPlanting, RAISED, type RawTags } from './tags'
 
 export const MOTOR = [
   'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
@@ -34,6 +34,8 @@ export const ROAD_FILTERS = [
   `w/railway=${RAILWAYS.join(',')}`, 'w/public_transport=platform', 'w/man_made=pier', 'w/barrier=kerb', 'w/aeroway=runway',
   'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking,parking_space',
   'w/road_marking=restriction', 'w/traffic_calming=painted_island',
+  // For planting above the ground. By layer, as there is far more planting on the ground.
+  `w/layer=${RAISED.join(',')}`,
 ]
 
 /** `fast` roads reach further into neighbouring tiles than the rest. */
@@ -50,6 +52,7 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
       tags.amenity === 'parking_space' ||
       'area:highway' in tags ||
       isPaintedArea(tags) ||
+      isRaisedPlanting(tags) ||
       (isMotor && (tags.area ?? 'no') === 'no') ||
       pathway.has(highway) ||
       isStructure(tags)
