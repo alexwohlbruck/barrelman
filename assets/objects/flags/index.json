@@ -1,0 +1,3736 @@
+{
+ "AD": {
+  "file": "Flag of Andorra.svg",
+  "licence": "Public domain",
+  "sha1": "75840808bfa5eed3dcba87619b2ceefda7976ea1",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AE": {
+  "file": "Flag of the United Arab Emirates.svg",
+  "licence": "Public domain",
+  "sha1": "e91118af6e217ac2fd4d26486ff392c7b59c0f0d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AF": {
+  "file": "Flag of the Taliban.svg",
+  "licence": "Public domain",
+  "sha1": "fbfe78dee5dbaefbd21b488c0ae0231f3c5e2c9e",
+  "limits": [
+   "insignia",
+   "noresize",
+   "terrorism"
+  ]
+ },
+ "AG": {
+  "file": "Flag of Antigua and Barbuda.svg",
+  "licence": "Public domain",
+  "sha1": "1d9002da1df78f002cf249677477a43163affba1",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AI": {
+  "file": "Flag of Anguilla.svg",
+  "licence": "Public domain",
+  "sha1": "ff8eef980254e3469456bcf774dbf8abd6ee7666",
+  "limits": []
+ },
+ "AL": {
+  "file": "Flag of Albania.svg",
+  "licence": "Public domain",
+  "sha1": "f8bb02b0c98c07c5740df64a03a49c83a3ba041f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AM": {
+  "file": "Flag of Armenia.svg",
+  "licence": "Public domain",
+  "sha1": "2ba6c196ed404719dee7241621a53fc895b26ba2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AN": {
+  "file": "Flag of the Netherlands Antilles (1986–2010).svg",
+  "licence": "Public domain",
+  "sha1": "ee21218fd2a5fecf3f2e009b8c35be854e626171",
+  "limits": []
+ },
+ "AO": {
+  "file": "Flag of Angola.svg",
+  "licence": "Public domain",
+  "sha1": "a0fa18b257a13009d38e9a4973d8cd9d5af04321",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "AQ": {
+  "file": "True South Antarctic Flag.svg",
+  "licence": "CC0",
+  "sha1": "1f3e6fb6222d346993eef500bf21f5fb29d0e210",
+  "limits": []
+ },
+ "AR": {
+  "file": "Flag of Argentina.svg",
+  "licence": "Public domain",
+  "sha1": "b54fa14d4d27a1dc3f763d650f9e5afe155e376b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AS": {
+  "file": "Flag of American Samoa.svg",
+  "licence": "Public domain",
+  "sha1": "662a1abc99d0d3f09818396b93e5c27ea7b76894",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AT": {
+  "file": "Flag of Austria.svg",
+  "licence": "Public domain",
+  "sha1": "6183e2da9a0264dc227387294332895f1da4b9bf",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU": {
+  "file": "Flag of Australia (converted).svg",
+  "licence": "Public domain",
+  "sha1": "27ab3c995aa15c868289bd2a07bdeb7d1642d49d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU-ACT": {
+  "file": "Flag of the Australian Capital Territory.svg",
+  "licence": "Public domain",
+  "sha1": "35978b66a19ee865c8a63f65403e845df5fbbc8e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU-NSW": {
+  "file": "Flag of New South Wales.svg",
+  "licence": "Public domain",
+  "sha1": "90d5849f6ef23ed3bb806b7a8ccb823c74163b3a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU-NT": {
+  "file": "Flag of the Northern Territory.svg",
+  "licence": "Public domain",
+  "sha1": "418b1bb373015b03c9ed9aa9f9ae68814d011f6b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU-QLD": {
+  "file": "Flag of Queensland.svg",
+  "licence": "Public domain",
+  "sha1": "d8097527e742f33e2b9875cfb818b091e406c720",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU-SA": {
+  "file": "Flag of South Australia.svg",
+  "licence": "Public domain",
+  "sha1": "1c833ac2ca641641bc31dde1ba8cc5bf75d3100a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU-TAS": {
+  "file": "Flag of Tasmania.svg",
+  "licence": "Public domain",
+  "sha1": "e6b7ff287bb27bf5dfc04689a5ec77f7896bc578",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AU-VIC": {
+  "file": "Flag of Victoria (Australia).svg",
+  "licence": "Public domain",
+  "sha1": "678b77c7721b8e9aa1ab82d72c38fc9135663430",
+  "limits": []
+ },
+ "AU-WA": {
+  "file": "Flag of Western Australia.svg",
+  "licence": "Public domain",
+  "sha1": "6457307338638bce0d8d8f7fe3d8cfd93c728ead",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AW": {
+  "file": "Flag of Aruba.svg",
+  "licence": "Public domain",
+  "sha1": "dde393d4f4d6b058cc69319960a4ffabda9f44db",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "AX": {
+  "file": "Flag of Åland.svg",
+  "licence": "Public domain",
+  "sha1": "191efb81184cbe9e5aa7db7ed14c29567b137f7f",
+  "limits": []
+ },
+ "AZ": {
+  "file": "Flag of Azerbaijan.svg",
+  "licence": "Public domain",
+  "sha1": "dd36b0bfbf6195e99fc4e4d18c23544554c8ebb3",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BA": {
+  "file": "Flag of Bosnia and Herzegovina.svg",
+  "licence": "Public domain",
+  "sha1": "d7a3a8074eb6cb635cb16df0840a49a3dc711d5a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BB": {
+  "file": "Flag of Barbados.svg",
+  "licence": "Public domain",
+  "sha1": "d67ffab5291645673181446166d6bd02e8c1b01a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BD": {
+  "file": "Flag of Bangladesh.svg",
+  "licence": "Public domain",
+  "sha1": "f389e7b62f088aaf358fe49bca292b25eeef8ebd",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BE": {
+  "file": "Flag of Belgium (civil).svg",
+  "licence": "Public domain",
+  "sha1": "6a49004d51c767581802fcc2b320304f203fef60",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BE-BRU": {
+  "file": "Flag of the Brussels-Capital Region.svg",
+  "licence": "Public domain",
+  "sha1": "229f029a46482530ac91769004aa31adec54a80a",
+  "limits": []
+ },
+ "BE-VAN": {
+  "file": "Flag of Antwerp.svg",
+  "licence": "Public domain",
+  "sha1": "d483e1d1a42ba126c06142a98a949648090b43b5",
+  "limits": []
+ },
+ "BE-VBR": {
+  "file": "Flemish Brabant flag.png",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "7af6dbbdd5daba6d110c9c6d22900c0657943bf4",
+  "limits": [],
+  "author": "SEPB66",
+  "title": "Flemish Brabant flag",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flemish_Brabant_flag.png",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "BE-VLG": {
+  "file": "Flag of Flanders.svg",
+  "licence": "CC0",
+  "sha1": "4b45fdf2caf07f8e80b77f463e7df1290bd15b60",
+  "limits": []
+ },
+ "BE-VLI": {
+  "file": "Flag of Limburg (Belgium).svg",
+  "licence": "Public domain",
+  "sha1": "614f90b65a6ce95d2ea0bd532a7cf1c1d9d3d1f7",
+  "limits": []
+ },
+ "BE-VOV": {
+  "file": "Vlag van Oost-Vlaanderen.svg",
+  "licence": "Public domain",
+  "sha1": "a43ce7af226d2971e50797e52b904863f4f01bde",
+  "limits": []
+ },
+ "BE-VWV": {
+  "file": "Flag of West Flanders.svg",
+  "licence": "Public domain",
+  "sha1": "f2a507221325d4ae0b5dafd67310bd4d3395f041",
+  "limits": []
+ },
+ "BE-WAL": {
+  "file": "Flag of Wallonia.svg",
+  "licence": "CC0",
+  "sha1": "fa17800e1b404f9f317c9f3046b530ec23624704",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BE-WBR": {
+  "file": "Drapeau Province BE Brabant Wallon.svg",
+  "licence": "Public domain",
+  "sha1": "15e030d896f422cac2dfa1ee1986a74c734294a3",
+  "limits": []
+ },
+ "BE-WHT": {
+  "file": "Flag of Hainaut.svg",
+  "licence": "CC0",
+  "sha1": "93fccc2764f237204efc5cd0eda2603d92814f9d",
+  "limits": []
+ },
+ "BE-WLG": {
+  "file": "Flag of the Province of Liège.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "6db1577aedd792d5ba2f6774f9bcf724add4d976",
+  "limits": [],
+  "author": "Ch1902, Min's",
+  "title": "Flag of the Province of Liège",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Province_of_Li%C3%A8ge.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "BE-WLX": {
+  "file": "Flag of the Province of Luxembourg (Belgium).svg",
+  "licence": "Public domain",
+  "sha1": "74fecc122fa7248ff668aaca5a4504079c222663",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BE-WNA": {
+  "file": "Flag of Namur Province.svg",
+  "licence": "Public domain",
+  "sha1": "23fc729934fc3c497afeefba8a89a8ffbcad4b2e",
+  "limits": []
+ },
+ "BF": {
+  "file": "Flag of Burkina Faso.svg",
+  "licence": "Public domain",
+  "sha1": "f49705b03b052c119f368f6997ed907e9acdb4fc",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "BG": {
+  "file": "Flag of Bulgaria.svg",
+  "licence": "Public domain",
+  "sha1": "b976f224d05a6732c4b31f4593418ce4dc09d652",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BH": {
+  "file": "Flag of Bahrain.svg",
+  "licence": "Public domain",
+  "sha1": "ce1a7a7e608c1ba106a464d6663147f08cf52d77",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BI": {
+  "file": "Flag of Burundi.svg",
+  "licence": "Public domain",
+  "sha1": "95aec38fe7d33775dfe85490b6fa1e32be289ee6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BJ": {
+  "file": "Flag of Benin.svg",
+  "licence": "Public domain",
+  "sha1": "1f76ffc927e228a24ef30bc1702629203741bd73",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BM": {
+  "file": "Flag of Bermuda.svg",
+  "licence": "Public domain",
+  "sha1": "3762c2b49315296df15dddf16cbedf3b8112da5b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BN": {
+  "file": "Flag of Brunei.svg",
+  "licence": "Public domain",
+  "sha1": "1d720220dce031b06f33438448809c0ee8414a66",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BO": {
+  "file": "Flag of Bolivia.svg",
+  "licence": "Public domain",
+  "sha1": "a57c58925f69f4efde5c4bb9035971fd9bad8816",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BR": {
+  "file": "Flag of Brazil.svg",
+  "licence": "Public domain",
+  "sha1": "cca9ce8271c6b21de0bd126681b1b04f9ad074f7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BS": {
+  "file": "Flag of the Bahamas.svg",
+  "licence": "Public domain",
+  "sha1": "3db489eff3b554033bf065b636c56850b9ad66a7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BT": {
+  "file": "Flag of Bhutan.svg",
+  "licence": "Public domain",
+  "sha1": "e4fef2630763f3a9f06168f536192d43b8733428",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BW": {
+  "file": "Flag of Botswana.svg",
+  "licence": "Public domain",
+  "sha1": "d448e5572f59aad8b3848be8dcad4192f9ec2444",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BY": {
+  "file": "Flag of Belarus.svg",
+  "licence": "Public domain",
+  "sha1": "b9740376d092d847b61aca7fbe1322acd3f487f4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "BZ": {
+  "file": "Flag of Belize.svg",
+  "licence": "Public domain",
+  "sha1": "ff5ba8047243266955df6a518f83fbd2bc4354f2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA": {
+  "file": "Flag of Canada (Pantone).svg",
+  "licence": "Public domain",
+  "sha1": "82a9df4f13c5e617b82c4aa06be775c9afebddfe",
+  "limits": [
+   "insignia",
+   "trademarked"
+  ]
+ },
+ "CA-AB": {
+  "file": "Flag of Alberta.svg",
+  "licence": "Public domain",
+  "sha1": "7fe899db9a6756d35a9653ceddf144df3f1af173",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-BC": {
+  "file": "Flag of British Columbia.svg",
+  "licence": "Public domain",
+  "sha1": "e0fbca06d063f981825badbba1c2b57f8d5f2f6d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-MB": {
+  "file": "Flag of the Province of Manitoba.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "77be17a27de6d084fd6d2be3954b6d4a366d1ad7",
+  "limits": [],
+  "author": "Echando una mano",
+  "title": "Flag of the Province of Manitoba",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Province_of_Manitoba.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "CA-NB": {
+  "file": "Flag of New Brunswick.svg",
+  "licence": "Public domain",
+  "sha1": "d63659bfefa1aa4f79126179a220ec357578833f",
+  "limits": []
+ },
+ "CA-NL": {
+  "file": "Flag of Newfoundland and Labrador.svg",
+  "licence": "Public domain",
+  "sha1": "c0ec902b8c8240e8103043ab0123251eb06da411",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-NS": {
+  "file": "Flag of Nova Scotia.svg",
+  "licence": "Public domain",
+  "sha1": "311a02d80801857b0d000fa79367df122a5ddc8d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-NT": {
+  "file": "Flag of the Northwest Territories.svg",
+  "licence": "Public domain",
+  "sha1": "81762c39b2ff38272bbda2caabcdd9fc21b26fa5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-NU": {
+  "file": "Flag of Nunavut.svg",
+  "licence": "Public domain",
+  "sha1": "94093e78aceab81767519f05a579a91235bf0034",
+  "limits": []
+ },
+ "CA-ON": {
+  "file": "Flag of Ontario.svg",
+  "licence": "Public domain",
+  "sha1": "fd8181a060566a1e27afc5f8584f4a88c69e576f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-PE": {
+  "file": "Flag of Prince Edward Island.svg",
+  "licence": "Public domain",
+  "sha1": "f500b51a04418de665945601aa6fc48113344ed8",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-QC": {
+  "file": "Flag of Quebec.svg",
+  "licence": "Public domain",
+  "sha1": "a7ac82df064bb3627cb26752b1397446fd39e04f",
+  "limits": []
+ },
+ "CA-SK": {
+  "file": "Flag of Saskatchewan.svg",
+  "licence": "Public domain",
+  "sha1": "8f8fd8208383da5bd9aaadf3a6ce732e6eaf50fb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CA-YT": {
+  "file": "Flag of Yukon.svg",
+  "licence": "Public domain",
+  "sha1": "fce1f0ffcea1cebeb43bac15dd77b4e139486053",
+  "limits": []
+ },
+ "CD": {
+  "file": "Flag of the Democratic Republic of the Congo.svg",
+  "licence": "Public domain",
+  "sha1": "1726e2b7e9ddc9de5d9f851e84ea6df9c3c14bdb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CF": {
+  "file": "Flag of the Central African Republic.svg",
+  "licence": "Public domain",
+  "sha1": "c635f371af75db2dc4d6c3b47dfc8cca68f0d0b7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CG": {
+  "file": "Flag of the Republic of the Congo.svg",
+  "licence": "Public domain",
+  "sha1": "722928050e6d15c139c705034eaaf5a78da513b5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CH": {
+  "file": "Flag of Switzerland.svg",
+  "licence": "Public domain",
+  "sha1": "b59554bc284833d9f890531c537d862210d2215f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CI": {
+  "file": "Flag of Côte d'Ivoire.svg",
+  "licence": "Public domain",
+  "sha1": "61b0985070dadccab89b476503a94aa38f1393fd",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CK": {
+  "file": "Flag of the Cook Islands.svg",
+  "licence": "Public domain",
+  "sha1": "9eab3167e26effacf1196a41d95611ec313577dc",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CL": {
+  "file": "Flag of Chile.svg",
+  "licence": "Public domain",
+  "sha1": "22a43c801d3d9f56988f6d9947e5a03e1fc59c4b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CM": {
+  "file": "Flag of Cameroon.svg",
+  "licence": "Public domain",
+  "sha1": "f51d50f8b4bda05e41463d108a4f11e59d0cbd15",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CN": {
+  "file": "Flag of the People's Republic of China.svg",
+  "licence": "Public domain",
+  "sha1": "e8782cb5c16e9b68b3b1539267ae99f726da0227",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "CO": {
+  "file": "Flag of Colombia.svg",
+  "licence": "Public domain",
+  "sha1": "a3c233df324c01babf5085147da5987767d72aac",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CR": {
+  "file": "Flag of Costa Rica (state).svg",
+  "licence": "Public domain",
+  "sha1": "1721f95c78c2d8b22b714d516c2dd06fbaccb24b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CU": {
+  "file": "Flag of Cuba.svg",
+  "licence": "Public domain",
+  "sha1": "7602a27f1a47b84f621ed7fab13ed2451f31f7f8",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "CV": {
+  "file": "Flag of Cape Verde (10-17).svg",
+  "licence": "Public domain",
+  "sha1": "90bf665f5f1db4f004155041ee1931a6b4cd0647",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CX": {
+  "file": "Flag of Christmas Island.svg",
+  "licence": "Public domain",
+  "sha1": "8ae3c22f1f29bee8033bbff742c33d7a915c3b14",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CY": {
+  "file": "Flag of Cyprus.svg",
+  "licence": "Public domain",
+  "sha1": "ba2288142abed21b6615f7ba24705c72972827c1",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "CZ": {
+  "file": "Flag of the Czech Republic.svg",
+  "licence": "Public domain",
+  "sha1": "1f52e6f58d295f3b764784cca775b96e86f45b2d",
+  "limits": [
+   "communist"
+  ]
+ },
+ "DE": {
+  "file": "Flag of Germany.svg",
+  "licence": "Public domain",
+  "sha1": "c48217a5ca039133249c04c1e4248af6e2021020",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "DE-BB": {
+  "file": "Flag of Brandenburg.svg",
+  "licence": "Public domain",
+  "sha1": "f5c2fb82173e66a866efc93f9394820867096ff0",
+  "limits": []
+ },
+ "DE-BE": {
+  "file": "Flag of Berlin.svg",
+  "licence": "Public domain",
+  "sha1": "2547bd2fecbceae737aec6647fc7fd1bde330c0c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "DE-BW": {
+  "file": "Flag of Baden-Württemberg.svg",
+  "licence": "Public domain",
+  "sha1": "441e8afc9f9bde07c5f6347267cdfbcaefddbcba",
+  "limits": []
+ },
+ "DE-BY": {
+  "file": "Flag of Bavaria (striped).svg",
+  "licence": "Public domain",
+  "sha1": "95e6ed59a64955757b9c0a3f46a53a338ada86b4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "DE-HB": {
+  "file": "Flag of Bremen.svg",
+  "licence": "Public domain",
+  "sha1": "d240f52aa63bd266b660baafc050371c9793d631",
+  "limits": []
+ },
+ "DE-MV": {
+  "file": "Flag of Mecklenburg-Western Pomerania.svg",
+  "licence": "Public domain",
+  "sha1": "8727e9c2532b67c91c24463996c04ad14c6af20c",
+  "limits": []
+ },
+ "DE-NI": {
+  "file": "Flag of Lower Saxony.svg",
+  "licence": "Public domain",
+  "sha1": "5c8742170b35db8fd47f7356bfbe42222dba9b2a",
+  "limits": []
+ },
+ "DE-NW": {
+  "file": "Flag of North Rhine-Westphalia.svg",
+  "licence": "Public domain",
+  "sha1": "0df89abd130b4e50a6d424e4594410adde0b641e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "DE-RP": {
+  "file": "Flag of Rhineland-Palatinate.svg",
+  "licence": "Public domain",
+  "sha1": "f97447b91df20131a40c4d4a8c1018d0743d435c",
+  "limits": []
+ },
+ "DE-SH": {
+  "file": "Flag of Schleswig-Holstein.svg",
+  "licence": "Public domain",
+  "sha1": "08543ed0006fb8ba899a5716dcf2756bacc4ca04",
+  "limits": []
+ },
+ "DE-SL": {
+  "file": "Flag of Saarland.svg",
+  "licence": "Public domain",
+  "sha1": "adaac121ee66b21855cc942e47be9cbcea850dc1",
+  "limits": []
+ },
+ "DE-SN": {
+  "file": "Flag of Saxony.svg",
+  "licence": "Public domain",
+  "sha1": "b47d78928c522654c28b4b350b984fd9bc9d677a",
+  "limits": []
+ },
+ "DE-ST": {
+  "file": "Flag of Saxony-Anhalt (state).svg",
+  "licence": "Public domain",
+  "sha1": "953ae4c2b8c6f8275c95178f5a9900463dc28822",
+  "limits": []
+ },
+ "DE-TH": {
+  "file": "Flag of Thuringia.svg",
+  "licence": "Public domain",
+  "sha1": "a982082c0e4c5854e3ae32d569dffada2e97e1f5",
+  "limits": []
+ },
+ "DJ": {
+  "file": "Flag of Djibouti.svg",
+  "licence": "Public domain",
+  "sha1": "f744727d6cc835328afc6b5c5291ed1be79b471a",
+  "limits": []
+ },
+ "DK": {
+  "file": "Flag of Denmark.svg",
+  "licence": "Public domain",
+  "sha1": "f22f7a2eb507e529f963ad514a03e0ca1bfd6cc6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "DM": {
+  "file": "Flag of Dominica.svg",
+  "licence": "Public domain",
+  "sha1": "74b9a24488678b5afed1337bbd002a5d6d9bdf11",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "DO": {
+  "file": "Flag of the Dominican Republic.svg",
+  "licence": "Public domain",
+  "sha1": "1593746a787f6d9d7e95068c14949a4cae211616",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "DZ": {
+  "file": "Flag of Algeria.svg",
+  "licence": "Public domain",
+  "sha1": "8664749d5bd40091a7b408045f61da79175102fc",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "EC": {
+  "file": "Flag of Ecuador.svg",
+  "licence": "Public domain",
+  "sha1": "784256b8eedc7c56fb0eb0557b06a66605b4dad9",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "EE": {
+  "file": "Flag of Estonia.svg",
+  "licence": "Public domain",
+  "sha1": "32a8f18b8dff63f48888bae1513ec1f235461380",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "EG": {
+  "file": "Flag of Egypt (darker shade of gold).svg",
+  "licence": "Public domain",
+  "sha1": "16fdb21de3768547227e8aecc3afb73387bd54eb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ER": {
+  "file": "Flag of Eritrea.svg",
+  "licence": "Public domain",
+  "sha1": "7adfdf3f7308e3aaf6eaec98a3a33e9ccd1bad34",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ES": {
+  "file": "Flag of Spain.svg",
+  "licence": "Public domain",
+  "sha1": "74282630c92cd0c990c0c32f09352a1ad927a342",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ES-AN": {
+  "file": "Flag of Andalucía.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "b33127ff8298e7119257caad08ece259761e1868",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Miguillen",
+  "title": "Flag of Andalucía",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Andaluc%C3%ADa.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-AR": {
+  "file": "Flag of Aragon.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "9816b944df1e0ae53b4ce259f9205ef3718d9840",
+  "limits": [],
+  "author": "Willtron",
+  "title": "Flag of Aragon",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Aragon.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-AS": {
+  "file": "Flag of Asturias.svg",
+  "licence": "Public domain",
+  "sha1": "caefb74c9ba07d45bc1548887a6d38c5625d0634",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ES-CB": {
+  "file": "Flag of Cantabria.svg",
+  "licence": "CC BY-SA 2.5",
+  "sha1": "4cf55ff64b655cd89e7a3bef8c7168064a186cf1",
+  "limits": [],
+  "author": "HansenBCN",
+  "title": "Flag of Cantabria",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Cantabria.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-CE": {
+  "file": "Flag of Ceuta.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "60b5413aaba8dc9c29d7e0fb905b0f667cebbac6",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Ulaidh",
+  "title": "Flag of Ceuta",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Ceuta.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-CL": {
+  "file": "Flag of Castile and León.svg",
+  "licence": "CC BY 3.0",
+  "sha1": "8cc3fcbc53fdb32e9dbaf18ada6eacbe44af31ff",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Rastrojo",
+  "title": "Flag of Castile and León",
+  "licenceUrl": "https://creativecommons.org/licenses/by/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Castile_and_Le%C3%B3n.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-CM": {
+  "file": "Flag of Castile-La Mancha.svg",
+  "licence": "Public domain",
+  "sha1": "9dc760e7652266681b8ce248da2ec915c138162a",
+  "limits": []
+ },
+ "ES-CN": {
+  "file": "Flag of the Canary Islands.svg",
+  "licence": "Public domain",
+  "sha1": "2048260378265f923c860709f14bae41a2890db4",
+  "limits": []
+ },
+ "ES-CT": {
+  "file": "Flag of Catalonia.svg",
+  "licence": "Public domain",
+  "sha1": "d9149091ca4dd51e427cbb0319d1fb7af4c5bca0",
+  "limits": []
+ },
+ "ES-EX": {
+  "file": "Flag of Extremadura, Spain (with coat of arms).svg",
+  "licence": "Public domain",
+  "sha1": "00be5f4841a0762317efff5709acd11cf1d8e7b8",
+  "limits": []
+ },
+ "ES-GA": {
+  "file": "Flag of Galicia.svg",
+  "licence": "Public domain",
+  "sha1": "82cef2c914eafce7f7df1f749567e572a4144c52",
+  "limits": []
+ },
+ "ES-IB": {
+  "file": "Flag of the Balearic Islands.svg",
+  "licence": "CC0",
+  "sha1": "f2058e6622d89f1bf8a0919bfc9e36ebd4d739ee",
+  "limits": []
+ },
+ "ES-MC": {
+  "file": "Flag of the Region of Murcia.svg",
+  "licence": "CC0",
+  "sha1": "a33c24da75653260915e4b3cb436620c5685ba26",
+  "limits": []
+ },
+ "ES-MD": {
+  "file": "Flag of the Community of Madrid.svg",
+  "licence": "CC0",
+  "sha1": "c7e2b5c9e5ff1232b484b388e7cd7bf5593a0a20",
+  "limits": []
+ },
+ "ES-ML": {
+  "file": "Flag of Melilla.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "f360045097aee2d4b8263a065ea36954cca0b9fb",
+  "limits": [
+   "insignia"
+  ],
+  "author": "SanchoPanzaXXI",
+  "title": "Flag of Melilla",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Melilla.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-NC": {
+  "file": "Bandera de Navarra.svg",
+  "licence": "Public domain",
+  "sha1": "80256a54ed7ad911584a42fbf5790ddc505e901e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ES-PV": {
+  "file": "Flag of the Basque Country.svg",
+  "licence": "CC BY-SA 2.5",
+  "sha1": "b804455c928619811f4c790172425ddafad3f798",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Daniele Schirmo aka Frankie688",
+  "title": "Flag of the Basque Country",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Basque_Country.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "ES-RI": {
+  "file": "Bandera de La Rioja.svg",
+  "licence": "Public domain",
+  "sha1": "acbb2b7eff67c34f22613e49209fa5099f36b3e3",
+  "limits": []
+ },
+ "ES-VC": {
+  "file": "Flag of the Valencian Community (2x3).svg",
+  "licence": "Public domain",
+  "sha1": "f86f7fff1e4816ad2aa631afe2f79bb7a5b5f28a",
+  "limits": []
+ },
+ "ET": {
+  "file": "Flag of Ethiopia.svg",
+  "licence": "Public domain",
+  "sha1": "26ad16f073f8bca5f5513701c2080f36bfbd9aec",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "EU": {
+  "file": "Flag of Europe.svg",
+  "licence": "Public domain",
+  "sha1": "5d0be37ea916d69346c6464a0bbcc56d3fa59a89",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FI": {
+  "file": "Flag of Finland.svg",
+  "licence": "Public domain",
+  "sha1": "4ba6e5300c3ddd64f581df014e3aea3ad7254882",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FJ": {
+  "file": "Flag of Fiji.svg",
+  "licence": "Public domain",
+  "sha1": "8b84e2748717be49d30aa7118419bcd2f8bbff6c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FK": {
+  "file": "Flag of the Falkland Islands.svg",
+  "licence": "Public domain",
+  "sha1": "cf7205e4bd141216483b348b547cd651344c1ac5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FM": {
+  "file": "Flag of the Federated States of Micronesia.svg",
+  "licence": "Public domain",
+  "sha1": "5d912fb3d8a68406cea70e2918b9d7355c0218ef",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FO": {
+  "file": "Flag of the Faroe Islands.svg",
+  "licence": "Public domain",
+  "sha1": "f6f18df0507289fa03276d4f5b7d4a6934c0bdd4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FR": {
+  "file": "Flag of France.svg",
+  "licence": "Public domain",
+  "sha1": "66bdc8e9edf0515a0742b58a4f04fa1103084d56",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FR-ARA": {
+  "file": "Flag of the region Auvergne-Rhône-Alpes.svg",
+  "licence": "Public domain",
+  "sha1": "ec6fb79d29f0ca00035a197412b29ebcc3419f50",
+  "limits": []
+ },
+ "FR-BFC": {
+  "file": "Flag of the region Bourgogne-Franche-Comté (fixed).svg",
+  "licence": "Public domain",
+  "sha1": "c8d13a92255d2a2de4f7295aa9636718e7e564c4",
+  "limits": []
+ },
+ "FR-BRE": {
+  "file": "Flag of Brittany.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "6b9885b80b0b500dff9bd582f830b62525ca0c0f",
+  "limits": [],
+  "author": "Lexicon and GwenofGwened",
+  "title": "Flag of Brittany",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Brittany.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "FR-COR": {
+  "file": "Flag of Corsica.svg",
+  "licence": "CC0",
+  "sha1": "10f049eb79b7a8fa9b79547ea0961c876e4a32a1",
+  "limits": []
+ },
+ "FR-CVL": {
+  "file": "Flag of Centre-Val de Loire.svg",
+  "licence": "Public domain",
+  "sha1": "59bc10b5a9bf8f8e5e1bc6914d5d0eba877dab18",
+  "limits": []
+ },
+ "FR-HDF": {
+  "file": "Flag of the Region of Hauts-de-France.svg",
+  "licence": "CC0",
+  "sha1": "be53c5914f42cf3a31aed907912383c49118fdd9",
+  "limits": [
+   "trademarked"
+  ]
+ },
+ "FR-IDF": {
+  "file": "IDF flag.svg",
+  "licence": "Public domain",
+  "sha1": "7d8e41e0529d69838f6f79db2c3149cbb36a54a6",
+  "limits": []
+ },
+ "FR-MQ": {
+  "file": "Flag-of-Martinique.svg",
+  "licence": "Public domain",
+  "sha1": "bb35ea7b16f50de48d721019742170d5240227cf",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FR-NAQ": {
+  "file": "Flag of Nouvelle-Aquitaine.svg",
+  "licence": "Public domain",
+  "sha1": "32ad460b61e7ebdc4635efd0e96fea5017041a72",
+  "limits": []
+ },
+ "FR-NOR": {
+  "file": "Flag of Normandie.svg",
+  "licence": "Public domain",
+  "sha1": "b9f83c2b3334fb4ea0a163795254d57befcc62c5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "FR-OCC": {
+  "file": "Flag of Région Occitanie Perpinyà variation.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "3ae3c214e42c925124f2aa5216b6d9f33a506720",
+  "limits": [],
+  "author": "Jfblanc",
+  "title": "Flag of Région Occitanie Perpinyà variation",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_R%C3%A9gion_Occitanie_Perpiny%C3%A0_variation.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "FR-PAC": {
+  "file": "Flag of Provence-Alpes-Côte d'Azur.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "415d492fcd01e41a755e60ebecae4c4f29a5d5f7",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Diades",
+  "title": "Flag of Provence-Alpes-Côte d'Azur",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Provence-Alpes-C%C3%B4te_d%27Azur.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "FR-PDL": {
+  "file": "Flag of Pays de la Loire.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "8c65d0b7354a3003a5b8e3a2132011f0fd2e2977",
+  "limits": [],
+  "author": "Burjkh",
+  "title": "Flag of Pays de la Loire",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Pays_de_la_Loire.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "FR-YT": {
+  "file": "Coat of Arms of Mayotte.svg",
+  "licence": "Public domain",
+  "sha1": "911327da226460982d4525fd613d3bb30965f37d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GA": {
+  "file": "Flag of Gabon.svg",
+  "licence": "Public domain",
+  "sha1": "c2f2a45ff885946a5104d677c05b4b6a3a7909d3",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GB": {
+  "file": "Flag of the United Kingdom (1-2).svg",
+  "licence": "Public domain",
+  "sha1": "574dcaf9b0f699c967fffb99499f89b92b75f8be",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GB-ENG": {
+  "file": "Flag of England.svg",
+  "licence": "Public domain",
+  "sha1": "e775153a8f921d9c6010a8b4181fa8835e5006f2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GB-NIR": {
+  "file": "Flag of Northern Ireland (1953–1972).svg",
+  "licence": "Public domain",
+  "sha1": "c6415dc8dc617838df34f8b40080db7c904fc6de",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GB-SCT": {
+  "file": "Flag of Scotland.svg",
+  "licence": "Public domain",
+  "sha1": "c1cbff0b38aab01c2b93e1f2ccea8e70ed27722b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GB-WLS": {
+  "file": "Flag of Wales.svg",
+  "licence": "Public domain",
+  "sha1": "c8eb8725ff8271995beff985be8f6d4c9ba26d78",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GD": {
+  "file": "Flag of Grenada.svg",
+  "licence": "Public domain",
+  "sha1": "b58f6e45838470a00038f4518a6d243d0739a6f6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GE": {
+  "file": "Flag of Georgia.svg",
+  "licence": "Public domain",
+  "sha1": "d2e14ff7685e68eba86f65731f10d827e45450a7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GG": {
+  "file": "Flag of Guernsey.svg",
+  "licence": "CC0",
+  "sha1": "020ec5c57f929ff9cf4338b6bb6bed4b6bd65652",
+  "limits": []
+ },
+ "GH": {
+  "file": "Flag of Ghana.svg",
+  "licence": "Public domain",
+  "sha1": "007e055ad3b6564b9c0fbf1570ad6aed108cad6f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GI": {
+  "file": "Flag of Gibraltar.svg",
+  "licence": "Public domain",
+  "sha1": "b753d1257698db43f0214a8b9768b17eba8a8453",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GL": {
+  "file": "Flag of Greenland.svg",
+  "licence": "Public domain",
+  "sha1": "89868bdd79fa4cb051c8810953d39a1128e6971f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GM": {
+  "file": "Flag of The Gambia.svg",
+  "licence": "Public domain",
+  "sha1": "914ff45b1f0d55300ef60d0cb7912db71631ce09",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GN": {
+  "file": "Flag of Guinea.svg",
+  "licence": "Public domain",
+  "sha1": "f875245fffdc4f51c954976455093b97e2b53e72",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GQ": {
+  "file": "Flag of Equatorial Guinea.svg",
+  "licence": "Public domain",
+  "sha1": "03062e98fb255b5c96760be9f91dc9d7a8e879b0",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GR": {
+  "file": "Flag of Greece.svg",
+  "licence": "Public domain",
+  "sha1": "b88251a34cc7e113a42296a0b2c6f8622d453373",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GS": {
+  "file": "Flag of South Georgia and the South Sandwich Islands.svg",
+  "licence": "CC0",
+  "sha1": "bf2ff4f75ff50aa3466f6c4b5468802fa8dc1de6",
+  "limits": []
+ },
+ "GT": {
+  "file": "Flag of Guatemala.svg",
+  "licence": "Public domain",
+  "sha1": "c6eef241fbe63821ebf65572f4c709ea46a90dd1",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GU": {
+  "file": "Flag of Guam.svg",
+  "licence": "Public domain",
+  "sha1": "24a727042b711116eaaa8ae94eb8359ac2eb82ff",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GW": {
+  "file": "Flag of Guinea-Bissau.svg",
+  "licence": "Public domain",
+  "sha1": "83a98160e6c20f2064f2799941628ab395853252",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "GY": {
+  "file": "Flag of Guyana.svg",
+  "licence": "Public domain",
+  "sha1": "70bf8e2dd672afab02ba486414d571f501634543",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "HK": {
+  "file": "Flag of Hong Kong.svg",
+  "licence": "Public domain",
+  "sha1": "0bea68652284be2d3c50a35d1fab26c9b85d2070",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "HN": {
+  "file": "Flag of Honduras (1949–2022, 2026–present).svg",
+  "licence": "Public domain",
+  "sha1": "f7beffafe4d697c80368c564007ed98d787e4bc6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "HR": {
+  "file": "Flag of Croatia.svg",
+  "licence": "Public domain",
+  "sha1": "5327750b478604bb3e73f47c30ab08dfb196282d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "HT": {
+  "file": "Flag of Haiti.svg",
+  "licence": "Public domain",
+  "sha1": "c94c1bd328e4321c9f0f3872cdfd6b79bd42cac6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "HU": {
+  "file": "Flag of Hungary.svg",
+  "licence": "Public domain",
+  "sha1": "a7f7e6bcf8b6a00cbd3f26459f97a83105a5579b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ID": {
+  "file": "Flag of Indonesia.svg",
+  "licence": "Public domain",
+  "sha1": "0ca13a2bf4045886b3926eb9ed58bdf2245da7d3",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "IE": {
+  "file": "Flag of Ireland (Pantone).svg",
+  "licence": "Public domain",
+  "sha1": "ee4b5ae8d97783e6510494ee44fe0d8ac3b851d8",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "IL": {
+  "file": "Flag of Israel.svg",
+  "licence": "Public domain",
+  "sha1": "c1bcb4a8adaf066ad105f8c48a17a2f947b3f14a",
+  "limits": [
+   "insignia",
+   "israelflag"
+  ]
+ },
+ "IM": {
+  "file": "Flag of the Isle of Man.svg",
+  "licence": "CC0",
+  "sha1": "ddc9eb9e49b774f3899bc6dfda18e56b82dd1c5d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "IN": {
+  "file": "Flag of India.svg",
+  "licence": "Public domain",
+  "sha1": "e69ebcb30211f4f175bd61942547946a97c7340e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "IO": {
+  "file": "Flag of the British Indian Ocean Territory 2025.svg",
+  "licence": "Public domain",
+  "sha1": "dd7dbcc376d5376ab1a219d9366318f4bdb1ab1c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "IQ": {
+  "file": "Flag of Iraq.svg",
+  "licence": "Public domain",
+  "sha1": "cd3e16ff42b30a1bd464dc8d1321a516d48e513c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "IR": {
+  "file": "Flag of Iran.svg",
+  "licence": "Public domain",
+  "sha1": "41993e3fe7cd02a33f2b8ff95f3403ceb2accec8",
+  "limits": [
+   "insignia",
+   "noresize"
+  ]
+ },
+ "IS": {
+  "file": "Flag of Iceland.svg",
+  "licence": "Public domain",
+  "sha1": "4fcd6e0f507312e9c58cf342abc97569a6d6af0e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "IT": {
+  "file": "Flag of Italy.svg",
+  "licence": "Public domain",
+  "sha1": "ccfa27a8df75545ea163f49cf841fc39ec148667",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JE": {
+  "file": "Flag of Jersey.svg",
+  "licence": "Public domain",
+  "sha1": "a0724b0a8ca37ad47db8f8f08b0c97cbc116ec8f",
+  "limits": []
+ },
+ "JM": {
+  "file": "Flag of Jamaica.svg",
+  "licence": "Public domain",
+  "sha1": "ba10f319829880d36ae03260afda197986e8583b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JO": {
+  "file": "Flag of Jordan.svg",
+  "licence": "Public domain",
+  "sha1": "db728803f7a54a7d8ad2ddb6ffd9f0bb2cff8d88",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP": {
+  "file": "Flag of Japan.svg",
+  "licence": "Public domain",
+  "sha1": "bda514e7fbea77ed21b325dec24b920cd42e31dd",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-01": {
+  "file": "Flag of Hokkaido Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "7c69bf9ba0ea37c03fa152720780ac299aa411f1",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-02": {
+  "file": "Flag of Aomori Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "010f05a27ec4ec5afc81ada5a7b3f8048fc89902",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-03": {
+  "file": "Flag of Iwate Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "aad21db2eefad06a547d469dd4777d83da1f849f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-04": {
+  "file": "Flag of Miyagi Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "84d943220277729d2b2f95788b36cad381423242",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-05": {
+  "file": "Flag of Akita Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "a4da3d3f3530202af8adadfbf64d78228b06615f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-06": {
+  "file": "Flag of Yamagata Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "93436c58fe7517349aecde6e04b4a14dc8d9c7fe",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-07": {
+  "file": "Flag of Fukushima Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "76f89baad88a4cf93d3857b244ae7d0cc712442e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-08": {
+  "file": "Flag of Ibaraki Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "eff4f7492db967568947a3d1eacbe1271b764990",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-09": {
+  "file": "Flag of Tochigi Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "6550ade629ea4c0d79a3606570eaad67ecdae561",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-10": {
+  "file": "Flag of Gunma Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "77c8552f130d7b9209a8f40fc13078d8526ddebb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-11": {
+  "file": "Flag of Saitama Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "b0945e28f28b64de1afd104c42ed2e85b6d1311e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-12": {
+  "file": "Flag of Chiba Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "c7089f3f0d3b0ace7cd70d5820c3322d9d2b79dc",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-13": {
+  "file": "Flag of Tokyo Metropolis.svg",
+  "licence": "Public domain",
+  "sha1": "613060486414d6a791952c791bec25f0550d6c50",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-14": {
+  "file": "Flag of Kanagawa Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "b81b39cadf024433d230590e17e9d096cb870255",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-15": {
+  "file": "Flag of Niigata Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "e08ecb83fb9235e94cc66e173be8593cfe167879",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-16": {
+  "file": "Flag of Toyama Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "1b1684e5b48fd77921d6e73f4fe3d736ecaa8716",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-17": {
+  "file": "Flag of Ishikawa Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "ec9caf27e603babeac558ca2fac6cc0bb0ea89b8",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-18": {
+  "file": "Flag of Fukui Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "5904007775f2a2a45a7a57a212d1ec68c2168eaa",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-19": {
+  "file": "Flag of Yamanashi Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "2c8e517d088508072f87078a63606f08be141134",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-20": {
+  "file": "Flag of Nagano Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "1c8616434b87510693bd3ca06f861e1fc2793ec0",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-21": {
+  "file": "Flag of Gifu Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "1d786219a4905cbbc2311eb95b90ffaac10e57df",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-22": {
+  "file": "Flag of Shizuoka Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "2c48b3e2289ec786393ed942289e0b643eef6466",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-23": {
+  "file": "Flag of Aichi Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "8a80ecfa22ae665c8c191de59e8e2252d0cc1a5d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-24": {
+  "file": "Flag of Mie Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "353beba76fce8777e4db012f577c5a17d99722ee",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-25": {
+  "file": "Flag of Shiga Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "8c43eda97cfa4fedab70dea310a944bdcb7dce00",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-26": {
+  "file": "Flag of Kyoto Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "2389329c4a7b0e3fa82a2aecc3f0ed2c67004306",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-27": {
+  "file": "Flag of Osaka Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "2756af7f13f54c0ec8f29a004c675988a202d711",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-28": {
+  "file": "Flag of Hyogo Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "62b761b52cee095a3a9bd4a5e78727d15f8f81df",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-29": {
+  "file": "Flag of Nara Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "2cf0db233dc9d35a6aa337897f76f7a4fcbfbae6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-30": {
+  "file": "Flag of Wakayama Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "3ad3f3b300891efbf01d7b9d9db95d3a095124d5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-31": {
+  "file": "Flag of Tottori Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "cb4e1bd175db48dead92f0c912e0ae5ba7eb8136",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-32": {
+  "file": "Flag of Shimane Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "776f93d9b16301e6170c65d3ccb3204d72c97f48",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-33": {
+  "file": "Flag of Okayama Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "1156b964a17a61f4000646f0a419bb2b3e6a5d4b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-35": {
+  "file": "Flag of Yamaguchi Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "2179f3b25e10f9c69871f61fe1af17914700e083",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-36": {
+  "file": "Flag of Tokushima Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "c9b5cd13f321b4e5aea72372ab67ca96b5b6af7b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-37": {
+  "file": "Flag of Kagawa Prefecture.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "47fa1565e5a85f523bdff554f6fbc1f4fb7c97d4",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Zscout370, Mike Rohsopht",
+  "title": "Flag of Kagawa Prefecture",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Kagawa_Prefecture.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "JP-38": {
+  "file": "Flag of Ehime Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "bc380fc4c46eed26b7969ac1fa66dda311128deb",
+  "limits": []
+ },
+ "JP-39": {
+  "file": "Flag of Kochi Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "0b1dad47cbb6eba0449e6e904319091237541426",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-40": {
+  "file": "Flag of Fukuoka Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "99526a9fefd3ac557e148df4d6e8d31a6eef30af",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-41": {
+  "file": "Flag of Saga Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "5e9859d612c1e507bc77266b57eb396203566a3f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-42": {
+  "file": "Flag of Nagasaki Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "c117092a4c5936688503d8f31ea64846b3d7c766",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-43": {
+  "file": "Flag of Kumamoto Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "f195242e48a05f74c9930c3b652816894a7e59ba",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-44": {
+  "file": "Flag of Oita Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "987ca566f8c495a1a70d813319f0629207915957",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-45": {
+  "file": "Flag of Miyazaki Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "4453e6085529eac4eb33abd54b47e182d5998341",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-46": {
+  "file": "Flag of Kagoshima Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "1d3d161de5cbb8c0567507dc64e9e8400a087b4e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "JP-47": {
+  "file": "Flag of Okinawa Prefecture.svg",
+  "licence": "Public domain",
+  "sha1": "21bd1a3a2b50bbc0237f22a958d66412743bbf17",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KE": {
+  "file": "Flag of Kenya.svg",
+  "licence": "Public domain",
+  "sha1": "e54aa68b93edb5a61e5c23a9fd480c9f4cc85905",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KG": {
+  "file": "Flag of Kyrgyzstan.svg",
+  "licence": "Public domain",
+  "sha1": "5cd47b048e3b7314ac62f97b7415faab2741410c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KH": {
+  "file": "Flag of Cambodia.svg",
+  "licence": "Public domain",
+  "sha1": "2912059b3cbe85eb379a3317aa1d824f5c3ac352",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KI": {
+  "file": "Flag of Kiribati.svg",
+  "licence": "Public domain",
+  "sha1": "18fbc14a413988b646dd1ef557dd8c2aa6369093",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KM": {
+  "file": "Flag of the Comoros.svg",
+  "licence": "Public domain",
+  "sha1": "bbb26f3bc09901ba55c0b63e4f8298398b525553",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KN": {
+  "file": "Flag of Saint Kitts and Nevis.svg",
+  "licence": "Public domain",
+  "sha1": "5935e9985294bebe291d30bc099d68c08bbf2805",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KP": {
+  "file": "Flag of North Korea (Naenara Oct 2026).svg",
+  "licence": "Public domain",
+  "sha1": "e20dafa7d2f87316ac898cc0e5851f6a2b12a0f1",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "KR": {
+  "file": "Flag of South Korea.svg",
+  "licence": "Public domain",
+  "sha1": "c2586af8d4b164b684d206037e4278af3c8d53c2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KW": {
+  "file": "Flag of Kuwait.svg",
+  "licence": "Public domain",
+  "sha1": "13d1cb9a32d532a1b104df884cd95ef09d4f3f7c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KY": {
+  "file": "Flag of the Cayman Islands.svg",
+  "licence": "Public domain",
+  "sha1": "3b6ac3f134df955d938b920823b2579a1e192e1c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "KZ": {
+  "file": "Flag of Kazakhstan.svg",
+  "licence": "Public domain",
+  "sha1": "afc986e83e8d8f0993c1be542565f013a5a532e4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LA": {
+  "file": "Flag of Laos.svg",
+  "licence": "Public domain",
+  "sha1": "174a0ea4f9a200823118a05c0101a04be42a7ec6",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "LB": {
+  "file": "Flag of Lebanon.svg",
+  "licence": "Public domain",
+  "sha1": "9a84bbac85fa8a4f4b66c1320c4f814786b07292",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LC": {
+  "file": "Flag of Saint Lucia.svg",
+  "licence": "Public domain",
+  "sha1": "8d9b8d93b577570f5c44a45b7283440dac929d97",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LI": {
+  "file": "Flag of Liechtenstein.svg",
+  "licence": "Public domain",
+  "sha1": "645caaad65fc55c3dc5bd8daaa1dc7f16b691674",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LK": {
+  "file": "Flag of Sri Lanka.svg",
+  "licence": "Public domain",
+  "sha1": "0047be60534be7ebe93dd3d870aea76de6f5ad7b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LR": {
+  "file": "Flag of Liberia.svg",
+  "licence": "Public domain",
+  "sha1": "3eb8d20b0e144a48bd9e7bd80a054a8d7cc84483",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LS": {
+  "file": "Flag of Lesotho.svg",
+  "licence": "Public domain",
+  "sha1": "fe5597e9fae3723f8b1401d829d314e0f58910ea",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LT": {
+  "file": "Flag of Lithuania.svg",
+  "licence": "Public domain",
+  "sha1": "b862c1efd7aa3166903f105493541b7e60f1e7a5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LU": {
+  "file": "Flag of Luxembourg.svg",
+  "licence": "Public domain",
+  "sha1": "82b0809e9809ce0ed139451900d498814ff9ccd1",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LV": {
+  "file": "Flag of Latvia.svg",
+  "licence": "Public domain",
+  "sha1": "3ecc84528084eca74366107c211584d36ae9f451",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "LY": {
+  "file": "Flag of Libya.svg",
+  "licence": "Public domain",
+  "sha1": "126b836bd743fa454520ece5851324a7da4db124",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MA": {
+  "file": "Flag of Morocco.svg",
+  "licence": "Public domain",
+  "sha1": "13012b16d6e31cbf00f6a935227078d23d7447f6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MC": {
+  "file": "Flag of Monaco.svg",
+  "licence": "Public domain",
+  "sha1": "9ef05499283f6841cbd8d04d6c1b80d53f4198f4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MD": {
+  "file": "Flag of Moldova.svg",
+  "licence": "Public domain",
+  "sha1": "869c141fd01ec0ae4f6d911b535b1e6e18049e74",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ME": {
+  "file": "Flag of Montenegro.svg",
+  "licence": "Public domain",
+  "sha1": "f86b0fe1d4ea92663be574f03404f498c63cc254",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MG": {
+  "file": "Flag of Madagascar.svg",
+  "licence": "Public domain",
+  "sha1": "c1010f7b8e3f10aa017af5f582d5c9190fe48b56",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MH": {
+  "file": "Flag of the Marshall Islands.svg",
+  "licence": "Public domain",
+  "sha1": "97e7466c8ef1cc836e036dc6f405691d696f0b6f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MK": {
+  "file": "Flag of North Macedonia.svg",
+  "licence": "Public domain",
+  "sha1": "420fa7911079e27df35a54d6c99b8d7217dcdc45",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ML": {
+  "file": "Flag of Mali.svg",
+  "licence": "Public domain",
+  "sha1": "e68d58b380f519b892acb191fd89f405977f087b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MM": {
+  "file": "Flag of Myanmar.svg",
+  "licence": "Public domain",
+  "sha1": "c9a2ee36d963bc30ff2b8b6f1034bad7eb654ce2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MN": {
+  "file": "Flag of Mongolia.svg",
+  "licence": "Public domain",
+  "sha1": "ca10436a9346fa3a8d94d863b139d10e56dab922",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MO": {
+  "file": "Flag of Macau.svg",
+  "licence": "Public domain",
+  "sha1": "68d87c1e777f639118eb7fd255bc8d32725cc155",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MP": {
+  "file": "Flag of the Northern Mariana Islands.svg",
+  "licence": "Public domain",
+  "sha1": "f4d3b897d7457251e23ec2bad9da1cf83ba1ff9a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MR": {
+  "file": "Flag of Mauritania.svg",
+  "licence": "Public domain",
+  "sha1": "e6d4340c516a4736dee9ce4910a7b5e2d913e2cf",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MS": {
+  "file": "Flag of Montserrat.svg",
+  "licence": "Public domain",
+  "sha1": "7f7e4af6124253dcc9934ccf0b15533854cf79b8",
+  "limits": []
+ },
+ "MT": {
+  "file": "Flag of Malta.svg",
+  "licence": "Public domain",
+  "sha1": "7b014787bfc118cca00268e8d8808c8c92315ecf",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MU": {
+  "file": "Flag of Mauritius.svg",
+  "licence": "Public domain",
+  "sha1": "571de69df65b5eb36c7b0faf36ba444f10dc95ea",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MV": {
+  "file": "Flag of Maldives.svg",
+  "licence": "Public domain",
+  "sha1": "8fd5a0ec567bd781adafa377ffa6e4f39f7ec174",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MW": {
+  "file": "Flag of Malawi.svg",
+  "licence": "Public domain",
+  "sha1": "93a63a88897f215eee278063f0fe09a43751e188",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MX": {
+  "file": "Flag of Mexico.svg",
+  "licence": "Public domain",
+  "sha1": "580aa7f038cdab20cf0b91dccd4d23bbdeb44b1c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MY": {
+  "file": "Flag of Malaysia.svg",
+  "licence": "Public domain",
+  "sha1": "3b364de786db1f3473a19f4c6b2f178e1a89a7a8",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "MZ": {
+  "file": "Flag of Mozambique.svg",
+  "licence": "Public domain",
+  "sha1": "31416d6df6156eef3017ae9095c23d0273db56d9",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "NA": {
+  "file": "Flag of Namibia.svg",
+  "licence": "Public domain",
+  "sha1": "e4af9b0de3c177a870004bcc9c1b7782bd18bd76",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NE": {
+  "file": "Flag of Niger.svg",
+  "licence": "Public domain",
+  "sha1": "24ab5136a2c593ac56b9dcc512be5da5de9c58b6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NF": {
+  "file": "Flag of Norfolk Island.svg",
+  "licence": "CC0",
+  "sha1": "2f60284457cd7b43741683642dd3e476ed5feb63",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NG": {
+  "file": "Flag of Nigeria.svg",
+  "licence": "Public domain",
+  "sha1": "8eb2ffd21d7710319ffdf84e8291a6748be4a17d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NI": {
+  "file": "Flag of Nicaragua.svg",
+  "licence": "Public domain",
+  "sha1": "d81065bcb258a573ac1a66691e55b8e990b0988b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NL": {
+  "file": "Flag of the Netherlands.svg",
+  "licence": "Public domain",
+  "sha1": "e9d6d9f2ffe57c6a8109651ecccb442e14e9a2fd",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NL-DR": {
+  "file": "Flag of Drenthe.svg",
+  "licence": "Public domain",
+  "sha1": "758e3f8446be492d9a74a31083f3985e4478dc41",
+  "limits": []
+ },
+ "NL-FL": {
+  "file": "Flag of Flevoland.svg",
+  "licence": "Public domain",
+  "sha1": "e1ad3136ae0e58dff2a378a9b69cf5cc82b2bb68",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NL-FR": {
+  "file": "Frisian flag.svg",
+  "licence": "Public domain",
+  "sha1": "6aa077ea90accf0b74ee70b37a9db8351c9cfbcd",
+  "limits": []
+ },
+ "NL-GE": {
+  "file": "Flag of Gelderland.svg",
+  "licence": "Public domain",
+  "sha1": "a6a06e632acc82e21cdf384bb6cc31d8423622f4",
+  "limits": []
+ },
+ "NL-GR": {
+  "file": "Flag of Groningen.svg",
+  "licence": "Public domain",
+  "sha1": "9d238ed9047a887e4f5082bfa4302872a7f5b98d",
+  "limits": []
+ },
+ "NL-LI": {
+  "file": "Flag of Limburg (Netherlands).svg",
+  "licence": "Public domain",
+  "sha1": "514aaafbce2b8b92218cca949d3f7b6d8a6cd12a",
+  "limits": []
+ },
+ "NL-NB": {
+  "file": "North Brabant-Flag.svg",
+  "licence": "Public domain",
+  "sha1": "d890bd7254ad7933420c764f5984256efe1516a9",
+  "limits": []
+ },
+ "NL-NH": {
+  "file": "Flag of North Holland.svg",
+  "licence": "Public domain",
+  "sha1": "dab16cf6dda083d0bdc81e4c514aca0065b9fc61",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NL-OV": {
+  "file": "Flag of Overijssel.svg",
+  "licence": "Public domain",
+  "sha1": "5e60025ff26a50df1234f3f555a3e93ca2960c5f",
+  "limits": []
+ },
+ "NL-UT": {
+  "file": "Utrecht (province)-Flag.svg",
+  "licence": "Public domain",
+  "sha1": "88b6511a159aaeeafd6369778fce3948bd022a3d",
+  "limits": []
+ },
+ "NL-ZE": {
+  "file": "Flag of Zeeland.svg",
+  "licence": "Public domain",
+  "sha1": "719871ea3c3610f73b5f8f7a0aaf17052b849c95",
+  "limits": []
+ },
+ "NL-ZH": {
+  "file": "Flag of Zuid-Holland.svg",
+  "licence": "Public domain",
+  "sha1": "4355f74aa1f8cea1047b055030bdb4317066dcef",
+  "limits": []
+ },
+ "NO": {
+  "file": "Flag of Norway.svg",
+  "licence": "Public domain",
+  "sha1": "905b385ab20e146fbec17b14187c999d03970b30",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NP": {
+  "file": "Flag of Nepal.svg",
+  "licence": "Public domain",
+  "sha1": "9ac8959c438341344230134b748f5ec57d9603c6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NR": {
+  "file": "Flag of Nauru.svg",
+  "licence": "Public domain",
+  "sha1": "4a369ac3a20b11c3bc4f83406d77dad33d724f12",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NU": {
+  "file": "Flag of Niue.svg",
+  "licence": "Public domain",
+  "sha1": "aa8fd71d837e40e3b4498080f3cd71863a405524",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "NZ": {
+  "file": "Flag of New Zealand.svg",
+  "licence": "Public domain",
+  "sha1": "ff6fceb20bbdf90878d8eb866a44d0edd281dfd2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "OM": {
+  "file": "country-flags/om",
+  "licence": "Public domain",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PA": {
+  "file": "Flag of Panama.svg",
+  "licence": "Public domain",
+  "sha1": "a8422372fc1fe3b566cb75c3e5bf43719c1374af",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PE": {
+  "file": "Flag of Peru.svg",
+  "licence": "Public domain",
+  "sha1": "9bd26bf3325a894c32971cb4630322a611dcd15c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PG": {
+  "file": "Flag of Papua New Guinea.svg",
+  "licence": "Public domain",
+  "sha1": "e906d0ea050b1e5177189c0eef26d8ee8ba98638",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PH": {
+  "file": "Flag of the Philippines.svg",
+  "licence": "Public domain",
+  "sha1": "6da179a4631c8339eacccfa432ffe0ea69297f3a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PK": {
+  "file": "Flag of Pakistan.svg",
+  "licence": "Public domain",
+  "sha1": "2d0be025bcc070cf2a03cef120d8982dcb48431d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PL": {
+  "file": "Flag of Poland.svg",
+  "licence": "Public domain",
+  "sha1": "55b10f15941c2e8e8c8bb5501567cf96958d1a36",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PN": {
+  "file": "Flag of the Pitcairn Islands.svg",
+  "licence": "Public domain",
+  "sha1": "0496a34f3284080fb52fcf44683905bd38223774",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PR": {
+  "file": "Flag of Puerto Rico.svg",
+  "licence": "Public domain",
+  "sha1": "593762b7702d923ad2c9f5785a555ad3c7eaad1a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PS": {
+  "file": "Flag of Palestine.svg",
+  "licence": "Public domain",
+  "sha1": "623688ac28148e99c34a0c7fe1b2ffc534407d61",
+  "limits": [
+   "insignia",
+   "noresize"
+  ]
+ },
+ "PT": {
+  "file": "Flag of Portugal (official).svg",
+  "licence": "Public domain",
+  "sha1": "4b389a5d76170ffb8c106cc89b3adc0e877af41b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "PW": {
+  "file": "Flag of Palau.svg",
+  "licence": "Public domain",
+  "sha1": "bdadc9c323d205777362702bb4d5e1290c04eee4",
+  "limits": []
+ },
+ "PY": {
+  "file": "Flag of Paraguay.svg",
+  "licence": "Public domain",
+  "sha1": "14034d186581df411b137d912f00ae1d1ff6de4e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q1073859": {
+  "file": "Flag of the Assyrians (gold and blue Assur).svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "56d9744d9ec667514d3aedd278ee301356131386",
+  "limits": [],
+  "author": "Thespoondragon",
+  "title": "Flag of the Assyrians (gold and blue Assur)",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Assyrians_(gold_and_blue_Assur).svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "Q108111555": {
+  "file": "Flag of Afghanistan (2013–2021).svg",
+  "licence": "Public domain",
+  "sha1": "636a7f0a49f4793da6f75d7f503d28c9e1330f84",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q1084035": {
+  "file": "Christian flag.svg",
+  "licence": "Public domain",
+  "sha1": "8fe6f67a424f604a3b890b4870875702bbe37678",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q111718036": {
+  "file": "Australian South Sea Islanders flag.svg",
+  "licence": "Public domain",
+  "sha1": "920fee9871b15f545e3fd5818409e91628779b31",
+  "limits": [
+   "trademarked"
+  ]
+ },
+ "Q1130142": {
+  "file": "Flag of Buddhism.svg",
+  "licence": "Public domain",
+  "sha1": "f48ef9af966285b7e41ce267960766f13b4d04b0",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q114243922": {
+  "file": "Flag of the United Tribes of New Zealand.svg",
+  "licence": "CC BY-SA 2.5",
+  "sha1": "21471927c447e09e9367e6964415b77d6a55fd9c",
+  "limits": [],
+  "author": "Greentubing",
+  "title": "Flag of the United Tribes of New Zealand",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_United_Tribes_of_New_Zealand.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "Q114642869": {
+  "file": "Choctaw flag.svg",
+  "licence": "Public domain",
+  "sha1": "5891ed6eada6e2d43374917c79bcc4666d14e3cc",
+  "limits": []
+ },
+ "Q114643306": {
+  "file": "Flag of the Chickasaw Nation.svg",
+  "licence": "Public domain",
+  "sha1": "2fbdcf49554609b369ac8d27687e674309ab3f54",
+  "limits": []
+ },
+ "Q1193967": {
+  "file": "Banner of the Qulla Suyu (1979).svg",
+  "licence": "Public domain",
+  "sha1": "71bfef3b5db4d0b1e12ce8aa20ea7bd78e5b4bf0",
+  "limits": []
+ },
+ "Q122872146": {
+  "file": "Maryjna flag of Poland.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "46499084b5d8bfa5c6d092bd01e1a47afc98618a",
+  "limits": [],
+  "author": "Zscout370",
+  "title": "Maryjna flag of Poland",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Maryjna_flag_of_Poland.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "Q1285625": {
+  "file": "Australian Aboriginal Flag.svg",
+  "licence": "Public domain",
+  "sha1": "2c208096c03802ba6c0c8ed11939368e86b900e7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q1402799": {
+  "file": "Flag of Chicago, Illinois.svg",
+  "licence": "Public domain",
+  "sha1": "1060f7d8473af5aaf96ffed271adb6e20d0250dd",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q141137230": {
+  "file": "Flag of the Royal National Lifeboat Institution.svg",
+  "licence": "CC BY-SA 4.0",
+  "sha1": "7011cc9d6a792e01246be783479f257a0613dbf1",
+  "limits": [],
+  "author": "Sodacan",
+  "title": "Flag of the Royal National Lifeboat Institution",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Royal_National_Lifeboat_Institution.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "Q1414813": {
+  "file": "Flag of New York City.svg",
+  "licence": "CC BY-SA 3.0",
+  "sha1": "933d648e3c35e23471567ab7ff080afa6d557e01",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Zscout370",
+  "title": "Flag of New York City",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0/",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_New_York_City.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "Q1426379": {
+  "file": "Flag of Amsterdam.svg",
+  "licence": "Public domain",
+  "sha1": "091f2872113e8072c64365872e57893c946b73dd",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q1463762": {
+  "file": "United States POW-MIA flag.svg",
+  "licence": "Public domain",
+  "sha1": "34c1a0dc0367830143a3ccec1aa53932933a69ec",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q172446": {
+  "file": "Flag of the United Nations.svg",
+  "licence": "Public domain",
+  "sha1": "3234219addecf3cf8038bc9cd0c0d07f069d719a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q1740429": {
+  "file": "Flag of South Vietnam.svg",
+  "licence": "Public domain",
+  "sha1": "0f6f867e8ebb4e29392df5b22b8f7bd2641c5fea",
+  "limits": [
+   "insignia",
+   "noresize"
+  ]
+ },
+ "Q17493086": {
+  "file": "Flag of The Hague.svg",
+  "licence": "Public domain",
+  "sha1": "fd6aaee2db2b3d05599c584491a77fc21affc373",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q1788743": {
+  "file": "North Virginia Third Bunting.svg",
+  "licence": "Public domain",
+  "sha1": "71827dd108f581383d16d19e57803f58e6a57ff4",
+  "limits": []
+ },
+ "Q1856088": {
+  "file": "Flag of Rotterdam.svg",
+  "licence": "Public domain",
+  "sha1": "1786157844fc5ebf9ffbc1ca11c46274a6e9f2db",
+  "limits": []
+ },
+ "Q1882040": {
+  "file": "Flagge Großherzogtum Baden (1891–1918).svg",
+  "licence": "Public domain",
+  "sha1": "3fb0c04ecf266090befced3b23a7b758ff391a11",
+  "limits": []
+ },
+ "Q20020313": {
+  "file": "Navajo flag.svg",
+  "licence": "Public domain",
+  "sha1": "6246118b87171e4720a9ca72b9575b5a56ecef15",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q2029729": {
+  "file": "Flag of the UNIA.svg",
+  "licence": "Public domain",
+  "sha1": "382623a74a4e7d92dadc4f5b641b9504c63d4977",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q207518": {
+  "file": "Flag of the Turkish Republic of Northern Cyprus.svg",
+  "licence": "Public domain",
+  "sha1": "0f69a4c99c7b850ac7466227944005d2560bef43",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q2366349": {
+  "file": "Morning Star flag.svg",
+  "licence": "Public domain",
+  "sha1": "148ea2ee20154178540b9b32a1543a400cd858b4",
+  "limits": []
+ },
+ "Q241781": {
+  "file": "Flag of Madeira.svg",
+  "licence": "CC BY-SA 1.0",
+  "sha1": "bba273bae9cefaea82b3d83bbe3607c3f49d1b0f",
+  "limits": [
+   "insignia"
+  ],
+  "author": "Original: Brian Boru, Vector: Nuno Tavares",
+  "title": "Flag of Madeira",
+  "licenceUrl": "https://creativecommons.org/licenses/by-sa/1.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Flag_of_Madeira.svg",
+  "changes": "Scaled down and reduced to a few colours"
+ },
+ "Q2728883": {
+  "file": "Flag of Eindhoven.svg",
+  "licence": "Public domain",
+  "sha1": "1627f4c3ca76dce765b46f74dfdce98680f78b52",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q2742210": {
+  "file": "Flag of Esperanto.svg",
+  "licence": "Public domain",
+  "sha1": "34ee04852b601831a554f89cc0c54b4a94d887c9",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q2914899": {
+  "file": "Air Force Ensign of the United Kingdom.svg",
+  "licence": "Public domain",
+  "sha1": "736d00d9b4d73de6d628aa985a7ae5a25c009c3b",
+  "limits": []
+ },
+ "Q3039088": {
+  "file": "Flag of Saguenay-Lac-Saint-Jean.svg",
+  "licence": "Public domain",
+  "sha1": "5ad359de9a736d09759eac55ac8c13aca8844339",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q369618": {
+  "file": "Flag of Shetland.svg",
+  "licence": "Public domain",
+  "sha1": "e2e201625c047cbc46478d54f3724577aabcd168",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q459788": {
+  "file": "Flag of NATO.svg",
+  "licence": "Public domain",
+  "sha1": "2befc2d03fdc3ea509e1f9687d83c0d339ff9c40",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q47013273": {
+  "file": "Transgender Pride flag.svg",
+  "licence": "Public domain",
+  "sha1": "39ecce5b9596c66bcda08192ccf8fc8475d3881a",
+  "limits": [
+   "LGBT"
+  ]
+ },
+ "Q51401": {
+  "file": "Gay Pride Flag.svg",
+  "licence": "Copyrighted free use",
+  "sha1": "ea2d444316c4b70cfb30733a4af15dde46536405",
+  "limits": [
+   "LGBT"
+  ]
+ },
+ "Q5456858": {
+  "file": "Flag of the Cherokee Nation.svg",
+  "licence": "Public domain",
+  "sha1": "33ab8b6f28640c473ac8e2ab56dccccfcacb3c58",
+  "limits": []
+ },
+ "Q5456894": {
+  "file": "Flag of the United States Air Force.svg",
+  "licence": "Public domain",
+  "sha1": "048571867fce0d9d06c346d13598acf1fdd4c59e",
+  "limits": []
+ },
+ "Q5456895": {
+  "file": "Flag of the United States Coast Guard.svg",
+  "licence": "Public domain",
+  "sha1": "fefc9fb70b6d2d2813d1618c92130af00c758731",
+  "limits": []
+ },
+ "Q5456897": {
+  "file": "Flag of the United States Marine Corps.svg",
+  "licence": "Public domain",
+  "sha1": "bdad914ab9fe7761ee5474d6c883577881669953",
+  "limits": [
+   "insignia",
+   "trademarked"
+  ]
+ },
+ "Q5456898": {
+  "file": "Flag of the United States Army.svg",
+  "licence": "Public domain",
+  "sha1": "59d0cc56a8d2be8eae0bba92dc945e5ef2d65b96",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q5456899": {
+  "file": "Flag of the United States Navy.svg",
+  "licence": "Public domain",
+  "sha1": "9abde8ca0f880656ed479a11c94147c45dbac572",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q63991554": {
+  "file": "Flag of the Red Cross.svg",
+  "licence": "Public domain",
+  "sha1": "e9a8005552811d43c7f4eda603eccba30eeddcba",
+  "limits": [
+   "ihl",
+   "insignia",
+   "trademarked"
+  ]
+ },
+ "Q74484535": {
+  "file": "Flag of Bangsamoro.svg",
+  "licence": "Public domain",
+  "sha1": "b4d0c4c972a6cffb4371d01a07f69b152dcfda5e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "Q783490": {
+  "file": "ASEAN Flag 2026.svg",
+  "licence": "CC0",
+  "sha1": "6fc9b150d4e0c06980078fbb7669900b3120d1fe",
+  "limits": []
+ },
+ "Q94652289": {
+  "file": "Flag of the United States Space Force.svg",
+  "licence": "Public domain",
+  "sha1": "2591652cc4b5b87982e3dbcdee76cb05a80af8c4",
+  "limits": []
+ },
+ "Q96633914": {
+  "file": "LGBTQ+ rainbow flag Quasar \"Progress\" variant.svg",
+  "licence": "CC0",
+  "sha1": "dde4d6967d227f0145b934df98d869c740355a6d",
+  "limits": [
+   "LGBT"
+  ]
+ },
+ "Q98609686": {
+  "file": "Tino Rangatiratanga Maori Flag.svg",
+  "licence": "Public domain",
+  "sha1": "a008a7000a927a00cba654c475dc797a8914ba5c",
+  "limits": []
+ },
+ "QA": {
+  "file": "Flag of Qatar.svg",
+  "licence": "Public domain",
+  "sha1": "980eba023e7e12dc9a4f06491e0b6806c8fb69e9",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "RO": {
+  "file": "Flag of Romania.svg",
+  "licence": "Public domain",
+  "sha1": "36b353013c3044eb705d37975db75f489f08e8fc",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "RS": {
+  "file": "Flag of Serbia.svg",
+  "licence": "Public domain",
+  "sha1": "43e029719ff3f5d517228da856669498dc79e9b2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "RU": {
+  "file": "country-flags/ru",
+  "licence": "Public domain",
+  "limits": []
+ },
+ "RW": {
+  "file": "Flag of Rwanda.svg",
+  "licence": "Public domain",
+  "sha1": "8ac797f66f01997959252bad208a3010312759dd",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SA": {
+  "file": "Flag of Saudi Arabia.svg",
+  "licence": "Public domain",
+  "sha1": "6dd7dc77fe79e821a28d8322afce4c1b68f2e6bb",
+  "limits": [
+   "insignia",
+   "noresize"
+  ]
+ },
+ "SB": {
+  "file": "Flag of the Solomon Islands.svg",
+  "licence": "Public domain",
+  "sha1": "0cb201d2aedda2a15b24efb1dbb3c307a024bb8b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SC": {
+  "file": "Flag of Seychelles.svg",
+  "licence": "Public domain",
+  "sha1": "978c19d2d1f86d6e45834932a0bf7f15abc8ebbb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SD": {
+  "file": "Flag of Sudan.svg",
+  "licence": "Public domain",
+  "sha1": "e517c2f8e34388f9cc28998dc7f041468a1bb98b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SE": {
+  "file": "Flag of Sweden.svg",
+  "licence": "Public domain",
+  "sha1": "e2717718a2b2089843c6fc487d65cbe6fdceb9c3",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SG": {
+  "file": "Flag of Singapore.svg",
+  "licence": "Public domain",
+  "sha1": "dab1659cd1ddca9d59ab430c9fef2dfb84bef9be",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SH": {
+  "file": "Flag of Saint Helena.svg",
+  "licence": "Public domain",
+  "sha1": "2e1f7587d56415d86c13dbbbbf83407314e6ca97",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SI": {
+  "file": "Flag of Slovenia.svg",
+  "licence": "Public domain",
+  "sha1": "e303bd704bf87d97b874f4c34e1877aafa7eda33",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SK": {
+  "file": "Flag of Slovakia.svg",
+  "licence": "Public domain",
+  "sha1": "b1320ef1eaa040af15a572f038a68f804dc32338",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SL": {
+  "file": "Flag of Sierra Leone.svg",
+  "licence": "Public domain",
+  "sha1": "6bb138080e9a82c8cc1cb87cc3f63290a37e1cbe",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SM": {
+  "file": "Flag of San Marino.svg",
+  "licence": "Public domain",
+  "sha1": "42f77cb42dff2ebfffaa5e90dca39abfa3a6e558",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SN": {
+  "file": "Flag of Senegal.svg",
+  "licence": "Public domain",
+  "sha1": "4eae3c0128eb5a07222213e959a269067d00027a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SO": {
+  "file": "Flag of Somalia.svg",
+  "licence": "Public domain",
+  "sha1": "4a91f36a2da46cc9dbc805020993c3251dca7553",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SR": {
+  "file": "Flag of Suriname.svg",
+  "licence": "Public domain",
+  "sha1": "b1bb21ac15859de28d94e9c0fe4bee752c35d9ca",
+  "limits": []
+ },
+ "SS": {
+  "file": "Flag of South Sudan.svg",
+  "licence": "Public domain",
+  "sha1": "d4500bc3c79de1ac692bc69f4acac9769b8ab4a3",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ST": {
+  "file": "Flag of São Tomé and Príncipe.svg",
+  "licence": "Public domain",
+  "sha1": "6ca03dc3b13558e52e28bda665e178f0ce7ce005",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SU": {
+  "file": "Flag of the Soviet Union.svg",
+  "licence": "Public domain",
+  "sha1": "b7c85f273275e563ad3ea71bbba4fa13aca6a17c",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "SV": {
+  "file": "Flag of El Salvador.svg",
+  "licence": "Public domain",
+  "sha1": "a4d2dd4c90057dfc75b9bc865fe10d60a70d9faf",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SX": {
+  "file": "Flag of Sint Maarten.svg",
+  "licence": "Public domain",
+  "sha1": "a6fb08707e3ce9f10f6b945192b6cf24b45f9b8e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SY": {
+  "file": "Flag of Syria (2025-).svg",
+  "licence": "Public domain",
+  "sha1": "ce342b675fcf2604f3cad0355397d72caf52a658",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "SZ": {
+  "file": "Flag of Eswatini.svg",
+  "licence": "Public domain",
+  "sha1": "a277a61b9ea21d38692b64585b0f71fb3dd58870",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TA": {
+  "file": "Flag of Tristan da Cunha.svg",
+  "licence": "Public domain",
+  "sha1": "e67fe2e83318d7cd4eb950a5191dadda1a7b3f78",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TC": {
+  "file": "Flag of the Turks and Caicos Islands.svg",
+  "licence": "Public domain",
+  "sha1": "1ed39a5d1f4e2db02fad2366c15a32bcb5bf6313",
+  "limits": []
+ },
+ "TD": {
+  "file": "Flag of Chad.svg",
+  "licence": "Public domain",
+  "sha1": "228a81ce9adb18da5a1d443eb5e3979a16a013f2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TG": {
+  "file": "Flag of Togo (3-2).svg",
+  "licence": "Public domain",
+  "sha1": "a3b897130bd55f0925f8f46ea95635e33d9dc3e6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TH": {
+  "file": "Flag of Thailand.svg",
+  "licence": "Public domain",
+  "sha1": "271c0de39c27dee3efd2d49344e235ab5bf1eace",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TJ": {
+  "file": "Flag of Tajikistan.svg",
+  "licence": "Public domain",
+  "sha1": "5fd7fa205dd3f106a542bb47b97b3530e0d584c0",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TK": {
+  "file": "Flag of Tokelau.svg",
+  "licence": "Public domain",
+  "sha1": "d47e134fc8e69a75f87403da90e1136a9b174269",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TL": {
+  "file": "Flag of East Timor.svg",
+  "licence": "Public domain",
+  "sha1": "f84542c2c7b0410e844dbea3119215955c4e29af",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TM": {
+  "file": "Flag of Turkmenistan.svg",
+  "licence": "Public domain",
+  "sha1": "a15a2a9b9e524f0649167c4c13efdd2aacd784aa",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TN": {
+  "file": "Flag of Tunisia.svg",
+  "licence": "Public domain",
+  "sha1": "56d919e494164260a26c62e2f9ce4e216b1b9662",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TO": {
+  "file": "Flag of Tonga.svg",
+  "licence": "Public domain",
+  "sha1": "943cafb933917bacf6f65a0d6f3017d0c74c95f9",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TR": {
+  "file": "Flag of Turkey.svg",
+  "licence": "Public domain",
+  "sha1": "09edc7fca05aa88c1b316f1d3f97c587cdec5adb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TT": {
+  "file": "Flag of Trinidad and Tobago.svg",
+  "licence": "Public domain",
+  "sha1": "52de7eb7e6f97943891cdcb7b2c9036f1d8531f6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TV": {
+  "file": "Flag of Tuvalu.svg",
+  "licence": "Public domain",
+  "sha1": "d14310d90a8235c26f449f938e341fb6df9b124b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TW": {
+  "file": "Flag of the Republic of China.svg",
+  "licence": "Public domain",
+  "sha1": "784cf273d4caa8130068c0bdc730a43af7047657",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "TZ": {
+  "file": "Flag of Tanzania.svg",
+  "licence": "Public domain",
+  "sha1": "f8ab9d6fec72a07b96ac733ce0a265dd7f5bd389",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "UA": {
+  "file": "Flag of Ukraine.svg",
+  "licence": "Public domain",
+  "sha1": "28a07f3458e9c0c86fd252551e01e67ecc0f23ec",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "UG": {
+  "file": "Flag of Uganda.svg",
+  "licence": "Public domain",
+  "sha1": "404c124b5ae693a62742c6f9dbe1cd3e9c3a0df3",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US": {
+  "file": "Flag of the United States (DDD-F-416E specifications).svg",
+  "licence": "Public domain",
+  "sha1": "b6b76c480b8366fbbbe874e68f01eb5a3a8c48fe",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-AK": {
+  "file": "Flag of Alaska.svg",
+  "licence": "Public domain",
+  "sha1": "2b87f6468b49810b6af02983a6496c5a5d5670d2",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-AL": {
+  "file": "Flag of Alabama.svg",
+  "licence": "Public domain",
+  "sha1": "91b77c22f0a1b9554db251218a09751c946ffc77",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-AR": {
+  "file": "Flag of Arkansas.svg",
+  "licence": "Public domain",
+  "sha1": "ec088ade04ce395af7e2c46daff5c0f83602628c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-AZ": {
+  "file": "Flag of Arizona.svg",
+  "licence": "Public domain",
+  "sha1": "a8b734c09039728b30b305e0e5417694139ef88b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-CA": {
+  "file": "Flag of California.svg",
+  "licence": "Public domain",
+  "sha1": "c1b088f68e0ab1d2aea62723f9e857fcd6552978",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-CO": {
+  "file": "Flag of Colorado.svg",
+  "licence": "Public domain",
+  "sha1": "bfb4d7d98c622dd307f5c8daf24d19b4ddc399cb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-CT": {
+  "file": "Flag of Connecticut.svg",
+  "licence": "Public domain",
+  "sha1": "365aa83da96e62a70b35e41b9a6626f08b8c42a4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-DC": {
+  "file": "Flag of Washington, D.C.svg",
+  "licence": "Public domain",
+  "sha1": "641984dd9ce6e6abd2ba66bb992220a07abac648",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-DE": {
+  "file": "Flag of Delaware.svg",
+  "licence": "Public domain",
+  "sha1": "1d741f63c5fee58fa34939581d20e3c7bb8fd030",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-FL": {
+  "file": "Flag of Florida.svg",
+  "licence": "Public domain",
+  "sha1": "81f03dca98f684547c65bbab438dbeea828a3742",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-GA": {
+  "file": "Flag of the State of Georgia.svg",
+  "licence": "Public domain",
+  "sha1": "51bf4ba2a70c48561ddc2d812b7f73d9daa01fdb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-HI": {
+  "file": "Flag of Hawaii.svg",
+  "licence": "Public domain",
+  "sha1": "2d21d9dbf312d653d1919620dd91b96af2e0afbb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-IA": {
+  "file": "Flag of Iowa.svg",
+  "licence": "Public domain",
+  "sha1": "90f70f2095ea13818af1c522eaaafd32eb641dd6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-ID": {
+  "file": "Flag of Idaho.svg",
+  "licence": "Public domain",
+  "sha1": "7ee87d5fa2e3fca9283ecdffc5c5fa4d46fda8b4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-IL": {
+  "file": "Flag of Illinois.svg",
+  "licence": "Public domain",
+  "sha1": "425daa5224e2d935b24cd44b9ae9e11c8a024181",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-IN": {
+  "file": "Flag of Indiana.svg",
+  "licence": "Public domain",
+  "sha1": "e28c33ba61e09f68c44e68dea27f535e112f022b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-KS": {
+  "file": "Flag of Kansas.svg",
+  "licence": "Public domain",
+  "sha1": "62a522226c0bfa5f62fd8aeefdef8bd7a8725664",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-KY": {
+  "file": "Flag of Kentucky.svg",
+  "licence": "Public domain",
+  "sha1": "fb926ba237ae527b881ba0b60dda75e2ef2649d7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-LA": {
+  "file": "Flag of Louisiana.svg",
+  "licence": "Public domain",
+  "sha1": "79968892d1da0440c90192189488cf1de306d9bb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-MA": {
+  "file": "Flag of Massachusetts.svg",
+  "licence": "Public domain",
+  "sha1": "db81d652cfb0dff1c842bf6451bf2450488af341",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-MD": {
+  "file": "Flag of Maryland.svg",
+  "licence": "Public domain",
+  "sha1": "f2ae6e7fb45fa135a0a2914baff7f7458bce7f23",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-ME": {
+  "file": "Flag of Maine.svg",
+  "licence": "Public domain",
+  "sha1": "040ed68c18ae0b609298d69d45ca6aca3a07a568",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-MI": {
+  "file": "Flag of Michigan.svg",
+  "licence": "Public domain",
+  "sha1": "071a45a4e93b15d79917c8e90c2e1618f5bbd66b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-MN": {
+  "file": "Flag of Minnesota.svg",
+  "licence": "Public domain",
+  "sha1": "8ac3bc6eeddbaeb55a54c88923fb80e879249f4f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-MO": {
+  "file": "Flag of Missouri.svg",
+  "licence": "Public domain",
+  "sha1": "3c78fbe3e0726ea4e9653f23174aa1256d18b5e7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-MS": {
+  "file": "Flag of Mississippi.svg",
+  "licence": "Copyrighted free use",
+  "sha1": "072e8114b205d5c6770a5a367ae99cb1e42ab3e0",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-MT": {
+  "file": "Flag of Montana.svg",
+  "licence": "Public domain",
+  "sha1": "72e99a4320e374791a547a00170a7ed835775a5d",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-NC": {
+  "file": "Flag of North Carolina.svg",
+  "licence": "Public domain",
+  "sha1": "b98988dc4c88a0ed2aa2a97df06dc1bdfe2466c9",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-ND": {
+  "file": "Flag of North Dakota.svg",
+  "licence": "Public domain",
+  "sha1": "0cb7388bed75019e8668eb867b2868aa28242181",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-NE": {
+  "file": "Flag of Nebraska.svg",
+  "licence": "Public domain",
+  "sha1": "957eeb8462fd736b3830685d9acf1316263c2cbf",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-NH": {
+  "file": "Flag of New Hampshire.svg",
+  "licence": "Public domain",
+  "sha1": "826869b6aebc44967475820403df5100fed6d5a4",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-NJ": {
+  "file": "Flag of New Jersey.svg",
+  "licence": "Public domain",
+  "sha1": "6e7b6c61f1e9251fa26a0ffe59fea7ab7b445f26",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-NM": {
+  "file": "Flag of New Mexico.svg",
+  "licence": "Public domain",
+  "sha1": "120a055a856e270c877bb48d093175705a78cc20",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-NV": {
+  "file": "Flag of Nevada.svg",
+  "licence": "Public domain",
+  "sha1": "d37bcc09563e36921ba9064aa63d7df41e16c930",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-NY": {
+  "file": "Flag of New York.svg",
+  "licence": "Public domain",
+  "sha1": "a73686e5d0852d99e237cf7e50041ac3e1534a37",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-OH": {
+  "file": "Flag of Ohio.svg",
+  "licence": "Public domain",
+  "sha1": "88f883d5d78caf0243f527b7ef984fab11a29bd8",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-OK": {
+  "file": "Flag of Oklahoma.svg",
+  "licence": "Public domain",
+  "sha1": "eee6d3fa8442113710ada28bff7b01e3c05b5536",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-OR": {
+  "file": "Flag of Oregon.svg",
+  "licence": "Public domain",
+  "sha1": "8d43b381e6fe3a0d38e4d8deab0caf48968abb35",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-PA": {
+  "file": "Flag of Pennsylvania.svg",
+  "licence": "Public domain",
+  "sha1": "4a98227f74e33fca2b3cf8398fa7fc632bff105f",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-RI": {
+  "file": "Flag of Rhode Island.svg",
+  "licence": "Public domain",
+  "sha1": "3b2bb970f331c6d9431460c4c2ddcdd3633a2da9",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-SC": {
+  "file": "Flag of South Carolina.svg",
+  "licence": "Public domain",
+  "sha1": "42056d92ee0e38fd11d49caeedcdaa3fdb0de539",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-SD": {
+  "file": "Flag of South Dakota.svg",
+  "licence": "Public domain",
+  "sha1": "fc293bb4f5988ca1f406c737e7c21e9fb00a16bb",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-TN": {
+  "file": "Flag of Tennessee.svg",
+  "licence": "Public domain",
+  "sha1": "a02869c340de10eb81156027dde8e2d1123496de",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-TX": {
+  "file": "Flag of Texas.svg",
+  "licence": "Public domain",
+  "sha1": "889c03dbd4b69f60f3bef08af256e651476a05a5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-UT": {
+  "file": "Flag of Utah.svg",
+  "licence": "Public domain",
+  "sha1": "e891efd1e2d31af11e34b9c6bd2087aa7912005c",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-VA": {
+  "file": "Flag of Virginia.svg",
+  "licence": "Public domain",
+  "sha1": "5f341915ffb480b8cb68dddfd4517af87f609f62",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-VT": {
+  "file": "Flag of Vermont.svg",
+  "licence": "Public domain",
+  "sha1": "d30555c21ac7f6f44bc4cc9b4f73d9bd59008da5",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-WA": {
+  "file": "Flag of Washington.svg",
+  "licence": "Public domain",
+  "sha1": "74f1628500f4022988a59d59ece0bbcf8375be6a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-WI": {
+  "file": "Flag of Wisconsin.svg",
+  "licence": "Public domain",
+  "sha1": "94a4a12db574b926a781bbd1d0cd6923c7b7561a",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-WV": {
+  "file": "Flag of West Virginia.svg",
+  "licence": "Public domain",
+  "sha1": "2e5835c6cc688d81a0084e951a1ecd6b679d9c1e",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "US-WY": {
+  "file": "Flag of Wyoming.svg",
+  "licence": "Public domain",
+  "sha1": "047d85b02807bd80785ea5fe85a2cc3cd434dcb8",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "UY": {
+  "file": "Flag of Uruguay.svg",
+  "licence": "Public domain",
+  "sha1": "61484b40376000c504e8ba273d4d521727c78749",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "UZ": {
+  "file": "Flag of Uzbekistan.svg",
+  "licence": "Public domain",
+  "sha1": "77bfa0e017ab89bc12e8744467d99dae5e88e4d6",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "VA": {
+  "file": "Flag of Vatican City (2023–present).svg",
+  "licence": "Public domain",
+  "sha1": "00563363b792470c5718400439675a556beb20e5",
+  "limits": []
+ },
+ "VC": {
+  "file": "Flag of Saint Vincent and the Grenadines.svg",
+  "licence": "Public domain",
+  "sha1": "97d130ac5e0214c6bf5af0ec5bcc930a77de314b",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "VE": {
+  "file": "Flag of Venezuela.svg",
+  "licence": "Public domain",
+  "sha1": "2cc53adfde42fda71450e863301ce1c97e0cd136",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "VG": {
+  "file": "Flag of the British Virgin Islands.svg",
+  "licence": "Public domain",
+  "sha1": "a21c1f312e08dd6df9cd697288686c9fd71877e7",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "VI": {
+  "file": "Flag of the United States Virgin Islands.svg",
+  "licence": "Public domain",
+  "sha1": "7a84af182f67e117d7f92538b57b82a97572c088",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "VN": {
+  "file": "Flag of Vietnam.svg",
+  "licence": "Public domain",
+  "sha1": "2780a2913815d3a9d69b5a516bef398c297d1ea6",
+  "limits": [
+   "communist",
+   "insignia"
+  ]
+ },
+ "VU": {
+  "file": "Flag of Vanuatu.svg",
+  "licence": "Public domain",
+  "sha1": "6628e03dadb834bca3c35ebdfca991fb9c1427f9",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "WS": {
+  "file": "Flag of Samoa.svg",
+  "licence": "Public domain",
+  "sha1": "db839f02df40768bba8515d9005031e5160204d2",
+  "limits": []
+ },
+ "XK": {
+  "file": "Flag of Kosovo.svg",
+  "licence": "Public domain",
+  "sha1": "927cecb6dabc86e530d93e740d9bd63b33433da1",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "YE": {
+  "file": "country-flags/ye",
+  "licence": "Public domain",
+  "limits": []
+ },
+ "ZA": {
+  "file": "Flag of South Africa.svg",
+  "licence": "Public domain",
+  "sha1": "a6492326c0f2734ba0e35089a50e97cb476df574",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ZM": {
+  "file": "Flag of Zambia.svg",
+  "licence": "Public domain",
+  "sha1": "c1e13ce96a9ee17c37a70126bb85d6df24297a18",
+  "limits": [
+   "insignia"
+  ]
+ },
+ "ZW": {
+  "file": "Flag of Zimbabwe.svg",
+  "licence": "Public domain",
+  "sha1": "9399fbcbf1bcde4648bd76e3ef64201b87034d01",
+  "limits": [
+   "insignia"
+  ]
+ }
+}

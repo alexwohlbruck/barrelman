@@ -108,6 +108,71 @@ BEGIN
 END
 $$;
 
+-- ─── Materialized views with a version ───────────────────────────────────────
+--
+-- A new definition is built as `<view>_next` beside the one being served, which
+-- `finish_view` replaces once it is filled. Around the definition stand
+-- `begin_view` and `settle_view`: a served view of another version steps aside for
+-- as long as the statements between them take.
+CREATE OR REPLACE FUNCTION rename_view(view text, name text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  owned record;
+BEGIN
+  FOR owned IN SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = to_regclass(view) LOOP
+    EXECUTE format('ALTER INDEX %I RENAME TO %I', owned.relname, name || substr(owned.relname, length(view) + 1));
+  END LOOP;
+  EXECUTE format('ALTER MATERIALIZED VIEW %I RENAME TO %I', view, name);
+END
+$$;
+
+CREATE OR REPLACE FUNCTION begin_view(view text, version text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  served regclass;
+BEGIN
+  -- One that broke off between the two.
+  IF to_regclass(view || '_before') IS NOT NULL THEN
+    EXECUTE format('DROP MATERIALIZED VIEW IF EXISTS %I', view);
+    PERFORM rename_view(view || '_before', view);
+  END IF;
+  served := to_regclass(view);
+  IF served IS NULL OR obj_description(served, 'pg_class') = version THEN RETURN; END IF;
+  IF NOT (SELECT relispopulated FROM pg_class WHERE oid = served) THEN
+    EXECUTE format('DROP MATERIALIZED VIEW %I', view);
+  ELSIF obj_description(to_regclass(view || '_next'), 'pg_class') IS DISTINCT FROM version THEN
+    EXECUTE format('DROP MATERIALIZED VIEW IF EXISTS %I', view || '_next');
+    PERFORM rename_view(view, view || '_before');
+  END IF;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION settle_view(view text, version text) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF to_regclass(view || '_before') IS NOT NULL THEN
+    EXECUTE format('COMMENT ON MATERIALIZED VIEW %I IS %L', view, version);
+    PERFORM rename_view(view, view || '_next');
+    PERFORM rename_view(view || '_before', view);
+  ELSIF obj_description(to_regclass(view), 'pg_class') IS NULL THEN
+    EXECUTE format('COMMENT ON MATERIALIZED VIEW %I IS %L', view, version);
+  END IF;
+END
+$$;
+
+-- Fills the next version of a view and serves it; false where there is none.
+CREATE OR REPLACE FUNCTION finish_view(view text) RETURNS boolean
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('finish_view'), hashtext(view));
+  IF to_regclass(view || '_next') IS NULL THEN RETURN false; END IF;
+  EXECUTE format('REFRESH MATERIALIZED VIEW %I', view || '_next');
+  EXECUTE format('DROP MATERIALIZED VIEW %I', view);
+  PERFORM rename_view(view || '_next', view);
+  RETURN true;
+END
+$$;
+
 -- Rows are stored along a Hilbert curve (PostGIS orders geometry that way), so
 -- a tile reads neighbouring pages. The sort spills about one more copy of the
 -- layer to disk; `sorted => false` builds in scan order where that will not fit.
@@ -205,13 +270,7 @@ CREATE INDEX IF NOT EXISTS area_label_nodes_relation_id_idx ON area_label_nodes 
 -- name in an Indigenous language where one is tagged, shown over `name`.
 -- MATERIALIZED so a tile does not dump and label every parcel in view on each
 -- request.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'aboriginal_lands' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('aboriginal_lands'), 'pg_class'), '') <> 'v2' THEN
-    DROP MATERIALIZED VIEW aboriginal_lands;
-  END IF;
-END $$;
+SELECT begin_view('aboriginal_lands', 'v2');
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS aboriginal_lands AS
 WITH lands AS MATERIALIZED (
@@ -258,10 +317,10 @@ SELECT fid, id, name,
 FROM parcels LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW aboriginal_lands IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS aboriginal_lands_fid_idx ON aboriginal_lands (fid);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_geom_idx ON aboriginal_lands USING GIST (geom);
 CREATE INDEX IF NOT EXISTS aboriginal_lands_label_idx ON aboriginal_lands USING GIST (label);
+SELECT settle_view('aboriginal_lands', 'v2');
 
 -- Parking: the paved surface, as a polygon. Non-surface lots (multi-storey,
 -- underground, rooftop, sheds, carports, garage boxes) are dropped here rather
@@ -771,13 +830,7 @@ SELECT ensure_stored_layer('street_furniture', 'v9');
 -- square signs. A building's entrances and exits, a station's stairs down, a
 -- lift up to the street. Indoor ones belong to floor plans (indoor_features).
 -- A house's own front door (`entrance=home`) is not a way into a public place.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'fixtures' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('fixtures'), 'pg_class'), '') <> 'v2' THEN
-    DROP MATERIALIZED VIEW fixtures;
-  END IF;
-END $$;
+SELECT begin_view('fixtures', 'v2');
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS fixtures AS
 SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) AS fid,
@@ -798,9 +851,9 @@ WHERE geom_type = 'point'
   AND COALESCE(tags->>'access', '') NOT IN ('private', 'no')
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW fixtures IS 'v2';
 CREATE UNIQUE INDEX IF NOT EXISTS fixtures_fid_idx ON fixtures (fid);
 CREATE INDEX IF NOT EXISTS fixtures_centroid_idx ON fixtures USING GIST (centroid);
+SELECT settle_view('fixtures', 'v2');
 
 -- Campus labels: the name of a place whose grounds are big enough to read as an
 -- area, where OSM puts it or else centred on them. `fid`, served again as
@@ -823,13 +876,7 @@ EXCEPTION WHEN OTHERS THEN
   RETURN ST_PointOnSurface(g);
 END $$;
 
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'campus_labels' AND relkind = 'm')
-    AND COALESCE(obj_description(to_regclass('campus_labels'), 'pg_class'), '') <> 'v5' THEN
-    DROP MATERIALIZED VIEW campus_labels;
-  END IF;
-END $$;
+SELECT begin_view('campus_labels', 'v5');
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS campus_labels AS
 WITH areas AS (
@@ -884,10 +931,10 @@ SELECT fid, fid AS poi_id, id, name, class, label_zoom,
 FROM grounds LEFT JOIN placed USING (fid)
 WITH NO DATA;
 
-COMMENT ON MATERIALIZED VIEW campus_labels IS 'v5';
 CREATE UNIQUE INDEX IF NOT EXISTS campus_labels_fid_idx ON campus_labels (fid);
 CREATE INDEX IF NOT EXISTS campus_labels_point_idx ON campus_labels USING GIST (label_point);
 CREATE INDEX IF NOT EXISTS campus_labels_geom_idx ON campus_labels USING GIST (geom);
+SELECT settle_view('campus_labels', 'v5');
 
 -- Lines a client draws as standing objects: fences, walls, hedges and guard
 -- rails, power lines on their towers and poles, and the overhead wire over
@@ -1711,6 +1758,1086 @@ WHERE geom_type IN ('point', 'area')
   AND COALESCE(tags->>'generator:place', '') <> 'roof';
 SELECT ensure_stored_layer('wind_turbines', 'v1');
 
+-- The name of a flag without the words that only say it is one: `Flag of the
+-- Netherlands` and `Netherlands` are the same. As `plain` in tools/flags/build.py.
+CREATE OR REPLACE FUNCTION flag_word(value text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT trim(regexp_replace(regexp_replace(regexp_replace(
+    trim(replace(lower(value), '_', ' ')), '^(the )?flag of ', ''), '^the ', ''), '( state| national)? flag$', ''))
+$$;
+
+-- What may be said of a flag and the key of its picture: `what` is `flag` or
+-- `subject` for a Wikidata id, `code` for an ISO code or `name` for a name as
+-- `flag_word` makes it. With it comes the kind of flag that is meant (`flag:type`),
+-- the countries it belongs to, whether one of them has to be named (`scoped`), and
+-- whether it is only another name (`alias`). An empty key is a flag that is known
+-- but may not be found this way: it keeps another from being taken for it.
+CREATE TABLE IF NOT EXISTS flag_names (
+  what text, name text, key text, kind text, places text, scoped boolean, alias boolean,
+  PRIMARY KEY (what, name, key, kind, places, scoped, alias));
+WITH listed AS (
+  SELECT r->>0 AS what, r->>1 AS name, r->>2 AS key, r->>3 AS kind, r->>4 AS places, (r->>5)::boolean AS scoped, (r->>6)::boolean AS alias
+  FROM jsonb_array_elements(
+-- <flags: written by tools/flags/build.py>
+'[
+["code","AD","AD","national","AD",false,false],["code","AE","AE","national","AE",false,false],["code","AF","","national","AF",false,false],
+["code","AG","AG","national","AG",false,false],["code","AI","AI","national","AI",false,false],["code","AL","AL","national","AL",false,false],
+["code","AM","AM","national","AM",false,false],["code","AN","","national","AN",false,false],["code","AO","AO","national","AO",false,false],
+["code","AQ","","regional","AQ",false,false],["code","AR","AR","national","AR",false,false],["code","AS","AS","national","AS",false,false],
+["code","AT","AT","national","AT",false,false],["code","AU","AU","national","AU",false,false],["code","AU-ACT","AU-ACT","regional","AU",true,false],
+["code","AU-NSW","AU-NSW","regional","AU",true,false],["code","AU-NT","AU-NT","regional","AU",true,false],
+["code","AU-QLD","AU-QLD","regional","AU",true,false],["code","AU-SA","AU-SA","regional","AU",true,false],
+["code","AU-TAS","AU-TAS","regional","AU",true,false],["code","AU-VIC","AU-VIC","regional","AU",true,false],
+["code","AU-WA","AU-WA","regional","AU",true,false],["code","AW","AW","national","AW",false,false],["code","AX","AX","national","AX",false,false],
+["code","AZ","AZ","national","AZ",false,false],["code","BA","BA","national","BA",false,false],["code","BB","BB","national","BB",false,false],
+["code","BD","BD","national","BD",false,false],["code","BE","BE","national","BE",false,false],["code","BE-BRU","BE-BRU","regional","BE",true,false],
+["code","BE-VAN","BE-VAN","regional","BE",true,false],["code","BE-VBR","BE-VBR","regional","BE",true,false],
+["code","BE-VLG","BE-VLG","regional","BE",true,false],["code","BE-VLI","BE-VLI","regional","BE",true,false],
+["code","BE-VOV","BE-VOV","regional","BE",true,false],["code","BE-VWV","BE-VWV","regional","BE",true,false],
+["code","BE-WAL","BE-WAL","regional","BE",true,false],["code","BE-WBR","BE-WBR","regional","BE",true,false],
+["code","BE-WHT","BE-WHT","regional","BE",true,false],["code","BE-WLG","BE-WLG","regional","BE",true,false],
+["code","BE-WLX","BE-WLX","regional","BE",true,false],["code","BE-WNA","BE-WNA","regional","BE",true,false],
+["code","BF","BF","national","BF",false,false],["code","BG","BG","national","BG",false,false],["code","BH","BH","national","BH",false,false],
+["code","BI","BI","national","BI",false,false],["code","BJ","BJ","national","BJ",false,false],["code","BM","BM","national","BM",false,false],
+["code","BN","BN","national","BN",false,false],["code","BO","BO","national","BO",false,false],["code","BR","BR","national","BR",false,false],
+["code","BS","BS","national","BS",false,false],["code","BT","BT","national","BT",false,false],["code","BW","BW","national","BW",false,false],
+["code","BY","BY","national","BY",false,false],["code","BZ","BZ","national","BZ",false,false],["code","CA","CA","national","CA",false,false],
+["code","CA-AB","CA-AB","regional","CA",true,false],["code","CA-BC","CA-BC","regional","CA",true,false],
+["code","CA-MB","CA-MB","regional","CA",true,false],["code","CA-NB","CA-NB","regional","CA",true,false],
+["code","CA-NL","CA-NL","regional","CA",true,false],["code","CA-NS","CA-NS","regional","CA",true,false],
+["code","CA-NT","CA-NT","regional","CA",true,false],["code","CA-NU","CA-NU","regional","CA",true,false],
+["code","CA-ON","CA-ON","regional","CA",true,false],["code","CA-PE","CA-PE","regional","CA",true,false],
+["code","CA-QC","CA-QC","regional","CA",true,false],["code","CA-SK","CA-SK","regional","CA",true,false],
+["code","CA-YT","CA-YT","regional","CA",true,false],["code","CD","CD","national","CD",false,false],["code","CF","CF","national","CF",false,false],
+["code","CG","CG","national","CG",false,false],["code","CH","CH","national","CH",false,false],["code","CI","CI","national","CI",false,false],
+["code","CK","CK","national","CK",false,false],["code","CL","CL","national","CL",false,false],["code","CM","CM","national","CM",false,false],
+["code","CN","CN","national","CN",false,false],["code","CO","CO","national","CO",false,false],["code","CR","CR","national","CR",false,false],
+["code","CU","CU","national","CU",false,false],["code","CV","CV","national","CV",false,false],["code","CX","CX","national","CX",false,false],
+["code","CY","CY","national","CY",false,false],["code","CZ","CZ","national","CZ",false,false],["code","DE","DE","national","DE",false,false],
+["code","DE-BB","DE-BB","regional","DE",true,false],["code","DE-BE","DE-BE","regional","DE",true,false],
+["code","DE-BW","DE-BW","regional","DE",true,false],["code","DE-BY","DE-BY","regional","DE",true,false],
+["code","DE-HB","DE-HB","regional","DE",true,false],["code","DE-MV","DE-MV","regional","DE",true,false],
+["code","DE-NI","DE-NI","regional","DE",true,false],["code","DE-NW","DE-NW","regional","DE",true,false],
+["code","DE-RP","DE-RP","regional","DE",true,false],["code","DE-SH","DE-SH","regional","DE",true,false],
+["code","DE-SL","DE-SL","regional","DE",true,false],["code","DE-SN","DE-SN","regional","DE",true,false],
+["code","DE-ST","DE-ST","regional","DE",true,false],["code","DE-TH","DE-TH","regional","DE",true,false],["code","DJ","DJ","national","DJ",false,false],
+["code","DK","DK","national","DK",false,false],["code","DM","DM","national","DM",false,false],["code","DO","DO","national","DO",false,false],
+["code","DZ","DZ","national","DZ",false,false],["code","EC","EC","national","EC",false,false],["code","EE","EE","national","EE",false,false],
+["code","EG","EG","national","EG",false,false],["code","ER","ER","national","ER",false,false],["code","ES","ES","national","ES",false,false],
+["code","ES-AN","ES-AN","regional","ES",true,false],["code","ES-AR","ES-AR","regional","ES",true,false],
+["code","ES-AS","ES-AS","regional","ES",true,false],["code","ES-CB","ES-CB","regional","ES",true,false],
+["code","ES-CE","ES-CE","regional","ES",true,false],["code","ES-CL","ES-CL","regional","ES",true,false],
+["code","ES-CM","ES-CM","regional","ES",true,false],["code","ES-CN","ES-CN","regional","ES",true,false],
+["code","ES-CT","ES-CT","regional","ES",true,false],["code","ES-EX","ES-EX","regional","ES",true,false],
+["code","ES-GA","ES-GA","regional","ES",true,false],["code","ES-IB","ES-IB","regional","ES",true,false],
+["code","ES-MC","ES-MC","regional","ES",true,false],["code","ES-MD","ES-MD","regional","ES",true,false],
+["code","ES-ML","ES-ML","regional","ES",true,false],["code","ES-NC","ES-NC","regional","ES",true,false],
+["code","ES-PV","ES-PV","regional","ES",true,false],["code","ES-RI","ES-RI","regional","ES",true,false],
+["code","ES-VC","ES-VC","regional","ES",true,false],["code","ET","ET","national","ET",false,false],["code","EU","EU","cultural","",true,false],
+["code","EU","EU","governmental","EU",false,false],["code","FI","FI","national","FI",false,false],["code","FJ","FJ","national","FJ",false,false],
+["code","FK","FK","national","FK",false,false],["code","FM","FM","national","FM",false,false],["code","FO","FO","national","FO",false,false],
+["code","FR","FR","national","FR",false,false],["code","FR-ARA","FR-ARA","regional","FR",true,false],
+["code","FR-BFC","FR-BFC","regional","FR",true,false],["code","FR-BRE","FR-BRE","regional","FR",true,false],
+["code","FR-COR","FR-COR","regional","FR",true,false],["code","FR-CVL","FR-CVL","regional","FR",true,false],
+["code","FR-HDF","FR-HDF","regional","FR",true,false],["code","FR-IDF","FR-IDF","regional","FR",true,false],
+["code","FR-MQ","FR-MQ","regional","FR",true,false],["code","FR-NAQ","FR-NAQ","regional","FR",true,false],
+["code","FR-NOR","FR-NOR","regional","FR",true,false],["code","FR-OCC","FR-OCC","regional","FR",true,false],
+["code","FR-PAC","FR-PAC","regional","FR",true,false],["code","FR-PDL","FR-PDL","regional","FR",true,false],
+["code","FR-YT","","regional","FR",true,false],["code","GA","GA","national","GA",false,false],["code","GB","GB","national","GB",false,false],
+["code","GB-ENG","GB-ENG","national","GB",false,false],["code","GB-NIR","","national","GB",false,false],
+["code","GB-SCT","GB-SCT","national","GB",false,false],["code","GB-WLS","GB-WLS","national","GB",false,false],
+["code","GD","GD","national","GD",false,false],["code","GE","GE","national","GE",false,false],["code","GG","GG","national","GG",false,false],
+["code","GH","GH","national","GH",false,false],["code","GI","GI","national","GI",false,false],["code","GL","GL","national","GL",false,false],
+["code","GM","GM","national","GM",false,false],["code","GN","GN","national","GN",false,false],["code","GQ","GQ","national","GQ",false,false],
+["code","GR","GR","national","GR",false,false],["code","GS","GS","national","GS",false,false],["code","GT","GT","national","GT",false,false],
+["code","GU","GU","national","GU",false,false],["code","GW","GW","national","GW",false,false],["code","GY","GY","national","GY",false,false],
+["code","HK","HK","national","HK",false,false],["code","HN","HN","national","HN",false,false],["code","HR","HR","national","HR",false,false],
+["code","HT","HT","national","HT",false,false],["code","HU","HU","national","HU",false,false],["code","ID","ID","national","ID",false,false],
+["code","IE","IE","national","IE",false,false],["code","IL","IL","national","IL",false,false],["code","IM","IM","national","IM",false,false],
+["code","IN","IN","national","IN",false,false],["code","IO","IO","national","IO",false,false],["code","IQ","IQ","national","IQ",false,false],
+["code","IR","IR","national","IR",false,false],["code","IS","IS","national","IS",false,false],["code","IT","IT","national","IT",false,false],
+["code","JE","JE","national","JE",false,false],["code","JM","JM","national","JM",false,false],["code","JO","JO","national","JO",false,false],
+["code","JP","JP","national","JP",false,false],["code","JP-01","JP-01","regional","JP",true,false],["code","JP-02","JP-02","regional","JP",true,false],
+["code","JP-03","JP-03","regional","JP",true,false],["code","JP-04","JP-04","regional","JP",true,false],
+["code","JP-05","JP-05","regional","JP",true,false],["code","JP-06","JP-06","regional","JP",true,false],
+["code","JP-07","JP-07","regional","JP",true,false],["code","JP-08","JP-08","regional","JP",true,false],
+["code","JP-09","JP-09","regional","JP",true,false],["code","JP-10","JP-10","regional","JP",true,false],
+["code","JP-11","JP-11","regional","JP",true,false],["code","JP-12","JP-12","regional","JP",true,false],
+["code","JP-13","JP-13","regional","JP",true,false],["code","JP-14","JP-14","regional","JP",true,false],
+["code","JP-15","JP-15","regional","JP",true,false],["code","JP-16","JP-16","regional","JP",true,false],
+["code","JP-17","JP-17","regional","JP",true,false],["code","JP-18","JP-18","regional","JP",true,false],
+["code","JP-19","JP-19","regional","JP",true,false],["code","JP-20","JP-20","regional","JP",true,false],
+["code","JP-21","JP-21","regional","JP",true,false],["code","JP-22","JP-22","regional","JP",true,false],
+["code","JP-23","JP-23","regional","JP",true,false],["code","JP-24","JP-24","regional","JP",true,false],
+["code","JP-25","JP-25","regional","JP",true,false],["code","JP-26","JP-26","regional","JP",true,false],
+["code","JP-27","JP-27","regional","JP",true,false],["code","JP-28","JP-28","regional","JP",true,false],
+["code","JP-29","JP-29","regional","JP",true,false],["code","JP-30","JP-30","regional","JP",true,false],
+["code","JP-31","JP-31","regional","JP",true,false],["code","JP-32","JP-32","regional","JP",true,false],
+["code","JP-33","JP-33","regional","JP",true,false],["code","JP-35","JP-35","regional","JP",true,false],
+["code","JP-36","JP-36","regional","JP",true,false],["code","JP-37","JP-37","regional","JP",true,false],
+["code","JP-38","JP-38","regional","JP",true,false],["code","JP-39","JP-39","regional","JP",true,false],
+["code","JP-40","JP-40","regional","JP",true,false],["code","JP-41","JP-41","regional","JP",true,false],
+["code","JP-42","JP-42","regional","JP",true,false],["code","JP-43","JP-43","regional","JP",true,false],
+["code","JP-44","JP-44","regional","JP",true,false],["code","JP-45","JP-45","regional","JP",true,false],
+["code","JP-46","JP-46","regional","JP",true,false],["code","JP-47","JP-47","regional","JP",true,false],["code","KE","KE","national","KE",false,false],
+["code","KG","KG","national","KG",false,false],["code","KH","KH","national","KH",false,false],["code","KI","KI","national","KI",false,false],
+["code","KM","KM","national","KM",false,false],["code","KN","KN","national","KN",false,false],["code","KP","KP","national","KP",false,false],
+["code","KR","KR","national","KR",false,false],["code","KW","KW","national","KW",false,false],["code","KY","KY","national","KY",false,false],
+["code","KZ","KZ","national","KZ",false,false],["code","LA","LA","national","LA",false,false],["code","LB","LB","national","LB",false,false],
+["code","LC","LC","national","LC",false,false],["code","LI","LI","national","LI",false,false],["code","LK","LK","national","LK",false,false],
+["code","LR","LR","national","LR",false,false],["code","LS","LS","national","LS",false,false],["code","LT","LT","national","LT",false,false],
+["code","LU","LU","national","LU",false,false],["code","LV","LV","national","LV",false,false],["code","LY","LY","national","LY",false,false],
+["code","MA","MA","national","MA",false,false],["code","MC","MC","national","MC",false,false],["code","MD","MD","national","MD",false,false],
+["code","ME","ME","national","ME",false,false],["code","MG","MG","national","MG",false,false],["code","MH","MH","national","MH",false,false],
+["code","MK","MK","national","MK",false,false],["code","ML","ML","national","ML",false,false],["code","MM","MM","national","MM",false,false],
+["code","MN","MN","national","MN",false,false],["code","MO","MO","national","MO",false,false],["code","MP","MP","national","MP",false,false],
+["code","MR","MR","national","MR",false,false],["code","MS","MS","national","MS",false,false],["code","MT","MT","national","MT",false,false],
+["code","MU","MU","national","MU",false,false],["code","MV","MV","national","MV",false,false],["code","MW","MW","national","MW",false,false],
+["code","MX","MX","national","MX",false,false],["code","MY","MY","national","MY",false,false],["code","MZ","MZ","national","MZ",false,false],
+["code","NA","NA","national","NA",false,false],["code","NE","NE","national","NE",false,false],["code","NF","NF","national","NF",false,false],
+["code","NG","NG","national","NG",false,false],["code","NI","NI","national","NI",false,false],["code","NL","NL","national","NL",false,false],
+["code","NL-DR","NL-DR","regional","NL",true,false],["code","NL-FL","NL-FL","regional","NL",true,false],
+["code","NL-FR","NL-FR","regional","NL",true,false],["code","NL-GE","NL-GE","regional","NL",true,false],
+["code","NL-GR","NL-GR","regional","NL",true,false],["code","NL-LI","NL-LI","regional","NL",true,false],
+["code","NL-NB","NL-NB","regional","NL",true,false],["code","NL-NH","NL-NH","regional","NL",true,false],
+["code","NL-OV","NL-OV","regional","NL",true,false],["code","NL-UT","NL-UT","regional","NL",true,false],
+["code","NL-ZE","NL-ZE","regional","NL",true,false],["code","NL-ZH","NL-ZH","regional","NL",true,false],["code","NO","NO","national","NO",false,false],
+["code","NP","NP","national","NP",false,false],["code","NR","NR","national","NR",false,false],["code","NU","NU","national","NU",false,false],
+["code","NZ","NZ","national","NZ",false,false],["code","OM","OM","national","OM",false,false],["code","PA","PA","national","PA",false,false],
+["code","PE","PE","national","PE",false,false],["code","PG","PG","national","PG",false,false],["code","PH","PH","national","PH",false,false],
+["code","PK","PK","national","PK",false,false],["code","PL","PL","national","PL",false,false],["code","PN","PN","national","PN",false,false],
+["code","PR","PR","national","PR",false,false],["code","PS","PS","national","PS",false,false],["code","PT","PT","national","PT",false,false],
+["code","PW","PW","national","PW",false,false],["code","PY","PY","national","PY",false,false],["code","RO","RO","national","RO",false,false],
+["code","RS","RS","national","RS",false,false],["code","RU","RU","national","RU",false,false],["code","RW","RW","national","RW",false,false],
+["code","SA","SA","national","SA",false,false],["code","SB","SB","national","SB",false,false],["code","SC","SC","national","SC",false,false],
+["code","SD","SD","national","SD",false,false],["code","SE","SE","national","SE",false,false],["code","SG","SG","national","SG",false,false],
+["code","SH","","national","SH",false,false],["code","SI","SI","national","SI",false,false],["code","SK","SK","national","SK",false,false],
+["code","SL","SL","national","SL",false,false],["code","SM","SM","national","SM",false,false],["code","SN","SN","national","SN",false,false],
+["code","SO","SO","national","SO",false,false],["code","SR","SR","national","SR",false,false],["code","SS","SS","national","SS",false,false],
+["code","ST","ST","national","ST",false,false],["code","SU","","national","SU",false,false],["code","SV","SV","national","SV",false,false],
+["code","SX","SX","national","SX",false,false],["code","SY","SY","national","SY",false,false],["code","SZ","SZ","national","SZ",false,false],
+["code","TA","","national","TA",false,false],["code","TC","TC","national","TC",false,false],["code","TD","TD","national","TD",false,false],
+["code","TG","TG","national","TG",false,false],["code","TH","TH","national","TH",false,false],["code","TJ","TJ","national","TJ",false,false],
+["code","TK","TK","national","TK",false,false],["code","TL","TL","national","TL",false,false],["code","TM","TM","national","TM",false,false],
+["code","TN","TN","national","TN",false,false],["code","TO","TO","national","TO",false,false],["code","TR","TR","national","TR",false,false],
+["code","TT","TT","national","TT",false,false],["code","TV","TV","national","TV",false,false],["code","TW","TW","national","TW",false,false],
+["code","TZ","TZ","national","TZ",false,false],["code","UA","UA","national","UA",false,false],["code","UG","UG","national","UG",false,false],
+["code","US","US","national","US",false,false],["code","US-AK","US-AK","regional","US",true,false],["code","US-AL","US-AL","regional","US",true,false],
+["code","US-AR","US-AR","regional","US",true,false],["code","US-AZ","US-AZ","regional","US",true,false],
+["code","US-CA","US-CA","regional","US",true,false],["code","US-CO","US-CO","regional","US",true,false],
+["code","US-CT","US-CT","regional","US",true,false],["code","US-DC","US-DC","regional","US",true,false],
+["code","US-DE","US-DE","regional","US",true,false],["code","US-FL","US-FL","regional","US",true,false],
+["code","US-GA","US-GA","regional","US",true,false],["code","US-HI","US-HI","regional","US",true,false],
+["code","US-IA","US-IA","regional","US",true,false],["code","US-ID","US-ID","regional","US",true,false],
+["code","US-IL","US-IL","regional","US",true,false],["code","US-IN","US-IN","regional","US",true,false],
+["code","US-KS","US-KS","regional","US",true,false],["code","US-KY","US-KY","regional","US",true,false],
+["code","US-LA","US-LA","regional","US",true,false],["code","US-MA","US-MA","regional","US",true,false],
+["code","US-MD","US-MD","regional","US",true,false],["code","US-ME","US-ME","regional","US",true,false],
+["code","US-MI","US-MI","regional","US",true,false],["code","US-MN","US-MN","regional","US",true,false],
+["code","US-MO","US-MO","regional","US",true,false],["code","US-MS","US-MS","regional","US",true,false],
+["code","US-MT","US-MT","regional","US",true,false],["code","US-NC","US-NC","regional","US",true,false],
+["code","US-ND","US-ND","regional","US",true,false],["code","US-NE","US-NE","regional","US",true,false],
+["code","US-NH","US-NH","regional","US",true,false],["code","US-NJ","US-NJ","regional","US",true,false],
+["code","US-NM","US-NM","regional","US",true,false],["code","US-NV","US-NV","regional","US",true,false],
+["code","US-NY","US-NY","regional","US",true,false],["code","US-OH","US-OH","regional","US",true,false],
+["code","US-OK","US-OK","regional","US",true,false],["code","US-OR","US-OR","regional","US",true,false],
+["code","US-PA","US-PA","regional","US",true,false],["code","US-RI","US-RI","regional","US",true,false],
+["code","US-SC","US-SC","regional","US",true,false],["code","US-SD","US-SD","regional","US",true,false],
+["code","US-TN","US-TN","regional","US",true,false],["code","US-TX","US-TX","regional","US",true,false],
+["code","US-UT","US-UT","regional","US",true,false],["code","US-VA","US-VA","regional","US",true,false],
+["code","US-VT","US-VT","regional","US",true,false],["code","US-WA","US-WA","regional","US",true,false],
+["code","US-WI","US-WI","regional","US",true,false],["code","US-WV","US-WV","regional","US",true,false],
+["code","US-WY","US-WY","regional","US",true,false],["code","UY","UY","national","UY",false,false],["code","UZ","UZ","national","UZ",false,false],
+["code","VA","","religious","",false,false],["code","VA","VA","national","VA",false,false],["code","VC","VC","national","VC",false,false],
+["code","VE","VE","national","VE",false,false],["code","VG","VG","national","VG",false,false],["code","VI","VI","national","VI",false,false],
+["code","VN","VN","national","VN",false,false],["code","VU","VU","national","VU",false,false],["code","WS","WS","national","WS",false,false],
+["code","XK","XK","national","XK",false,false],["code","YE","YE","national","YE",false,false],["code","ZA","ZA","national","ZA",false,false],
+["code","ZM","ZM","national","ZM",false,false],["code","ZW","ZW","national","ZW",false,false],["flag","Q1004161","NL-FR","","",false,false],
+["flag","Q101472","ID","","",false,false],["flag","Q101769","GA","","",false,false],["flag","Q102184","DJ","","",false,false],
+["flag","Q102198","SD","","",false,false],["flag","Q102392","GB-SCT","","",false,false],["flag","Q10255463","JP-32","","",false,false],
+["flag","Q10259860","JP-31","","",false,false],["flag","Q10259917","JP-30","","",false,false],["flag","Q10260857","JP-28","","",false,false],
+["flag","Q102939","HN","","",false,false],["flag","Q102944","CV","","",false,false],["flag","Q102953","GW","","",false,false],
+["flag","Q102960","NG","","",false,false],["flag","Q102967","CI","","",false,false],["flag","Q102977","MR","","",false,false],
+["flag","Q102987","HT","","",false,false],["flag","Q102993","SZ","","",false,false],["flag","Q103001","MW","","",false,false],
+["flag","Q103019","MG","","",false,false],["flag","Q103037","UG","","",false,false],["flag","Q103046","NE","","",false,false],
+["flag","Q103055","LI","","",false,false],["flag","Q103064","KP","","",false,false],["flag","Q103070","TG","","",false,false],
+["flag","Q103084","BI","","",false,false],["flag","Q10323532","JP-25","","",false,false],["flag","Q10327845","JP-23","","",false,false],
+["flag","Q10330482","JP-22","","",false,false],["flag","Q10331599","JP-16","","",false,false],["flag","Q10333600","JP-18","","",false,false],
+["flag","Q10337049","JP-19","","",false,false],["flag","Q10338599","JP-20","","",false,false],["flag","Q10339074","JP-15","","",false,false],
+["flag","Q10340050","JP-14","","",false,false],["flag","Q103414","GD","","",false,false],["flag","Q10341503","JP-12","","",false,false],
+["flag","Q103447","BS","","",false,false],["flag","Q10362198","JP-11","","",false,false],["flag","Q10364601","JP-10","","",false,false],
+["flag","Q10367791","JP-09","","",false,false],["flag","Q10371999","JP-08","","",false,false],["flag","Q10373575","JP-07","","",false,false],
+["flag","Q10374554","JP-06","","",false,false],["flag","Q10375300","JP-05","","",false,false],["flag","Q10375927","JP-04","","",false,false],
+["flag","Q104351","BB","","",false,false],["flag","Q104864896","FR-BFC","","",false,false],["flag","Q104969","LS","","",false,false],
+["flag","Q105643","TV","","",false,false],["flag","Q1064042","AU-NSW","","",false,false],["flag","Q1073663","ES-CL","","",false,false],
+["flag","Q1073859","Q1073859","","",false,false],["flag","Q1074327","AU-TAS","","",false,false],["flag","Q108111555","Q108111555","","",false,false],
+["flag","Q1084035","Q1084035","","",false,false],["flag","Q10867036","JP-24","","",false,false],["flag","Q1087030","ES-CB","","",false,false],
+["flag","Q10883252","JP-26","","",false,false],["flag","Q10885976","JP-41","","",false,false],["flag","Q10903291","JP-01","","",false,false],
+["flag","Q1091279","AU-WA","","",false,false],["flag","Q1091411","ES-NC","","",false,false],["flag","Q10933740","JP-44","","",false,false],
+["flag","Q10938356","JP-27","","",false,false],["flag","Q10942266","JP-29","","",false,false],["flag","Q10950393","JP-45","","",false,false],
+["flag","Q11044739","JP-35","","",false,false],["flag","Q110622521","BE-VAN","","",false,false],["flag","Q11071629","JP-36","","",false,false],
+["flag","Q111718036","Q111718036","","",false,false],["flag","Q1122078","CA-AB","","",false,false],["flag","Q1130142","Q1130142","","",false,false],
+["flag","Q114243922","Q114243922","","",false,false],["flag","Q114642869","Q114642869","","",false,false],
+["flag","Q114643306","Q114643306","","",false,false],["flag","Q11472270","JP-33","","",false,false],["flag","Q11493576","JP-38","","",false,false],
+["flag","Q11568240","JP-43","","",false,false],["flag","Q11592479","JP-40","","",false,false],["flag","Q11652663","JP-42","","",false,false],
+["flag","Q1165949","CA-ON","","",false,false],["flag","Q11667349","JP-37","","",false,false],["flag","Q11672428","JP-39","","",false,false],
+["flag","Q117758","KI","","",false,false],["flag","Q1193967","Q1193967","","",false,false],["flag","Q119605","US-NJ","","",false,false],
+["flag","Q12143656","FR-PAC","","",false,false],["flag","Q12143738","FR-CVL","","",false,false],["flag","Q121688","ES","","",false,false],
+["flag","Q12188","FR-BRE","","",false,false],["flag","Q122462","MX","","",false,false],["flag","Q122482","EU","","",false,false],
+["flag","Q122872146","Q122872146","","",false,false],["flag","Q122916192","FR-HDF","","",false,false],["flag","Q123102467","FR-OCC","","",false,false],
+["flag","Q124020","CH","","",false,false],["flag","Q124329","AO","","",false,false],["flag","Q126622","IR","","",false,false],
+["flag","Q127155","CZ","","",false,false],["flag","Q127179","BD","","",false,false],["flag","Q127296","KR","","",false,false],
+["flag","Q127974","UA","","",false,false],["flag","Q128347","PK","","",false,false],["flag","Q128480","IL","","",false,false],
+["flag","Q1285625","Q1285625","","",false,false],["flag","Q128812","PT","","",false,false],["flag","Q129132","GR","","",false,false],
+["flag","Q12989","BE-VLG","","",false,false],["flag","Q12990","BE","","",false,false],["flag","Q130442","BJ","","",false,false],
+["flag","Q130449","LV","","",false,false],["flag","Q130458","EG","","",false,false],["flag","Q130481","BH","","",false,false],
+["flag","Q130774","AR","","",false,false],["flag","Q130807","SI","","",false,false],["flag","Q130811","RO","","",false,false],
+["flag","Q131147","CN","","",false,false],["flag","Q131204","VN","","",false,false],["flag","Q131469","MT","","",false,false],
+["flag","Q131650","KZ","","",false,false],["flag","Q132633","BY","","",false,false],["flag","Q133015","HR","","",false,false],
+["flag","Q133022","LU","","",false,false],["flag","Q134247","AE","","",false,false],["flag","Q134252","BF","","",false,false],
+["flag","Q134521","BT","","",false,false],["flag","Q134627","PH","","",false,false],["flag","Q134874","BO","","",false,false],
+["flag","Q134885","TH","","",false,false],["flag","Q134933","SN","","",false,false],["flag","Q135014","GM","","",false,false],
+["flag","Q135034","AG","","",false,false],["flag","Q1402799","Q1402799","","",false,false],["flag","Q141137230","Q141137230","","",false,false],
+["flag","Q1414813","Q1414813","","",false,false],["flag","Q1418784","CA-NB","","",false,false],["flag","Q1426379","Q1426379","","",false,false],
+["flag","Q1426515","ES-MD","","",false,false],["flag","Q1426561","CA-NT","","",false,false],["flag","Q1426612","ES-RI","","",false,false],
+["flag","Q1426630","CA-NU","","",false,false],["flag","Q14515862","BE-VOV","","",false,false],["flag","Q1463762","Q1463762","","",false,false],
+["flag","Q148199","DE-TH","","",false,false],["flag","Q148807","ES-CT","","",false,false],["flag","Q154823","LK","","",false,false],
+["flag","Q156564","US-AK","","",false,false],["flag","Q158591","GG","","",false,false],["flag","Q159538","SO","","",false,false],
+["flag","Q159741","NP","","",false,false],["flag","Q159746","MC","","",false,false],["flag","Q159865","MA","","",false,false],
+["flag","Q159872","CM","","",false,false],["flag","Q15994084","PR","","",false,false],["flag","Q159986","ZW","","",false,false],
+["flag","Q160124","TJ","","",false,false],["flag","Q160242","BW","","",false,false],["flag","Q160250","ZA","","",false,false],
+["flag","Q160255","PE","","",false,false],["flag","Q160260","NZ","","",false,false],["flag","Q160425","CO","","",false,false],
+["flag","Q160676","GH","","",false,false],["flag","Q160861","SK","","",false,false],["flag","Q160872","CL","","",false,false],
+["flag","Q160877","SA","","",false,false],["flag","Q162033","BA","","",false,false],["flag","Q162068","ET","","",false,false],
+["flag","Q162699","YE","","",false,false],["flag","Q162781","IQ","","",false,false],["flag","Q162789","TN","","",false,false],
+["flag","Q162980","ME","","",false,false],["flag","Q162999","KH","","",false,false],["flag","Q163008","CU","","",false,false],
+["flag","Q163333","CG","","",false,false],["flag","Q163753","MM","","",false,false],["flag","Q163832","RS","","",false,false],
+["flag","Q164584","CD","","",false,false],["flag","Q165230","SU","","",false,false],["flag","Q165500","GN","","",false,false],
+["flag","Q165538","VE","","",false,false],["flag","Q165542","EC","","",false,false],["flag","Q165545","KW","","",false,false],
+["flag","Q165550","OM","","",false,false],["flag","Q165552","MN","","",false,false],["flag","Q165641","KG","","",false,false],
+["flag","Q165775","CF","","",false,false],["flag","Q165811","TD","","",false,false],["flag","Q165822","NA","","",false,false],
+["flag","Q165872","BN","","",false,false],["flag","Q165905","KE","","",false,false],["flag","Q16611","RU","","",false,false],
+["flag","Q167119","MK","","",false,false],["flag","Q167584","MD","","",false,false],["flag","Q168711","XK","","",false,false],
+["flag","Q168912","SL","","",false,false],["flag","Q168917","KM","","",false,false],["flag","Q168925","SM","","",false,false],
+["flag","Q168935","MY","","",false,false],["flag","Q168941","PA","","",false,false],["flag","Q169192","BZ","","",false,false],
+["flag","Q169441","MV","","",false,false],["flag","Q169903","ML","","",false,false],["flag","Q169907","ST","","",false,false],
+["flag","Q170064","JO","","",false,false],["flag","Q170289","CR","","",false,false],["flag","Q170465","PY","","",false,false],
+["flag","Q170543","RW","","",false,false],["flag","Q170554","GQ","","",false,false],["flag","Q170555","ER","","",false,false],
+["flag","Q170795","LR","","",false,false],["flag","Q170809","TZ","","",false,false],["flag","Q170814","ZM","","",false,false],
+["flag","Q171103","UY","","",false,false],["flag","Q171117","GB-ENG","","",false,false],["flag","Q171124","GY","","",false,false],
+["flag","Q172446","Q172446","","",false,false],["flag","Q172517","JM","","",false,false],["flag","Q172530","QA","","",false,false],
+["flag","Q172533","NI","","",false,false],["flag","Q173201","SC","","",false,false],["flag","Q173535","TW","","",false,false],
+["flag","Q173548","MU","","",false,false],["flag","Q173554","SV","","",false,false],["flag","Q1740429","Q1740429","","",false,false],
+["flag","Q174487","KY","","",false,false],["flag","Q17493086","Q17493086","","",false,false],["flag","Q178179","GT","","",false,false],
+["flag","Q1788743","Q1788743","","",false,false],["flag","Q179383","DM","","",false,false],["flag","Q180725","SR","","",false,false],
+["flag","Q18088291","BE-WNA","","",false,false],["flag","Q181120","KN","","",false,false],["flag","Q182514","FJ","","",false,false],
+["flag","Q182782","SS","","",false,false],["flag","Q184265","DO","","",false,false],["flag","Q184268","GL","","",false,false],
+["flag","Q184283","TT","","",false,false],["flag","Q184584","VC","","",false,false],["flag","Q184596","LC","","",false,false],
+["flag","Q185271","PG","","",false,false],["flag","Q185273","FK","","",false,false],["flag","Q185277","NR","","",false,false],
+["flag","Q185285","VU","","",false,false],["flag","Q1856088","Q1856088","","",false,false],["flag","Q185692","GB-WLS","","",false,false],
+["flag","Q186226","IM","","",false,false],["flag","Q186456","HK","","",false,false],["flag","Q188072","TO","","",false,false],
+["flag","Q1882040","Q1882040","","",false,false],["flag","Q1882506","NL-FL","","",false,false],["flag","Q188477","WS","","",false,false],
+["flag","Q188609","PW","","",false,false],["flag","Q188839","AW","","",false,false],["flag","Q189604","AI","","",false,false],
+["flag","Q189612","JE","","",false,false],["flag","Q18983","US-PA","","",false,false],["flag","Q18993","US-VA","","",false,false],
+["flag","Q19000","US-TX","","",false,false],["flag","Q190064","BM","","",false,false],["flag","Q19016","US-NY","","",false,false],
+["flag","Q190648","FM","","",false,false],["flag","Q191731","PS","","",false,false],["flag","Q193693","CK","","",false,false],
+["flag","Q19373","US-SC","","",false,false],["flag","Q19374","US-LA","","",false,false],["flag","Q19379","US-NC","","",false,false],
+["flag","Q19427","US-OR","","",false,false],["flag","Q1976984","BE-WLX","","",false,false],["flag","Q1987259","AQ","","",false,false],
+["flag","Q1988665","BE-WLG","","",false,false],["flag","Q20020313","Q20020313","","",false,false],["flag","Q200260","MH","","",false,false],
+["flag","Q202189","NU","","",false,false],["flag","Q202610","AX","","",false,false],["flag","Q2029729","Q2029729","","",false,false],
+["flag","Q204120","VG","","",false,false],["flag","Q204143","TC","","",false,false],["flag","Q204666","VI","","",false,false],
+["flag","Q2062018","CA-YT","","",false,false],["flag","Q207518","Q207518","","",false,false],["flag","Q20900820","JP-13","","",false,false],
+["flag","Q209219","FR-MQ","","",false,false],["flag","Q209963","AN","","",false,false],["flag","Q211579","SH","","",false,false],
+["flag","Q2132438","NL-UT","","",false,false],["flag","Q2133401","NL-LI","","",false,false],["flag","Q2195846","BE-VBR","","",false,false],
+["flag","Q219726","US-HI","","",false,false],["flag","Q221881","US-MA","","",false,false],["flag","Q224972","ES-CN","","",false,false],
+["flag","Q2250163","NL-NB","","",false,false],["flag","Q225360","BG","","",false,false],["flag","Q2263781","BE-WHT","","",false,false],
+["flag","Q2264438","FR-COR","","",false,false],["flag","Q2265085","NL-DR","","",false,false],["flag","Q2330297","NL-OV","","",false,false],
+["flag","Q235445","NF","","",false,false],["flag","Q235475","ES-PV","","",false,false],["flag","Q235829","GU","","",false,false],
+["flag","Q235846","PN","","",false,false],["flag","Q2366349","Q2366349","","",false,false],["flag","Q238759","MO","","",false,false],
+["flag","Q241083","US-WI","","",false,false],["flag","Q241781","Q241781","","",false,false],["flag","Q242502","AS","","",false,false],
+["flag","Q245213","GS","","",false,false],["flag","Q245269","MS","","",false,false],["flag","Q2465763","BE-WBR","","",false,false],
+["flag","Q2474848","BE-BRU","","",false,false],["flag","Q248102","US-NH","","",false,false],["flag","Q252995","AU-ACT","","",false,false],
+["flag","Q258262","US-OK","","",false,false],["flag","Q2584616","NL-ZE","","",false,false],["flag","Q2586101","NL-GR","","",false,false],
+["flag","Q2586114","NL-GE","","",false,false],["flag","Q2616924","NL-NH","","",false,false],["flag","Q2616930","NL-ZH","","",false,false],
+["flag","Q26491","GE","","",false,false],["flag","Q266618","CA-PE","","",false,false],["flag","Q270377","TK","","",false,false],
+["flag","Q2728883","Q2728883","","",false,false],["flag","Q2742210","Q2742210","","",false,false],["flag","Q284396","US-KS","","",false,false],
+["flag","Q285418","US-MI","","",false,false],["flag","Q2914899","Q2914899","","",false,false],["flag","Q2963124","BE-VWV","","",false,false],
+["flag","Q301628","US-MS","","",false,false],["flag","Q3039088","Q3039088","","",false,false],["flag","Q3039109","FR-NOR","","",false,false],
+["flag","Q30768","TL","","",false,false],["flag","Q328889","MP","","",false,false],["flag","Q329280","IO","","",false,false],
+["flag","Q33037","GI","","",false,false],["flag","Q330517","US-CA","","",false,false],["flag","Q33213","AM","","",false,false],
+["flag","Q336328","CX","","",false,false],["flag","Q34494","AU-VIC","","",false,false],["flag","Q34599","LY","","",false,false],
+["flag","Q36005","LB","","",false,false],["flag","Q369618","Q369618","","",false,false],["flag","Q369833","US-AR","","",false,false],
+["flag","Q383109","AU-QLD","","",false,false],["flag","Q392167","CA-QC","","",false,false],["flag","Q41327","TM","","",false,false],
+["flag","Q41673","IN","","",false,false],["flag","Q42436","PL","","",false,false],["flag","Q42537","US","","",false,false],
+["flag","Q42876","IT","","",false,false],["flag","Q43175","JP","","",false,false],["flag","Q43192","FR","","",false,false],
+["flag","Q435103","ES-IB","","",false,false],["flag","Q45136","SY","","",false,false],["flag","Q4575","FO","","",false,false],
+["flag","Q459788","Q459788","","",false,false],["flag","Q46008","LA","","",false,false],["flag","Q4633","CY","","",false,false],
+["flag","Q463964","GB-NIR","","",false,false],["flag","Q46585","NL","","",false,false],["flag","Q46835","AT","","",false,false],
+["flag","Q47013273","Q47013273","","",false,false],["flag","Q47891","FI","","",false,false],["flag","Q48160","DE","","",false,false],
+["flag","Q483659","SG","","",false,false],["flag","Q483774","UZ","","",false,false],["flag","Q48409","AL","","",false,false],
+["flag","Q484249","MZ","","",false,false],["flag","Q492524","US-WY","","",false,false],["flag","Q492541","US-IA","","",false,false],
+["flag","Q492546","US-CO","","",false,false],["flag","Q495469","DE-NI","","",false,false],["flag","Q497997","US-AL","","",false,false],
+["flag","Q499127","US-ME","","",false,false],["flag","Q512175","CA-MB","","",false,false],["flag","Q51401","Q51401","","",false,false],
+["flag","Q520966","US-RI","","",false,false],["flag","Q524824","US-VT","","",false,false],["flag","Q527953","BE-VLI","","",false,false],
+["flag","Q543471","ES-MC","","",false,false],["flag","Q5456649","FR-IDF","","",false,false],["flag","Q5456760","JP-03","","",false,false],
+["flag","Q5456858","Q5456858","","",false,false],["flag","Q5456894","Q5456894","","",false,false],["flag","Q5456895","Q5456895","","",false,false],
+["flag","Q5456897","Q5456897","","",false,false],["flag","Q5456898","Q5456898","","",false,false],["flag","Q5456899","Q5456899","","",false,false],
+["flag","Q558375","DE-BB","","",false,false],["flag","Q562077","DE-HB","","",false,false],["flag","Q567838","US-SD","","",false,false],
+["flag","Q583037","ES-AS","","",false,false],["flag","Q590821","US-KY","","",false,false],["flag","Q599323","AU-NT","","",false,false],
+["flag","Q601391","ES-CM","","",false,false],["flag","Q60149","DK","","",false,false],["flag","Q601976","CA-NS","","",false,false],
+["flag","Q604735","SX","","",false,false],["flag","Q605149","FR-YT","","",false,false],["flag","Q605195","US-TN","","",false,false],
+["flag","Q60845891","FR-ARA","","",false,false],["flag","Q617649","BE-WAL","","",false,false],["flag","Q632491","US-AZ","","",false,false],
+["flag","Q633087","US-MT","","",false,false],["flag","Q636719","CA-NL","","",false,false],["flag","Q637134","CA-BC","","",false,false],
+["flag","Q63991554","Q63991554","","",false,false],["flag","Q642998","US-NM","","",false,false],["flag","Q663111","DE-MV","","",false,false],
+["flag","Q66424359","FR-NAQ","","",false,false],["flag","Q673117","US-IN","","",false,false],["flag","Q676623","US-GA","","",false,false],
+["flag","Q687062","DE-ST","","",false,false],["flag","Q687222","DE-NW","","",false,false],["flag","Q693558","CA-SK","","",false,false],
+["flag","Q693701","DE-SN","","",false,false],["flag","Q693717","DE-SL","","",false,false],["flag","Q693758","DE-RP","","",false,false],
+["flag","Q698379","DE-SH","","",false,false],["flag","Q698762","DE-BW","","",false,false],["flag","Q707471","DE-BY","","",false,false],
+["flag","Q7218569","JP-17","","",false,false],["flag","Q730106","US-FL","","",false,false],["flag","Q731163","US-WA","","",false,false],
+["flag","Q734071","US-NE","","",false,false],["flag","Q736625","US-UT","","",false,false],["flag","Q736760","US-ID","","",false,false],
+["flag","Q74484535","Q74484535","","",false,false],["flag","Q752195","ES-ML","","",false,false],["flag","Q752557","US-MO","","",false,false],
+["flag","Q752559","US-OH","","",false,false],["flag","Q752562","US-NV","","",false,false],["flag","Q752566","US-DE","","",false,false],
+["flag","Q752569","US-MD","","",false,false],["flag","Q752573","US-CT","","",false,false],["flag","Q752837","US-IL","","",false,false],
+["flag","Q75374","SB","","",false,false],["flag","Q760401","ES-AN","","",false,false],["flag","Q763140","ES-EX","","",false,false],
+["flag","Q774799","ES-AR","","",false,false],["flag","Q7751423","JP-02","","",false,false],["flag","Q783490","Q783490","","",false,false],
+["flag","Q79198","VA","","",false,false],["flag","Q79874","AF","","",false,false],["flag","Q80110","CA","","",false,false],
+["flag","Q81286","SE","","",false,false],["flag","Q81471","EE","","",false,false],["flag","Q81477","LT","","",false,false],
+["flag","Q81526","AD","","",false,false],["flag","Q81676","AU","","",false,false],["flag","Q818665","TA","","",false,false],
+["flag","Q81952","TR","","",false,false],["flag","Q819691","DE-BE","","",false,false],["flag","Q81970","HU","","",false,false],
+["flag","Q82194","BR","","",false,false],["flag","Q82205","IE","","",false,false],["flag","Q82236","AZ","","",false,false],
+["flag","Q828147","US-MN","","",false,false],["flag","Q83149","NO","","",false,false],["flag","Q83278","GB","","",false,false],
+["flag","Q83392","DZ","","",false,false],["flag","Q837312","US-ND","","",false,false],["flag","Q843879","US-WV","","",false,false],
+["flag","Q876607","ES-CE","","",false,false],["flag","Q8944860","JP-21","","",false,false],["flag","Q8980059","JP-47","","",false,false],
+["flag","Q8980339","JP-46","","",false,false],["flag","Q906340","US-DC","","",false,false],["flag","Q912854","AU-SA","","",false,false],
+["flag","Q933011","ES-VC","","",false,false],["flag","Q93335","IS","","",false,false],["flag","Q938601","ES-GA","","",false,false],
+["flag","Q94652289","Q94652289","","",false,false],["flag","Q96633914","Q96633914","","",false,false],["flag","Q98055852","EU","","",false,false],
+["flag","Q98609686","Q98609686","","",false,false],["name","''s-gravenhage","Q17493086","municipal","NL",true,true],
+["name","aboriginal australians","Q1285625","indigenous","AU",true,false],["name","afghanistan","","national","AF",false,false],
+["name","afghanistan","","national","AF",false,true],["name","afro-american","","cultural","",false,true],
+["name","aichi prefecture","JP-23","regional","JP",true,false],["name","air force","Q2914899","military","GB",true,true],
+["name","air force","Q5456894","military","US",true,true],["name","akita prefecture","JP-05","regional","JP",true,false],
+["name","alabama","US-AL","regional","US",true,false],["name","alaska","US-AK","regional","US",true,false],
+["name","alba nuadh","CA-NS","regional","CA",true,true],["name","albania","AL","national","AL",false,false],
+["name","alberta","CA-AB","regional","CA",true,false],["name","algeria","DZ","national","DZ",false,false],
+["name","american samoa","AS","national","AS",false,false],["name","amsterdam","Q1426379","municipal","NL",true,false],
+["name","andalucía","ES-AN","regional","ES",true,false],["name","andalusia","ES-AN","regional","ES",true,true],
+["name","andorra","AD","national","AD",false,false],["name","angola","AO","national","AO",false,false],
+["name","anguilla","AI","national","AI",false,false],["name","antarctica","","regional","AQ",false,false],
+["name","antigua and barbuda","AG","national","AG",false,false],["name","antwerpen","BE-VAN","regional","BE",true,false],
+["name","aomori prefecture","JP-02","regional","JP",true,false],["name","arago","ES-AR","regional","ES",true,true],
+["name","aragón","ES-AR","regional","ES",true,false],["name","arbor day foundation","","organisation","US",true,true],
+["name","argentina","AR","national","AR",false,false],["name","arizona","US-AZ","regional","US",true,false],
+["name","arkansas","US-AR","regional","US",true,false],["name","armenia","AM","national","AM",false,false],
+["name","army","Q5456898","military","US",true,true],["name","aruba","AW","national","AW",false,false],
+["name","asean","Q783490","governmental","",false,false],["name","assyrian","","indigenous","",false,false],
+["name","assyrian nation","","indigenous","",false,false],["name","asturias","ES-AS","regional","ES",true,true],
+["name","asturies","ES-AS","regional","ES",true,true],["name","australia","AU","national","AU",false,false],
+["name","australian aboriginal","Q1285625","indigenous","AU",true,false],["name","australian capital territory","AU-ACT","regional","AU",true,false],
+["name","austria","AT","national","AT",false,false],["name","auvergne-rhône-alpes","FR-ARA","regional","FR",true,false],
+["name","azerbaijan","AZ","national","AZ",false,false],["name","baden","","regional","DE",true,false],
+["name","baden-württemberg","DE-BW","regional","DE",true,false],["name","bahamas","BS","national","BS",false,false],
+["name","bahrain","BH","national","BH",false,false],["name","bailiwick of guernsey","GG","national","GG",false,false],
+["name","bailiwick of jersey","JE","national","JE",false,false],["name","baleares","ES-IB","regional","ES",true,true],
+["name","balearic islands","ES-IB","regional","ES",true,true],["name","balears","ES-IB","regional","ES",true,true],
+["name","bangladesh","BD","national","BD",false,false],["name","bangsamoro","Q74484535","regional","PH",true,false],
+["name","barbados","BB","national","BB",false,false],["name","basque country","ES-PV","regional","ES",true,true],
+["name","bayern","DE-BY","regional","DE",true,false],["name","belarus","BY","national","BY",false,false],
+["name","belgium","BE","national","BE",false,false],["name","belize","BZ","national","BZ",false,false],
+["name","bendera ya taifa","","cultural","",false,true],["name","benin","BJ","national","BJ",false,false],
+["name","berlin","DE-BE","regional","DE",true,false],["name","bermuda","BM","national","BM",false,false],
+["name","bhutan","BT","national","BT",false,false],["name","black liberation","","cultural","",false,true],
+["name","bolivia","BO","national","BO",false,false],["name","bosnia and herzegovina","BA","national","BA",false,false],
+["name","botswana","BW","national","BW",false,false],["name","bourgogne-franche-comté","FR-BFC","regional","FR",true,false],
+["name","brabant wallon","BE-WBR","regional","BE",true,false],["name","brandenburg","DE-BB","regional","DE",true,false],
+["name","brazil","BR","national","BR",false,false],["name","bremen","DE-HB","regional","DE",true,false],
+["name","bretagne","FR-BRE","regional","FR",true,false],["name","british columbia","CA-BC","regional","CA",true,false],
+["name","british indian ocean territory","IO","national","IO",false,false],["name","british virgin islands","VG","national","VG",false,false],
+["name","brunei","BN","national","BN",false,false],["name","brussels-capital region","BE-BRU","regional","BE",true,false],
+["name","buddhism","Q1130142","religious","",false,false],["name","buddhist","Q1130142","religious","",false,false],
+["name","bulgaria","BG","national","BG",false,false],["name","burkina faso","BF","national","BF",false,false],
+["name","burundi","BI","national","BI",false,false],["name","california","US-CA","regional","US",true,false],
+["name","cambodia","KH","national","KH",false,false],["name","cameroon","CM","national","CM",false,false],
+["name","canada","CA","national","CA",false,false],["name","canarias","ES-CN","regional","ES",true,true],
+["name","canary islands","ES-CN","regional","ES",true,true],["name","cantabria","ES-CB","regional","ES",true,false],
+["name","cape verde","CV","national","CV",false,false],["name","castile and leon","ES-CL","regional","ES",true,true],
+["name","castile-la mancha","ES-CM","regional","ES",true,true],["name","castilla y león","ES-CL","regional","ES",true,false],
+["name","castilla-la mancha","ES-CM","regional","ES",true,false],["name","catalonha","ES-CT","regional","ES",true,true],
+["name","catalonia","ES-CT","regional","ES",true,true],["name","catalunya","ES-CT","regional","ES",true,false],
+["name","cataluña","ES-CT","regional","ES",true,true],["name","cayman islands","KY","national","KY",false,false],
+["name","cccp","","national","SU",false,true],["name","central african republic","CF","national","CF",false,false],
+["name","centre-val de loire","FR-CVL","regional","FR",true,false],["name","ceuta","ES-CE","regional","ES",true,false],
+["name","chad","TD","national","TD",false,false],["name","chartered community of navarre","ES-NC","regional","ES",true,true],
+["name","cherokee nation","Q5456858","indigenous","US",true,false],["name","chiba prefecture","JP-12","regional","JP",true,false],
+["name","chicago","Q1402799","municipal","US",true,false],["name","chicasaw","Q114643306","indigenous","US",true,true],
+["name","chickasaw nation","Q114643306","indigenous","US",true,false],["name","chile","CL","national","CL",false,false],
+["name","china","CN","national","CN",false,false],["name","choctaw","Q114642869","indigenous","US",true,true],
+["name","choctaw nation","Q114642869","indigenous","US",true,true],["name","choctaw nation of oklahoma","Q114642869","indigenous","US",true,false],
+["name","christian","","religious","",false,true],["name","christianity","","religious","",false,false],
+["name","christmas island","CX","national","CX",false,false],["name","city of new york","Q1414813","municipal","US",true,true],
+["name","coast guard","Q5456895","military","US",true,true],["name","cocos (keeling) islands","","national","CC",false,false],
+["name","colombia","CO","national","CO",false,false],["name","colombie-britannique","CA-BC","regional","CA",true,true],
+["name","colorado","US-CO","regional","US",true,false],["name","community of madrid","ES-MD","regional","ES",true,true],
+["name","comoros","KM","national","KM",false,false],["name","comunidad de madrid","ES-MD","regional","ES",true,false],
+["name","comunidad foral de navarra","ES-NC","regional","ES",true,true],["name","comunidad valenciana","ES-VC","regional","ES",true,true],
+["name","comunitat valenciana","ES-VC","regional","ES",true,false],["name","confederate","","military","US",true,true],
+["name","confederate states of america","","military","US",true,false],["name","connecticut","US-CT","regional","US",true,false],
+["name","cook islands","CK","national","CK",false,false],["name","coq wallon","BE-WAL","regional","BE",true,false],
+["name","corse","FR-COR","regional","FR",true,false],["name","costa rica","CR","national","CR",false,false],
+["name","creek","","indigenous","US",true,true],["name","creek nation","","indigenous","US",true,true],
+["name","croatia","HR","national","HR",false,false],["name","cuba","CU","national","CU",false,false],
+["name","cyprus","CY","national","CY",false,false],["name","czech republic","CZ","national","CZ",false,false],
+["name","czechia","CZ","national","CZ",false,false],["name","côte d''ivoire","CI","national","CI",false,false],
+["name","delaware","US-DE","regional","US",true,false],["name","democratic republic of the congo","CD","national","CD",false,false],
+["name","denmark","DK","national","DK",false,false],["name","djibouti","DJ","national","DJ",false,false],
+["name","dominica","DM","national","DM",false,false],["name","dominican republic","DO","national","DO",false,false],
+["name","drenthe","NL-DR","regional","NL",true,false],["name","east timor","TL","national","TL",false,false],
+["name","ecuador","EC","national","EC",false,false],["name","egypt","EG","national","EG",false,false],
+["name","ehime prefecture","JP-38","regional","JP",true,false],["name","eindhoven","Q2728883","municipal","NL",true,false],
+["name","el salvador","SV","national","SV",false,false],["name","england","GB-ENG","national","GB",false,false],
+["name","equatorial guinea","GQ","national","GQ",false,false],["name","eritrea","ER","national","ER",false,false],
+["name","esperanto","Q2742210","cultural","",false,false],["name","estonia","EE","national","EE",false,false],
+["name","estremadura","ES-EX","regional","ES",true,true],["name","eswatini","SZ","national","SZ",false,false],
+["name","ethiopia","ET","national","ET",false,false],["name","europe","EU","cultural","",true,false],
+["name","european union","EU","governmental","EU",false,false],["name","euskadi","ES-PV","regional","ES",true,false],
+["name","euskalherria","ES-PV","regional","ES",true,true],["name","extremadura","ES-EX","regional","ES",true,false],
+["name","falkland islands","FK","national","FK",false,false],["name","faroe islands","FO","national","FO",false,false],
+["name","federated states of micronesia","FM","national","FM",false,false],["name","fiji","FJ","national","FJ",false,false],
+["name","finland","FI","national","FI",false,false],["name","flemish region","BE-VLG","regional","BE",true,false],
+["name","fleurdelisé","CA-QC","regional","CA",true,true],["name","flevoland","NL-FL","regional","NL",true,false],
+["name","florida","US-FL","regional","US",true,false],["name","france","FR","national","FR",false,false],
+["name","friesland","NL-FR","regional","NL",true,false],["name","fukui prefecture","JP-18","regional","JP",true,false],
+["name","fukuoka prefecture","JP-40","regional","JP",true,false],["name","fukushima prefecture","JP-07","regional","JP",true,false],
+["name","gabon","GA","national","GA",false,false],["name","galicia","ES-GA","regional","ES",true,false],
+["name","galiza","ES-GA","regional","ES",true,true],["name","gambia","GM","national","GM",false,false],["name","gay","","cultural","",false,true],
+["name","gay pride","","cultural","",false,true],["name","gelderland","NL-GE","regional","NL",true,false],
+["name","georgia","GE","national","GE",false,false],["name","georgia","US-GA","regional","US",true,false],
+["name","germany","DE","national","DE",false,false],["name","ghana","GH","national","GH",false,false],
+["name","gibraltar","GI","national","GI",false,false],["name","gifu prefecture","JP-21","regional","JP",true,false],
+["name","grand est","","regional","FR",true,false],["name","great britain","GB","national","GB",false,true],
+["name","greece","GR","national","GR",false,false],["name","green flag award","","organisation","",false,false],
+["name","greenland","GL","national","GL",false,false],["name","grenada","GD","national","GD",false,false],
+["name","groningen","NL-GR","regional","NL",true,false],["name","guadeloupe","","regional","FR",true,false],
+["name","guam","GU","national","GU",false,false],["name","guatemala","GT","national","GT",false,false],
+["name","guernsey","GG","national","GG",false,false],["name","guinea","GN","national","GN",false,false],
+["name","guinea-bissau","GW","national","GW",false,false],["name","gunma prefecture","JP-10","regional","JP",true,false],
+["name","guyana","GY","national","GY",false,false],["name","guyane","","regional","FR",true,false],
+["name","hague","Q17493086","municipal","NL",true,false],["name","hainaut","BE-WHT","regional","BE",true,false],
+["name","haiti","HT","national","HT",false,false],["name","hampton by hilton","","advertising","",false,false],
+["name","hauts-de-france","FR-HDF","regional","FR",true,false],["name","hawaii","US-HI","regional","US",true,false],
+["name","hilton","","advertising","",false,false],["name","hilton garden inn","","advertising","",false,false],
+["name","hiroshima prefecture","","regional","JP",true,false],["name","hokkaido","JP-01","regional","JP",true,false],
+["name","holy see","","religious","",false,false],["name","holy see","VA","national","VA",false,true],
+["name","homewood suites","","advertising","",false,false],["name","honduras","HN","national","HN",false,false],
+["name","hong kong","HK","national","HK",false,false],["name","hungary","HU","national","HU",false,false],
+["name","hyogo prefecture","JP-28","regional","JP",true,false],["name","iaff","","organisation","CA US",true,true],
+["name","ibaraki prefecture","JP-08","regional","JP",true,false],["name","iceland","IS","national","IS",false,false],
+["name","idaho","US-ID","regional","US",true,false],["name","ikurrin","ES-PV","regional","ES",true,true],
+["name","ikurrina","ES-PV","regional","ES",true,false],["name","illes balears","ES-IB","regional","ES",true,false],
+["name","illinois","US-IL","regional","US",true,false],["name","india","IN","national","IN",false,false],
+["name","indiana","US-IN","regional","US",true,false],["name","indonesia","ID","national","ID",false,false],
+["name","international african","","cultural","",false,true],
+["name","international association of fire fighters","","organisation","CA US",true,false],
+["name","international red cross","","organisation","",false,true],
+["name","international red cross and red crescent movement","","organisation","",false,false],["name","iowa","US-IA","regional","US",true,false],
+["name","iran","IR","national","IR",false,false],["name","iraq","IQ","national","IQ",false,false],["name","ireland","IE","national","IE",false,false],
+["name","ishikawa prefecture","JP-17","regional","JP",true,false],["name","islamic republic of afghanistan","","national","AF",false,false],
+["name","islas baleares","ES-IB","regional","ES",true,true],["name","islas canarias","ES-CN","regional","ES",true,false],
+["name","isle of man","IM","national","IM",false,false],["name","israel","IL","national","IL",false,false],
+["name","italy","IT","national","IT",false,false],["name","ivory coast","CI","national","CI",false,false],
+["name","iwate prefecture","JP-03","regional","JP",true,false],["name","jamaica","JM","national","JM",false,false],
+["name","japan","JP","national","JP",false,false],["name","jersey","JE","national","JE",false,false],
+["name","jordan","JO","national","JO",false,false],["name","kagawa prefecture","JP-37","regional","JP",true,false],
+["name","kagoshima prefecture","JP-46","regional","JP",true,false],["name","kanagawa prefecture","JP-14","regional","JP",true,false],
+["name","kansas","US-KS","regional","US",true,false],["name","kazakhstan","KZ","national","KZ",false,false],
+["name","kentucky","US-KY","regional","US",true,false],["name","kenya","KE","national","KE",false,false],
+["name","kiribati","KI","national","KI",false,false],["name","kochi prefecture","JP-39","regional","JP",true,false],
+["name","kosovo","XK","national","XK",false,false],["name","kumamoto prefecture","JP-43","regional","JP",true,false],
+["name","kuwait","KW","national","KW",false,false],["name","kyoto prefecture","JP-26","regional","JP",true,false],
+["name","kyrgyzstan","KG","national","KG",false,false],["name","la rioja","ES-RI","regional","ES",true,false],
+["name","la réunion","","regional","FR",true,false],["name","labrador","CA-NL","regional","CA",true,true],
+["name","laos","LA","national","LA",false,false],["name","latvia","LV","national","LV",false,false],
+["name","lebanon","LB","national","LB",false,false],["name","lesotho","LS","national","LS",false,false],["name","lgbt","","cultural","",false,true],
+["name","lgbt","Q47013273","cultural","",false,true],["name","lgbt pride","","cultural","",false,false],
+["name","lgbt+ rights","","cultural","",false,false],["name","lgbtq","","cultural","",false,true],
+["name","lgbtq","Q47013273","cultural","",false,true],["name","liberia","LR","national","LR",false,false],
+["name","libya","LY","national","LY",false,false],["name","liechtenstein","LI","national","LI",false,false],
+["name","liege","BE-WLG","regional","BE",true,false],["name","lifeboat","","organisation","GB",true,true],
+["name","limburg","BE-VLI","regional","BE",true,false],["name","limburg","NL-LI","regional","NL",true,false],
+["name","lithuania","LT","national","LT",false,false],["name","lone star","US-TX","regional","US",true,true],
+["name","louisiana","US-LA","regional","US",true,false],["name","luxembourg","BE-WLX","regional","BE",true,false],
+["name","luxembourg","LU","national","LU",false,false],["name","macau","MO","national","MO",false,false],
+["name","madagascar","MG","national","MG",false,false],["name","madeira","Q241781","national","",false,false],
+["name","madrid","ES-MD","regional","ES",true,true],["name","maine","US-ME","regional","US",true,false],
+["name","malawi","MW","national","MW",false,false],["name","malaysia","MY","national","MY",false,false],
+["name","maldives","MV","national","MV",false,false],["name","mali","ML","national","ML",false,false],
+["name","malta","MT","national","MT",false,false],["name","manitoba","CA-MB","regional","CA",true,false],
+["name","marcus garvey","","cultural","",false,true],["name","marine corps","Q5456897","military","US",true,true],
+["name","marines","Q5456897","military","US",true,true],["name","marshall islands","MH","national","MH",false,false],
+["name","martinique","FR-MQ","regional","FR",true,false],["name","mary","","religious","",false,false],
+["name","maryland","US-MD","regional","US",true,false],["name","massachusetts","US-MA","regional","US",true,false],
+["name","mauritania","MR","national","MR",false,false],["name","mauritius","MU","national","MU",false,false],
+["name","mayotte","","regional","FR",true,false],["name","mcdonald''s","","advertising","",false,false],
+["name","mecklenburg-vorpommern","DE-MV","regional","DE",true,false],["name","melilla","ES-ML","regional","ES",true,false],
+["name","merchant marine","","military","US",true,true],["name","merchant marines","","military","US",true,true],
+["name","mexico","MX","national","MX",false,false],["name","mia","Q1463762","organisation","",false,true],
+["name","michigan","US-MI","regional","US",true,false],["name","mie prefecture","JP-24","regional","JP",true,false],
+["name","minnesota","US-MN","regional","US",true,false],["name","missing in action","Q1463762","organisation","",false,true],
+["name","mississippi","US-MS","regional","US",true,false],["name","missouri","US-MO","regional","US",true,false],
+["name","miyagi prefecture","JP-04","regional","JP",true,false],["name","miyazaki prefecture","JP-45","regional","JP",true,false],
+["name","mlilt","ES-ML","regional","ES",true,true],["name","moldova","MD","national","MD",false,false],
+["name","monaco","MC","national","MC",false,false],["name","mongolia","MN","national","MN",false,false],
+["name","montana","US-MT","regional","US",true,false],["name","montenegro","ME","national","ME",false,false],
+["name","montserrat","MS","national","MS",false,false],["name","morocco","MA","national","MA",false,false],
+["name","mozambique","MZ","national","MZ",false,false],["name","murcia","ES-MC","regional","ES",true,true],
+["name","murcia region","ES-MC","regional","ES",true,true],["name","muscogee","","indigenous","US",true,true],
+["name","muscogee nation","","indigenous","US",true,false],["name","myanmar","MM","national","MM",false,false],
+["name","nafarroa","ES-NC","regional","ES",true,true],["name","nafarroako foru komunitatea","ES-NC","regional","ES",true,true],
+["name","nagano prefecture","JP-20","regional","JP",true,false],["name","nagasaki prefecture","JP-42","regional","JP",true,false],
+["name","namibia","NA","national","NA",false,false],["name","namur","BE-WNA","regional","BE",true,false],
+["name","nara prefecture","JP-29","regional","JP",true,false],["name","national league of pow/mia families","Q1463762","organisation","",false,false],
+["name","nato","Q459788","military","",false,true],["name","nauru","NR","national","NR",false,false],
+["name","navajo","Q20020313","national","",false,true],["name","navajo nation","Q20020313","national","",false,false],
+["name","navarra","ES-NC","regional","ES",true,true],["name","navarra - nafarroa","ES-NC","regional","ES",true,false],
+["name","navarre","ES-NC","regional","ES",true,true],["name","navy","","military","US",true,true],
+["name","nebraska","US-NE","regional","US",true,false],["name","nepal","NP","national","NP",false,false],
+["name","netherlands","NL","national","NL",false,false],["name","netherlands antilles","","national","AN",false,false],
+["name","nevada","US-NV","regional","US",true,false],["name","new brunswick","CA-NB","regional","CA",true,false],
+["name","new hampshire","US-NH","regional","US",true,false],["name","new jersey","US-NJ","regional","US",true,false],
+["name","new mexico","US-NM","regional","US",true,false],["name","new south wales","AU-NSW","regional","AU",true,false],
+["name","new york","US-NY","regional","US",true,false],["name","new york city","Q1414813","municipal","US",true,false],
+["name","new zealand","NZ","national","NZ",false,false],["name","newfoundland","CA-NL","regional","CA",true,true],
+["name","newfoundland and labrador","CA-NL","regional","CA",true,false],["name","nicaragua","NI","national","NI",false,false],
+["name","niedersachsen","DE-NI","regional","DE",true,false],["name","niger","NE","national","NE",false,false],
+["name","nigeria","NG","national","NG",false,false],["name","niigata prefecture","JP-15","regional","JP",true,false],
+["name","niue","NU","national","NU",false,false],["name","noord-brabant","NL-NB","regional","NL",true,false],
+["name","noord-holland","NL-NH","regional","NL",true,false],["name","nord-ouest","CA-NT","regional","CA",true,true],
+["name","nordrhein-westfalen","DE-NW","regional","DE",true,false],["name","norfolk island","NF","national","NF",false,false],
+["name","normandie","FR-NOR","regional","FR",true,false],["name","north atlantic treaty organization","Q459788","military","",false,false],
+["name","north brabant","NL-NB","regional","NL",true,true],["name","north carolina","US-NC","regional","US",true,false],
+["name","north dakota","US-ND","regional","US",true,false],["name","north holland","NL-NH","regional","NL",true,true],
+["name","north korea","KP","national","KP",false,false],["name","north macedonia","MK","national","MK",false,false],
+["name","northern cyprus","Q207518","national","",false,false],["name","northern ireland","","national","GB",false,false],
+["name","northern mariana islands","MP","national","MP",false,false],["name","northern territory","AU-NT","regional","AU",true,false],
+["name","northwest territories","CA-NT","regional","CA",true,false],["name","norway","NO","national","NO",false,false],
+["name","nouveau-brunswick","CA-NB","regional","CA",true,true],["name","nouvelle-aquitaine","FR-NAQ","regional","FR",true,false],
+["name","nouvelle-écosse","CA-NS","regional","CA",true,true],["name","nova scotia","CA-NS","regional","CA",true,false],
+["name","nunavut","CA-NU","regional","CA",true,false],["name","occitanie","FR-OCC","regional","FR",true,false],
+["name","ohio","US-OH","regional","US",true,false],["name","oita prefecture","JP-44","regional","JP",true,false],
+["name","okayama prefecture","JP-33","regional","JP",true,false],["name","okinawa prefecture","JP-47","regional","JP",true,false],
+["name","oklahoma","US-OK","regional","US",true,false],["name","oman","OM","national","OM",false,false],
+["name","ontario","CA-ON","regional","CA",true,false],["name","oost-vlaanderen","BE-VOV","regional","BE",true,false],
+["name","oregon","US-OR","regional","US",true,false],["name","osaka prefecture","JP-27","regional","JP",true,false],
+["name","overijssel","NL-OV","regional","NL",true,false],["name","pakistan","PK","national","PK",false,false],
+["name","palau","PW","national","PW",false,false],["name","palestine","PS","national","PS",false,false],
+["name","pan-african","","cultural","",false,false],["name","pan-africanism","","cultural","",false,false],
+["name","panama","PA","national","PA",false,false],["name","papua new guinea","PG","national","PG",false,false],
+["name","paraguay","PY","national","PY",false,false],["name","pawnee","","indigenous","US",true,true],
+["name","pawnee nation","","indigenous","US",true,true],["name","pawnee nation of oklahoma","","indigenous","US",true,false],
+["name","pays de la loire","FR-PDL","regional","FR",true,false],["name","país vasco","ES-PV","regional","ES",true,true],
+["name","pennsylvania","US-PA","regional","US",true,false],["name","people''s republic of china","CN","national","CN",false,false],
+["name","peru","PE","national","PE",false,false],["name","philippines","PH","national","PH",false,false],
+["name","pitcairn islands","PN","national","PN",false,false],["name","poland","PL","national","PL",false,false],
+["name","portugal","PT","national","PT",false,false],["name","pow","Q1463762","organisation","",false,true],
+["name","pow/mia","Q1463762","organisation","",false,false],["name","pride","","cultural","",false,true],
+["name","pride","Q47013273","cultural","",false,true],["name","prince edward island","CA-PE","regional","CA",true,false],
+["name","principado de asturias","ES-AS","regional","ES",true,false],["name","principáu d''asturies","ES-AS","regional","ES",true,true],
+["name","prisoner of war","Q1463762","organisation","",false,true],["name","prisoners of war","Q1463762","organisation","",false,true],
+["name","progress pride","","cultural","",false,false],["name","provence-alpes-côte d''azur","FR-PAC","regional","FR",true,false],
+["name","puerto rico","PR","national","PR",false,false],["name","qatar","QA","national","QA",false,false],
+["name","queensland","AU-QLD","regional","AU",true,false],["name","québec","CA-QC","regional","CA",true,false],
+["name","raf","Q2914899","military","GB",true,true],["name","rainbow","","cultural","",false,true],["name","rbg","","cultural","",false,true],
+["name","red black green","","cultural","",false,true],["name","red cross","","organisation","",false,false],
+["name","región de murcia","ES-MC","regional","ES",true,false],["name","republic of cyprus","CY","national","CY",false,false],
+["name","republic of ireland","IE","national","IE",false,false],["name","republic of the congo","CG","national","CG",false,false],
+["name","rheinland-pfalz","DE-RP","regional","DE",true,false],["name","rhode island","US-RI","regional","US",true,false],
+["name","rnli","","organisation","GB",true,true],["name","roblanvera","ES-RI","regional","ES",true,true],
+["name","romania","RO","national","RO",false,false],["name","rotterdam","Q1856088","municipal","NL",true,false],
+["name","royal air force","Q2914899","military","GB",true,false],["name","royal air force ensign","Q2914899","military","GB",true,false],
+["name","royal national lifeboat institution","","organisation","GB",true,false],["name","russia","RU","national","RU",false,false],
+["name","rwanda","RW","national","RW",false,false],["name","saarland","DE-SL","regional","DE",true,false],
+["name","sachsen","DE-SN","regional","DE",true,false],["name","sachsen-anhalt","DE-ST","regional","DE",true,false],
+["name","saga prefecture","JP-41","regional","JP",true,false],["name","saguenay–lac-saint-jean","Q3039088","regional","CA",true,false],
+["name","saint helena, ascension and tristan da cunha","","national","SH",false,false],
+["name","saint kitts and nevis","KN","national","KN",false,false],["name","saint lucia","LC","national","LC",false,false],
+["name","saint vincent and the grenadines","VC","national","VC",false,false],["name","saitama prefecture","JP-11","regional","JP",true,false],
+["name","samoa","WS","national","WS",false,false],["name","san marino","SM","national","SM",false,false],
+["name","san vicente","ES-CE","regional","ES",true,true],["name","saskatchewan","CA-SK","regional","CA",true,false],
+["name","saudi arabia","SA","national","SA",false,false],["name","schleswig-holstein","DE-SH","regional","DE",true,false],
+["name","scotland","GB-SCT","national","GB",false,false],["name","sebta","ES-CE","regional","ES",true,true],
+["name","seminole nation of oklahoma","","indigenous","US",true,false],["name","seminole tribe of florida","","indigenous","US",true,false],
+["name","senegal","SN","national","SN",false,false],["name","senhera","ES-CT","regional","ES",true,true],
+["name","senyera","ES-AR","regional","ES",true,true],["name","senyera","ES-CT","regional","ES",true,true],
+["name","senyera","ES-IB","regional","ES",true,true],["name","senyera","ES-VC","regional","ES",true,true],
+["name","senyera coronada","ES-VC","regional","ES",true,true],["name","serbia","RS","national","RS",false,false],
+["name","seychelles","SC","national","SC",false,false],["name","señera","ES-AR","regional","ES",true,true],
+["name","señera","ES-CT","regional","ES",true,true],["name","señera","ES-IB","regional","ES",true,true],
+["name","señera","ES-VC","regional","ES",true,true],["name","señera coronada","ES-VC","regional","ES",true,true],
+["name","shetland islands","Q369618","national","",false,false],["name","shiga prefecture","JP-25","regional","JP",true,false],
+["name","shimane prefecture","JP-32","regional","JP",true,false],["name","shizuoka prefecture","JP-22","regional","JP",true,false],
+["name","siam","TH","national","TH",false,true],["name","sierra leone","SL","national","SL",false,false],
+["name","singapore","SG","national","SG",false,false],["name","sint maarten","SX","national","SX",false,false],
+["name","slovakia","SK","national","SK",false,false],["name","slovenia","SI","national","SI",false,false],
+["name","solomon islands","SB","national","SB",false,false],["name","somalia","SO","national","SO",false,false],
+["name","south africa","ZA","national","ZA",false,false],["name","south australia","AU-SA","regional","AU",true,false],
+["name","south carolina","US-SC","regional","US",true,false],["name","south dakota","US-SD","regional","US",true,false],
+["name","south georgia and south sandwich islands","GS","national","GS",false,false],
+["name","south georgia and the south sandwich islands","GS","national","GS",false,false],["name","south holland","NL-ZH","regional","NL",true,true],
+["name","south korea","KR","national","KR",false,false],["name","south sea islanders","Q111718036","cultural","",false,false],
+["name","south sudan","SS","national","SS",false,false],["name","south vietnam","","national","VN",false,false],
+["name","soviet union","","national","SU",false,false],["name","soviets","","national","SU",false,true],
+["name","space force","Q94652289","military","US",true,true],["name","spain","ES","national","ES",false,false],
+["name","sri lanka","LK","national","LK",false,false],["name","st. kitts and nevis","KN","national","KN",false,false],
+["name","st. lucia","LC","national","LC",false,false],["name","st. vincent and the grenadines","VC","national","VC",false,false],
+["name","stars and stripes","US","national","US",false,true],["name","state of palestine","PS","national","PS",false,false],
+["name","sudan","SD","national","SD",false,false],["name","suriname","SR","national","SR",false,false],
+["name","sweden","SE","national","SE",false,false],["name","switzerland","CH","national","CH",false,false],
+["name","syria","SY","national","SY",false,false],["name","são tomé and principe","ST","national","ST",false,false],
+["name","são tomé and príncipe","ST","national","ST",false,false],["name","taiwan","TW","national","TW",false,false],
+["name","tajikistan","TJ","national","TJ",false,false],["name","tanzania","TZ","national","TZ",false,false],
+["name","tasmania","AU-TAS","regional","AU",true,false],["name","tennessee","US-TN","regional","US",true,false],
+["name","terre-neuve-et-labrador","CA-NL","regional","CA",true,true],["name","territoires du nord-ouest","CA-NT","regional","CA",true,true],
+["name","texas","US-TX","regional","US",true,false],["name","thailand","TH","national","TH",false,false],
+["name","thüringen","DE-TH","regional","DE",true,false],["name","tino rangatiratanga","","indigenous","NZ",true,false],
+["name","tochigi prefecture","JP-09","regional","JP",true,false],["name","togo","TG","national","TG",false,false],
+["name","tokelau","TK","national","TK",false,false],["name","tokushima prefecture","JP-36","regional","JP",true,false],
+["name","tokyo metropolis","JP-13","regional","JP",true,false],["name","tonga","TO","national","TO",false,false],
+["name","torres strait islander","","indigenous","AU",true,false],["name","torres strait islanders","","indigenous","AU",true,false],
+["name","tottori prefecture","JP-31","regional","JP",true,false],["name","toyama prefecture","JP-16","regional","JP",true,false],
+["name","trans","","cultural","",false,true],["name","trans","Q47013273","cultural","",false,true],
+["name","trans pride","Q47013273","cultural","",false,true],["name","transgender","","cultural","",false,true],
+["name","transgender","Q47013273","cultural","",false,false],["name","transgender pride","Q47013273","cultural","",false,false],
+["name","tree city usa","","organisation","US",true,false],["name","trinidad and tobago","TT","national","TT",false,false],
+["name","tristan da cunha","","national","TA",false,false],["name","trnc","Q207518","national","",false,true],
+["name","tunisia","TN","national","TN",false,false],["name","turkey","TR","national","TR",false,false],
+["name","turkish republic of northern cyprus","Q207518","national","",false,false],["name","turkmenistan","TM","national","TM",false,false],
+["name","turks and caicos islands","TC","national","TC",false,false],["name","tuvalu","TV","national","TV",false,false],
+["name","uganda","UG","national","UG",false,false],["name","uk","GB","national","GB",false,true],["name","ukraine","UA","national","UA",false,false],
+["name","unia","","cultural","",false,true],["name","union","GB","national","GB",false,true],["name","union jack","GB","national","GB",false,false],
+["name","union of soviet socialist republics","","national","SU",false,true],["name","united arab emirates","AE","national","AE",false,false],
+["name","united kingdom","GB","national","GB",false,false],["name","united nations","Q172446","governmental","",false,false],
+["name","united states","US","national","US",false,false],["name","united states air force","Q5456894","military","US",true,false],
+["name","united states army","Q5456898","military","US",true,false],["name","united states coast guard","Q5456895","military","US",true,false],
+["name","united states marine corps","Q5456897","military","US",true,false],["name","united states merchant marine","","military","US",true,false],
+["name","united states merchant marines","","military","US",true,true],["name","united states navy","","military","US",true,false],
+["name","united states of america","US","national","US",false,true],["name","united states space force","Q94652289","military","US",true,false],
+["name","united states virgin islands","VI","national","VI",false,false],["name","united tribes of new zealand","","indigenous","NZ",true,false],
+["name","universal african","","cultural","",false,true],["name","uruguay","UY","national","UY",false,false],
+["name","us air force","Q5456894","military","US",true,true],["name","us army","Q5456898","military","US",true,true],
+["name","us coast guard","Q5456895","military","US",true,true],["name","us marine corps","Q5456897","military","US",true,true],
+["name","us merchant marine","","military","US",true,true],["name","us merchant marines","","military","US",true,true],
+["name","us navy","","military","US",true,true],["name","us space force","Q94652289","military","US",true,true],
+["name","usa","US","national","US",false,true],["name","usaf","Q5456894","military","US",true,true],
+["name","usar","Q5456898","military","US",true,true],["name","uscg","Q5456895","military","US",true,true],
+["name","usmc","Q5456897","military","US",true,true],["name","usn","","military","US",true,true],["name","ussf","Q94652289","military","US",true,true],
+["name","ussr","","national","SU",false,true],["name","utah","US-UT","regional","US",true,false],["name","utrecht","NL-UT","regional","NL",true,false],
+["name","uzbekistan","UZ","national","UZ",false,false],["name","valencia","ES-VC","regional","ES",true,true],
+["name","valencian community","ES-VC","regional","ES",true,true],["name","vanuatu","VU","national","VU",false,false],
+["name","vatican","","religious","",false,true],["name","vatican city","VA","national","VA",false,false],
+["name","venezuela","VE","national","VE",false,false],["name","vermont","US-VT","regional","US",true,false],
+["name","victoria","AU-VIC","regional","AU",true,false],["name","vietnam","VN","national","VN",false,false],
+["name","virgin islands","VI","national","VI",false,true],["name","virgin mary","","religious","",false,false],
+["name","virginia","US-VA","regional","US",true,false],["name","vlaams-brabant","BE-VBR","regional","BE",true,false],
+["name","wakayama prefecture","JP-30","regional","JP",true,false],["name","wales","GB-WLS","national","GB",false,false],
+["name","walloon region","BE-WAL","regional","BE",true,false],["name","washington","US-WA","regional","US",true,false],
+["name","washington, d.c.","US-DC","regional","US",true,false],["name","west virginia","US-WV","regional","US",true,false],
+["name","west-vlaanderen","BE-VWV","regional","BE",true,false],["name","western australia","AU-WA","regional","AU",true,false],
+["name","western new guinea","","national","",false,false],["name","wiphala","","indigenous","",false,false],
+["name","wisconsin","US-WI","regional","US",true,false],["name","wyoming","US-WY","regional","US",true,false],
+["name","yamagata prefecture","JP-06","regional","JP",true,false],["name","yamaguchi prefecture","JP-35","regional","JP",true,false],
+["name","yamanashi prefecture","JP-19","regional","JP",true,false],["name","yemen","YE","national","YE",false,false],
+["name","yukon","CA-YT","regional","CA",true,false],["name","zambia","ZM","national","ZM",false,false],
+["name","zeeland","NL-ZE","regional","NL",true,false],["name","zimbabwe","ZW","national","ZW",false,false],
+["name","zuid-holland","NL-ZH","regional","NL",true,false],["name","åland islands","AX","national","AX",false,false],
+["name","île-de-france","FR-IDF","regional","FR",true,false],["name","île-du-prince-édouard","CA-PE","regional","CA",true,true],
+["name","саюз савецкіх сацыялістычных рэспублік","","national","SU",false,true],
+["name","союз радянських соціалістичних республік","","national","SU",false,true],
+["name","союз советских социалистических республик","","national","SU",false,true],["name","ссср","","national","SU",false,true],
+["name","سبتة","ES-CE","regional","ES",true,true],["name","مليلة","ES-ML","regional","ES",true,true],
+["name","ᓄᓇᑦᓯᐊᖅ","CA-NT","regional","CA",true,true],["name","ᓄᓇᕗᑦ","CA-NU","regional","CA",true,true],
+["name","三重県","JP-24","regional","JP",true,false],["name","三重県旗","JP-24","regional","JP",true,false],["name","京都府","JP-26","regional","JP",true,false],
+["name","京都府旗","JP-26","regional","JP",true,false],["name","佐賀県","JP-41","regional","JP",true,false],
+["name","佐賀県旗","JP-41","regional","JP",true,false],["name","兵庫県","JP-28","regional","JP",true,false],
+["name","兵庫県旗","JP-28","regional","JP",true,false],["name","北海道","JP-01","regional","JP",true,false],
+["name","北海道旗","JP-01","regional","JP",true,false],["name","千葉県","JP-12","regional","JP",true,false],
+["name","千葉県旗","JP-12","regional","JP",true,false],["name","和歌山県","JP-30","regional","JP",true,false],
+["name","和歌山県旗","JP-30","regional","JP",true,false],["name","埼玉県","JP-11","regional","JP",true,false],
+["name","埼玉県旗","JP-11","regional","JP",true,false],["name","大分県","JP-44","regional","JP",true,false],
+["name","大分県旗","JP-44","regional","JP",true,false],["name","大阪府","JP-27","regional","JP",true,false],
+["name","大阪府旗","JP-27","regional","JP",true,false],["name","奈良県","JP-29","regional","JP",true,false],
+["name","奈良県旗","JP-29","regional","JP",true,false],["name","宮城県","JP-04","regional","JP",true,false],
+["name","宮城県旗","JP-04","regional","JP",true,false],["name","宮崎県","JP-45","regional","JP",true,false],
+["name","宮崎県旗","JP-45","regional","JP",true,false],["name","富山県","JP-16","regional","JP",true,false],
+["name","富山県旗","JP-16","regional","JP",true,false],["name","山口県","JP-35","regional","JP",true,false],
+["name","山口県旗","JP-35","regional","JP",true,false],["name","山形県","JP-06","regional","JP",true,false],
+["name","山形県旗","JP-06","regional","JP",true,false],["name","山梨県","JP-19","regional","JP",true,false],
+["name","山梨県旗","JP-19","regional","JP",true,false],["name","岐阜県","JP-21","regional","JP",true,false],
+["name","岐阜県旗","JP-21","regional","JP",true,false],["name","岡山県","JP-33","regional","JP",true,false],
+["name","岡山県旗","JP-33","regional","JP",true,false],["name","岩手県","JP-03","regional","JP",true,false],
+["name","岩手県旗","JP-03","regional","JP",true,false],["name","島根県","JP-32","regional","JP",true,false],
+["name","島根県旗","JP-32","regional","JP",true,false],["name","広島県","","regional","JP",true,false],["name","広島県旗","","regional","JP",true,false],
+["name","徳島県","JP-36","regional","JP",true,false],["name","徳島県旗","JP-36","regional","JP",true,false],["name","愛媛県","JP-38","regional","JP",true,false],
+["name","愛媛県旗","JP-38","regional","JP",true,false],["name","愛知県","JP-23","regional","JP",true,false],
+["name","愛知県旗","JP-23","regional","JP",true,false],["name","新潟県","JP-15","regional","JP",true,false],
+["name","新潟県旗","JP-15","regional","JP",true,false],["name","東京都","JP-13","regional","JP",true,false],
+["name","東京都旗","JP-13","regional","JP",true,false],["name","栃木県","JP-09","regional","JP",true,false],
+["name","栃木県旗","JP-09","regional","JP",true,false],["name","沖縄県","JP-47","regional","JP",true,false],
+["name","沖縄県旗","JP-47","regional","JP",true,false],["name","滋賀県","JP-25","regional","JP",true,false],
+["name","滋賀県旗","JP-25","regional","JP",true,false],["name","熊本県","JP-43","regional","JP",true,false],
+["name","熊本県旗","JP-43","regional","JP",true,false],["name","石川県","JP-17","regional","JP",true,false],
+["name","石川県旗","JP-17","regional","JP",true,false],["name","神奈川県","JP-14","regional","JP",true,false],
+["name","神奈川県旗","JP-14","regional","JP",true,false],["name","福井県","JP-18","regional","JP",true,false],
+["name","福井県旗","JP-18","regional","JP",true,false],["name","福岡県","JP-40","regional","JP",true,false],
+["name","福岡県旗","JP-40","regional","JP",true,false],["name","福島県","JP-07","regional","JP",true,false],
+["name","福島県旗","JP-07","regional","JP",true,false],["name","秋田県","JP-05","regional","JP",true,false],
+["name","秋田県旗","JP-05","regional","JP",true,false],["name","群馬県","JP-10","regional","JP",true,false],
+["name","群馬県旗","JP-10","regional","JP",true,false],["name","茨城県","JP-08","regional","JP",true,false],
+["name","茨城県旗","JP-08","regional","JP",true,false],["name","長崎県","JP-42","regional","JP",true,false],
+["name","長崎県旗","JP-42","regional","JP",true,false],["name","長野県","JP-20","regional","JP",true,false],
+["name","長野県旗","JP-20","regional","JP",true,false],["name","青森県","JP-02","regional","JP",true,false],
+["name","青森県旗","JP-02","regional","JP",true,false],["name","静岡県","JP-22","regional","JP",true,false],
+["name","静岡県旗","JP-22","regional","JP",true,false],["name","香川県","JP-37","regional","JP",true,false],
+["name","香川県旗","JP-37","regional","JP",true,false],["name","高知県","JP-39","regional","JP",true,false],
+["name","高知県旗","JP-39","regional","JP",true,false],["name","鳥取県","JP-31","regional","JP",true,false],
+["name","鳥取県旗","JP-31","regional","JP",true,false],["name","鹿児島県","JP-46","regional","JP",true,false],
+["name","鹿児島県旗","JP-46","regional","JP",true,false],["subject","Q1000","GA","national","GA",false,false],
+["subject","Q1005","GM","national","GM",false,false],["subject","Q1006","GN","national","GN",false,false],
+["subject","Q1007","GW","national","GW",false,false],["subject","Q1008","CI","national","CI",false,false],
+["subject","Q1009","CM","national","CM",false,false],["subject","Q1011","CV","national","CV",false,false],
+["subject","Q1013","LS","national","LS",false,false],["subject","Q1014","LR","national","LR",false,false],
+["subject","Q1016","LY","national","LY",false,false],["subject","Q1019","MG","national","MG",false,false],
+["subject","Q1020","MW","national","MW",false,false],["subject","Q1025","MR","national","MR",false,false],
+["subject","Q1027","MU","national","MU",false,false],["subject","Q1028","MA","national","MA",false,false],
+["subject","Q1029","MZ","national","MZ",false,false],["subject","Q1030","NA","national","NA",false,false],
+["subject","Q1032","NE","national","NE",false,false],["subject","Q1033","NG","national","NG",false,false],
+["subject","Q1036","UG","national","UG",false,false],["subject","Q1037","RW","national","RW",false,false],
+["subject","Q1037393","JP-01","regional","JP",true,false],["subject","Q1039","ST","national","ST",false,false],
+["subject","Q1041","SN","national","SN",false,false],["subject","Q1042","SC","national","SC",false,false],
+["subject","Q1044","SL","national","SL",false,false],["subject","Q1045","SO","national","SO",false,false],
+["subject","Q1049","SD","national","SD",false,false],["subject","Q1050","SZ","national","SZ",false,false],
+["subject","Q1065","Q172446","governmental","",false,false],["subject","Q1093","NL-LI","regional","NL",true,false],
+["subject","Q1095","BE-VLI","regional","BE",true,false],["subject","Q1101","NL-NB","regional","NL",true,false],
+["subject","Q1113","BE-VWV","regional","BE",true,false],["subject","Q1114","BE-VOV","regional","BE",true,false],
+["subject","Q1116","BE-VAN","regional","BE",true,false],["subject","Q1118","BE-VBR","regional","BE",true,false],
+["subject","Q11218","Q5456897","military","US",true,false],["subject","Q1122","BE-WBR","regional","BE",true,false],
+["subject","Q11220","","military","US",true,false],["subject","Q11223","Q5456894","military","US",true,false],
+["subject","Q11224","Q5456895","military","US",true,false],["subject","Q1125","BE-WNA","regional","BE",true,false],
+["subject","Q1126","BE-WLX","regional","BE",true,false],["subject","Q1127","BE-WLG","regional","BE",true,false],
+["subject","Q1129","BE-WHT","regional","BE",true,false],["subject","Q114","KE","national","KE",false,false],
+["subject","Q115","ET","national","ET",false,false],["subject","Q1162859","","advertising","",false,false],
+["subject","Q1166","US-MI","regional","US",true,false],["subject","Q117","GH","national","GH",false,false],
+["subject","Q11703","VI","national","VI",false,false],["subject","Q1183","PR","national","PR",false,false],
+["subject","Q1194","DE-SH","regional","DE",true,false],["subject","Q1196","DE-MV","regional","DE",true,false],
+["subject","Q1197","DE-NI","regional","DE",true,false],["subject","Q1198","DE-NW","regional","DE",true,false],
+["subject","Q1200","DE-RP","regional","DE",true,false],["subject","Q1201","DE-SL","regional","DE",true,false],
+["subject","Q1202","DE-SN","regional","DE",true,false],["subject","Q1204","US-IL","regional","US",true,false],
+["subject","Q1205","DE-TH","regional","DE",true,false],["subject","Q1206","DE-ST","regional","DE",true,false],
+["subject","Q12060728","Q1285625","indigenous","AU",true,false],["subject","Q1207","US-ND","regional","US",true,false],
+["subject","Q120730","JP-26","regional","JP",true,false],["subject","Q1208","DE-BB","regional","DE",true,false],
+["subject","Q1211","US-SD","regional","US",true,false],["subject","Q1212","US-MT","regional","US",true,false],
+["subject","Q12130","FR-BRE","regional","FR",true,false],["subject","Q1214","US-WY","regional","US",true,false],
+["subject","Q1221","US-ID","regional","US",true,false],["subject","Q1223","US-WA","regional","US",true,false],
+["subject","Q1227","US-NV","regional","US",true,false],["subject","Q122723","JP-27","regional","JP",true,false],
+["subject","Q123258","JP-40","regional","JP",true,false],["subject","Q123376","JP-38","regional","JP",true,false],
+["subject","Q1246","XK","national","XK",false,false],["subject","Q125863","JP-06","regional","JP",true,false],
+["subject","Q1261","US-CO","regional","US",true,false],["subject","Q127264","JP-35","regional","JP",true,false],
+["subject","Q127513","JP-14","regional","JP",true,false],["subject","Q127877","JP-20","regional","JP",true,false],
+["subject","Q128186","JP-11","regional","JP",true,false],["subject","Q128196","JP-24","regional","JP",true,false],
+["subject","Q129499","JP-10","regional","JP",true,false],["subject","Q1297","Q1402799","municipal","US",true,false],
+["subject","Q130290","JP-28","regional","JP",true,false],["subject","Q130300","JP-45","regional","JP",true,false],
+["subject","Q130308","JP-43","regional","JP",true,false],["subject","Q131277","JP-21","regional","JP",true,false],
+["subject","Q131281","JP-17","regional","JP",true,false],["subject","Q131287","JP-29","regional","JP",true,false],
+["subject","Q131314","JP-30","regional","JP",true,false],["subject","Q131320","JP-22","regional","JP",true,false],
+["subject","Q131358","JP-25","regional","JP",true,false],["subject","Q132705","JP-15","regional","JP",true,false],
+["subject","Q132720","JP-19","regional","JP",true,false],["subject","Q132751","JP-32","regional","JP",true,false],
+["subject","Q132929","JP-16","regional","JP",true,false],["subject","Q132936","JP-33","regional","JP",true,false],
+["subject","Q13353","MS","national","MS",false,false],["subject","Q133879","JP-18","regional","JP",true,false],
+["subject","Q133924","JP-44","regional","JP",true,false],["subject","Q133935","JP-31","regional","JP",true,false],
+["subject","Q134093","JP-39","regional","JP",true,false],["subject","Q1370","US-VA","regional","US",true,false],
+["subject","Q1371","US-WV","regional","US",true,false],["subject","Q1384","US-NY","regional","US",true,false],
+["subject","Q1387","US-RI","regional","US",true,false],["subject","Q1391","US-MD","regional","US",true,false],
+["subject","Q13917","FR-IDF","regional","FR",true,false],["subject","Q1393","US-DE","regional","US",true,false],
+["subject","Q13947","FR-CVL","regional","FR",true,false],["subject","Q1397","US-OH","regional","US",true,false],
+["subject","Q1400","US-PA","regional","US",true,false],["subject","Q1408","US-NJ","regional","US",true,false],
+["subject","Q1410","GI","national","GI",false,false],["subject","Q14112","FR-COR","regional","FR",true,false],
+["subject","Q1415","US-IN","regional","US",true,false],["subject","Q142","FR","national","FR",false,false],
+["subject","Q1428","US-GA","regional","US",true,false],["subject","Q143","Q2742210","cultural","",false,false],
+["subject","Q1439","US-TX","regional","US",true,false],["subject","Q145","GB","national","GB",false,false],
+["subject","Q1454","US-NC","regional","US",true,false],["subject","Q1456","US-SC","regional","US",true,false],
+["subject","Q14708404","Q5456858","indigenous","US",true,false],["subject","Q14773","MO","national","MO",false,false],
+["subject","Q148","CN","national","CN",false,false],["subject","Q1490","JP-13","regional","JP",true,false],
+["subject","Q1494","US-MS","regional","US",true,false],["subject","Q1509","US-TN","regional","US",true,false],
+["subject","Q15104","FR-PAC","regional","FR",true,false],["subject","Q15180","","national","SU",false,false],
+["subject","Q1522","US-NM","regional","US",true,false],["subject","Q15220388","","organisation","CA US",true,false],
+["subject","Q1527","US-MN","regional","US",true,false],["subject","Q1537","US-WI","regional","US",true,false],
+["subject","Q1546","US-IA","regional","US",true,false],["subject","Q155","BR","national","BR",false,false],
+["subject","Q1553","US-NE","regional","US",true,false],["subject","Q1558","US-KS","regional","US",true,false],
+["subject","Q15701","JP-46","regional","JP",true,false],["subject","Q1581","US-MO","regional","US",true,false],
+["subject","Q1588","US-LA","regional","US",true,false],["subject","Q159","RU","national","RU",false,false],
+["subject","Q159583","","religious","",false,false],["subject","Q16","CA","national","CA",false,false],
+["subject","Q1603","US-KY","regional","US",true,false],["subject","Q160420","JP-41","regional","JP",true,false],
+["subject","Q160734","JP-36","regional","JP",true,false],["subject","Q1612","US-AR","regional","US",true,false],
+["subject","Q161454","JP-37","regional","JP",true,false],["subject","Q1649","US-OK","regional","US",true,false],
+["subject","Q16551","US-VT","regional","US",true,false],["subject","Q165862","Q2914899","military","GB",true,false],
+["subject","Q16635","GU","national","GU",false,false],["subject","Q16641","AS","national","AS",false,false],
+["subject","Q16644","MP","national","MP",false,false],["subject","Q169376","JP-42","regional","JP",true,false],
+["subject","Q16994","FR-PDL","regional","FR",true,false],["subject","Q17","JP","national","JP",false,false],
+["subject","Q17012","","regional","FR",true,false],["subject","Q17054","FR-MQ","regional","FR",true,false],
+["subject","Q17063","","regional","FR",true,false],["subject","Q17070","","regional","FR",true,false],
+["subject","Q173","US-AL","regional","US",true,false],["subject","Q176","CA-QC","regional","CA",true,false],
+["subject","Q17625913","","cultural","",false,false],["subject","Q1772052","","military","US",true,false],
+["subject","Q1783171","Q20020313","national","",false,false],["subject","Q180573","","national","VN",false,false],
+["subject","Q18221","TC","national","TC",false,false],["subject","Q183","DE","national","DE",false,false],
+["subject","Q18338206","FR-ARA","regional","FR",true,false],["subject","Q184","BY","national","BY",false,false],
+["subject","Q18578267","FR-BFC","regional","FR",true,false],["subject","Q18677767","FR-HDF","regional","FR",true,false],
+["subject","Q18677875","FR-NOR","regional","FR",true,false],["subject","Q18677983","","regional","FR",true,false],
+["subject","Q18678082","FR-NAQ","regional","FR",true,false],["subject","Q18678265","FR-OCC","regional","FR",true,false],
+["subject","Q189","IS","national","IS",false,false],["subject","Q189125","Q47013273","cultural","",false,false],
+["subject","Q1904","CA-ON","regional","CA",true,false],["subject","Q191","EE","national","EE",false,false],
+["subject","Q192184","","national","SH",false,false],["subject","Q1948","CA-MB","regional","CA",true,false],
+["subject","Q1951","CA-AB","regional","CA",true,false],["subject","Q1952","CA-NS","regional","CA",true,false],
+["subject","Q1965","CA-NB","regional","CA",true,false],["subject","Q1973","CA-BC","regional","CA",true,false],
+["subject","Q1978","CA-PE","regional","CA",true,false],["subject","Q1989","CA-SK","regional","CA",true,false],
+["subject","Q20","NO","national","NO",false,false],["subject","Q2003","CA-NL","regional","CA",true,false],
+["subject","Q2007","CA-NT","regional","CA",true,false],["subject","Q2009","CA-YT","regional","CA",true,false],
+["subject","Q2023","CA-NU","regional","CA",true,false],["subject","Q21","GB-ENG","national","GB",false,false],
+["subject","Q211","LV","national","LV",false,false],["subject","Q212","UA","national","UA",false,false],
+["subject","Q21203","AW","national","AW",false,false],["subject","Q213","CZ","national","CZ",false,false],
+["subject","Q214","SK","national","SK",false,false],["subject","Q215","SI","national","SI",false,false],
+["subject","Q2166873","","organisation","GB",true,false],["subject","Q217","MD","national","MD",false,false],
+["subject","Q218","RO","national","RO",false,false],["subject","Q219","BG","national","BG",false,false],
+["subject","Q219060","PS","national","PS",false,false],["subject","Q22","GB-SCT","national","GB",false,false],
+["subject","Q220982","","national","TA",false,false],["subject","Q221","MK","national","MK",false,false],
+["subject","Q222","AL","national","AL",false,false],["subject","Q223","GL","national","GL",false,false],
+["subject","Q224","HR","national","HR",false,false],["subject","Q225","BA","national","BA",false,false],
+["subject","Q227","AZ","national","AZ",false,false],["subject","Q228","AD","national","AD",false,false],
+["subject","Q229","CY","national","CY",false,false],["subject","Q230","GE","national","GE",false,false],
+["subject","Q231","BE-WAL","regional","BE",true,false],["subject","Q232","KZ","national","KZ",false,false],
+["subject","Q233","MT","national","MT",false,false],["subject","Q235","MC","national","MC",false,false],
+["subject","Q236","ME","national","ME",false,false],["subject","Q23635","BM","national","BM",false,false],
+["subject","Q23681","Q207518","national","",false,false],["subject","Q237","VA","national","VA",false,false],
+["subject","Q238","SM","national","SM",false,false],["subject","Q240","BE-BRU","regional","BE",true,false],
+["subject","Q241","CU","national","CU",false,false],["subject","Q242","BZ","national","BZ",false,false],
+["subject","Q244","BB","national","BB",false,false],["subject","Q24879","DE-HB","regional","DE",true,false],
+["subject","Q25","GB-WLS","national","GB",false,false],["subject","Q252","ID","national","ID",false,false],
+["subject","Q25227","","national","AN",false,false],["subject","Q25228","AI","national","AI",false,false],
+["subject","Q25230","GG","national","GG",false,false],["subject","Q25305","VG","national","VG",false,false],
+["subject","Q258","ZA","national","ZA",false,false],["subject","Q26","","national","GB",false,false],
+["subject","Q262","DZ","national","DZ",false,false],["subject","Q26253","Q241781","national","",false,false],
+["subject","Q26273","SX","national","SX",false,false],["subject","Q265","UZ","national","UZ",false,false],
+["subject","Q2680952","Q1856088","municipal","NL",true,false],["subject","Q26988","CK","national","CK",false,false],
+["subject","Q27","IE","national","IE",false,false],["subject","Q28","HU","national","HU",false,false],
+["subject","Q282739","","cultural","",false,false],["subject","Q29","ES","national","ES",false,false],
+["subject","Q298","CL","national","CL",false,false],["subject","Q30","US","national","US",false,false],
+["subject","Q30747910","","national","AF",false,false],["subject","Q31","BE","national","BE",false,false],
+["subject","Q31057","NF","national","NF",false,false],["subject","Q31063","CX","national","CX",false,false],
+["subject","Q32","LU","national","LU",false,false],["subject","Q3206","AU-WA","regional","AU",true,false],
+["subject","Q3224","AU-NSW","regional","AU",true,false],["subject","Q3235","AU-NT","regional","AU",true,false],
+["subject","Q3258","AU-ACT","regional","AU",true,false],["subject","Q33","FI","national","FI",false,false],
+["subject","Q3336808","Q114643306","indigenous","US",true,false],["subject","Q334","SG","national","SG",false,false],
+["subject","Q34","SE","national","SE",false,false],["subject","Q34020","NU","national","NU",false,false],
+["subject","Q34366","AU-TAS","regional","AU",true,false],["subject","Q345","","religious","",false,false],
+["subject","Q347","LI","national","LI",false,false],["subject","Q35","DK","national","DK",false,false],
+["subject","Q35086","GS","national","GS",false,false],["subject","Q35672","PN","national","PN",false,false],
+["subject","Q35715","AU-SA","regional","AU",true,false],["subject","Q36","PL","national","PL",false,false],
+["subject","Q36004","","national","CC",false,false],["subject","Q36074","AU-QLD","regional","AU",true,false],
+["subject","Q36600","Q17493086","municipal","NL",true,false],["subject","Q36687","AU-VIC","regional","AU",true,false],
+["subject","Q36823","TK","national","TK",false,false],["subject","Q37","LT","national","LT",false,false],
+["subject","Q3769","","regional","FR",true,false],["subject","Q379636","","indigenous","AU",true,false],
+["subject","Q38","IT","national","IT",false,false],["subject","Q38076","","advertising","",false,false],
+["subject","Q3845","","national","",false,false],["subject","Q39","CH","national","CH",false,false],
+["subject","Q3908","ES-GA","regional","ES",true,false],["subject","Q3934","ES-AS","regional","ES",true,false],
+["subject","Q3946","ES-CB","regional","ES",true,false],["subject","Q398","BH","national","BH",false,false],
+["subject","Q399","AM","national","AM",false,false],["subject","Q3995","ES-PV","regional","ES",true,false],
+["subject","Q40","AT","national","AT",false,false],["subject","Q4018","ES-NC","regional","ES",true,false],
+["subject","Q403","RS","national","RS",false,false],["subject","Q4040","ES-AR","regional","ES",true,false],
+["subject","Q408","AU","national","AU",false,false],["subject","Q41","GR","national","GR",false,false],
+["subject","Q414","AR","national","AR",false,false],["subject","Q419","PE","national","PE",false,false],
+["subject","Q423","KP","national","KP",false,false],["subject","Q424","KH","national","KH",false,false],
+["subject","Q43","TR","national","TR",false,false],["subject","Q43448","IO","national","IO",false,false],
+["subject","Q44843","JP-09","regional","JP",true,false],["subject","Q45","PT","national","PT",false,false],
+["subject","Q458","EU","governmental","EU",false,false],["subject","Q46","EU","cultural","",true,false],
+["subject","Q4628","FO","national","FO",false,false],["subject","Q47134","Q369618","national","",false,false],
+["subject","Q47896","JP-04","regional","JP",true,false],["subject","Q48326","JP-03","regional","JP",true,false],
+["subject","Q5043","","religious","",false,false],["subject","Q51","","regional","AQ",false,false],
+["subject","Q5103726","Q114642869","indigenous","US",true,false],["subject","Q51406","","cultural","",false,false],
+["subject","Q55","NL","national","NL",false,false],["subject","Q55088961","Q94652289","military","US",true,false],
+["subject","Q5602556","","organisation","",false,false],["subject","Q5646230","","advertising","",false,false],
+["subject","Q5689","AX","national","AX",false,false],["subject","Q5705","ES-CT","regional","ES",true,false],
+["subject","Q5720","ES-VC","regional","ES",true,false],["subject","Q5727","ES-RI","regional","ES",true,false],
+["subject","Q5739","ES-CL","regional","ES",true,false],["subject","Q574","TL","national","TL",false,false],
+["subject","Q5748","ES-CM","regional","ES",true,false],["subject","Q5756","ES-MD","regional","ES",true,false],
+["subject","Q5765","ES-IB","regional","ES",true,false],["subject","Q5772","ES-MC","regional","ES",true,false],
+["subject","Q5777","ES-EX","regional","ES",true,false],["subject","Q5783","ES-AN","regional","ES",true,false],
+["subject","Q5785","KY","national","KY",false,false],["subject","Q5813","ES-CN","regional","ES",true,false],
+["subject","Q5823","ES-CE","regional","ES",true,false],["subject","Q5831","ES-ML","regional","ES",true,false],
+["subject","Q5890701","","advertising","",false,false],["subject","Q598884","","advertising","",false,false],
+["subject","Q60","Q1414813","municipal","US",true,false],["subject","Q61","US-DC","regional","US",true,false],
+["subject","Q615914","Q3039088","regional","CA",true,false],["subject","Q617375","","regional","JP",true,false],
+["subject","Q64","DE-BE","regional","DE",true,false],["subject","Q657","TD","national","TD",false,false],
+["subject","Q664","NZ","national","NZ",false,false],["subject","Q668","IN","national","IN",false,false],
+["subject","Q672","TV","national","TV",false,false],["subject","Q678","TO","national","TO",false,false],
+["subject","Q683","WS","national","WS",false,false],["subject","Q685","SB","national","SB",false,false],
+["subject","Q686","VU","national","VU",false,false],["subject","Q6877935","","regional","DE",true,false],
+["subject","Q691","PG","national","PG",false,false],["subject","Q694","NL-ZH","regional","NL",true,false],
+["subject","Q6940348","","indigenous","US",true,false],["subject","Q695","PW","national","PW",false,false],
+["subject","Q697","NR","national","NR",false,false],["subject","Q6974069","Q1463762","organisation","",false,false],
+["subject","Q701","NL-NH","regional","NL",true,false],["subject","Q702","FM","national","FM",false,false],
+["subject","Q705","NL-ZE","regional","NL",true,false],["subject","Q707","NL-FL","regional","NL",true,false],
+["subject","Q709","MH","national","MH",false,false],["subject","Q710","KI","national","KI",false,false],
+["subject","Q711","MN","national","MN",false,false],["subject","Q712","FJ","national","FJ",false,false],
+["subject","Q71699","JP-02","regional","JP",true,false],["subject","Q717","VE","national","VE",false,false],
+["subject","Q71707","JP-07","regional","JP",true,false],["subject","Q7178","","organisation","",false,false],
+["subject","Q7184","Q459788","military","",false,false],["subject","Q724","US-ME","regional","US",true,false],
+["subject","Q730","SR","national","SR",false,false],["subject","Q733","PY","national","PY",false,false],
+["subject","Q734","GY","national","GY",false,false],["subject","Q736","EC","national","EC",false,false],
+["subject","Q739","CO","national","CO",false,false],["subject","Q7449528","","indigenous","US",true,false],
+["subject","Q7449545","","indigenous","US",true,false],["subject","Q746054","","indigenous","",false,false],
+["subject","Q748","Q1130142","religious","",false,false],["subject","Q750","BO","national","BO",false,false],
+["subject","Q750947","","indigenous","US",true,false],["subject","Q752","NL-GR","regional","NL",true,false],
+["subject","Q754","TT","national","TT",false,false],["subject","Q7568395","Q111718036","cultural","",false,false],
+["subject","Q757","VC","national","VC",false,false],["subject","Q759","US-NH","regional","US",true,false],
+["subject","Q760","LC","national","LC",false,false],["subject","Q763","KN","national","KN",false,false],
+["subject","Q766","JM","national","JM",false,false],["subject","Q766445","JP-47","regional","JP",true,false],
+["subject","Q769","GD","national","GD",false,false],["subject","Q77","UY","national","UY",false,false],
+["subject","Q770","NL-FR","regional","NL",true,false],["subject","Q771","US-MA","regional","US",true,false],
+["subject","Q772","NL-DR","regional","NL",true,false],["subject","Q773","NL-OV","regional","NL",true,false],
+["subject","Q774","GT","national","GT",false,false],["subject","Q775","NL-GE","regional","NL",true,false],
+["subject","Q776","NL-UT","regional","NL",true,false],["subject","Q7768","Q783490","governmental","",false,false],
+["subject","Q778","BS","national","BS",false,false],["subject","Q779","US-CT","regional","US",true,false],
+["subject","Q7808426","","indigenous","NZ",true,false],["subject","Q781","AG","national","AG",false,false],
+["subject","Q782","US-HI","regional","US",true,false],["subject","Q783","HN","national","HN",false,false],
+["subject","Q7837537","","organisation","US",true,false],["subject","Q784","DM","national","DM",false,false],
+["subject","Q785","JE","national","JE",false,false],["subject","Q786","DO","national","DO",false,false],
+["subject","Q7893618","","indigenous","NZ",true,false],["subject","Q79","EG","national","EG",false,false],
+["subject","Q790","HT","national","HT",false,false],["subject","Q792","SV","national","SV",false,false],
+["subject","Q794","IR","national","IR",false,false],["subject","Q796","IQ","national","IQ",false,false],
+["subject","Q797","US-AK","regional","US",true,false],["subject","Q800","CR","national","CR",false,false],
+["subject","Q80011","JP-12","regional","JP",true,false],["subject","Q801","IL","national","IL",false,false],
+["subject","Q804","PA","national","PA",false,false],["subject","Q80434","JP-23","regional","JP",true,false],
+["subject","Q805","YE","national","YE",false,false],["subject","Q806550","Q74484535","regional","PH",true,false],
+["subject","Q810","JO","national","JO",false,false],["subject","Q811","NI","national","NI",false,false],
+["subject","Q812","US-FL","regional","US",true,false],["subject","Q813","KG","national","KG",false,false],
+["subject","Q816","US-AZ","regional","US",true,false],["subject","Q817","KW","national","KW",false,false],
+["subject","Q81863","JP-05","regional","JP",true,false],["subject","Q819","LA","national","LA",false,false],
+["subject","Q81931","","military","US",true,false],["subject","Q822","LB","national","LB",false,false],
+["subject","Q824","US-OR","regional","US",true,false],["subject","Q826","MV","national","MV",false,false],
+["subject","Q829","US-UT","regional","US",true,false],["subject","Q83273","JP-08","regional","JP",true,false],
+["subject","Q833","MY","national","MY",false,false],["subject","Q836","MM","national","MM",false,false],
+["subject","Q837","NP","national","NP",false,false],["subject","Q842","OM","national","OM",false,false],
+["subject","Q843","PK","national","PK",false,false],["subject","Q846","QA","national","QA",false,false],
+["subject","Q851","SA","national","SA",false,false],["subject","Q854","LK","national","LK",false,false],
+["subject","Q858","SY","national","SY",false,false],["subject","Q863","TJ","national","TJ",false,false],
+["subject","Q8646","HK","national","HK",false,false],["subject","Q865","TW","national","TW",false,false],
+["subject","Q869","TH","national","TH",false,false],["subject","Q874","TM","national","TM",false,false],
+["subject","Q878","AE","national","AE",false,false],["subject","Q881","VN","national","VN",false,false],
+["subject","Q884","KR","national","KR",false,false],["subject","Q889","","national","AF",false,false],
+["subject","Q902","BD","national","BD",false,false],["subject","Q912","ML","national","ML",false,false],
+["subject","Q916","AO","national","AO",false,false],["subject","Q917","BT","national","BT",false,false],
+["subject","Q921","BN","national","BN",false,false],["subject","Q9212","Q5456898","military","US",true,false],
+["subject","Q924","TZ","national","TZ",false,false],["subject","Q928","PH","national","PH",false,false],
+["subject","Q929","CF","national","CF",false,false],["subject","Q9337","BE-VLG","regional","BE",true,false],
+["subject","Q945","TG","national","TG",false,false],["subject","Q948","TN","national","TN",false,false],
+["subject","Q953","ZM","national","ZM",false,false],["subject","Q954","ZW","national","ZW",false,false],
+["subject","Q958","SS","national","SS",false,false],["subject","Q96","MX","national","MX",false,false],
+["subject","Q962","BJ","national","BJ",false,false],["subject","Q963","BW","national","BW",false,false],
+["subject","Q9648","FK","national","FK",false,false],["subject","Q965","BF","national","BF",false,false],
+["subject","Q967","BI","national","BI",false,false],["subject","Q9676","IM","national","IM",false,false],
+["subject","Q970","KM","national","KM",false,false],["subject","Q971","CG","national","CG",false,false],
+["subject","Q974","CD","national","CD",false,false],["subject","Q977","DJ","national","DJ",false,false],
+["subject","Q980","DE-BY","regional","DE",true,false],["subject","Q983","GQ","national","GQ",false,false],
+["subject","Q9832","Q2728883","municipal","NL",true,false],["subject","Q985","DE-BW","regional","DE",true,false],
+["subject","Q986","ER","national","ER",false,false],["subject","Q9899","Q1426379","municipal","NL",true,false],
+["subject","Q99","US-CA","regional","US",true,false]]'
+-- </flags>
+  ) AS r
+), gone AS (
+  DELETE FROM flag_names f WHERE NOT EXISTS (
+    SELECT 1 FROM listed l WHERE (l.what, l.name, l.key, l.kind, l.places, l.scoped, l.alias)
+                               = (f.what, f.name, f.key, f.kind, f.places, f.scoped, f.alias))
+)
+INSERT INTO flag_names SELECT * FROM listed ON CONFLICT DO NOTHING;
+
+-- The parts of a tag with several values, without the spaces around them. An empty
+-- one between two others stays, so that lists of a pole's flags line up.
+CREATE OR REPLACE FUNCTION osm_list(value text) RETURNS text[]
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT array_agg(trim(word) ORDER BY n)
+  FROM regexp_split_to_table(NULLIF(regexp_replace(value, '[;\s]+$', ''), ''), ';') WITH ORDINALITY AS w(word, n)
+$$;
+
+-- The flags a pole flies, as keys of the pictures under /tiles/objects/flags: up
+-- to three, the topmost first, parted by semicolons, or NULL. A wrong flag is worse
+-- than none: only the first of the flag's id, its name, whose it is and `country`
+-- that is there is read. All but the id must fit the kind of flag in `flag:type`
+-- and leave one flag alone. A name that belongs to one country counts only with that
+-- `country`, and another name for a flag only with a type. Lists as long as that of
+-- the flags are read by place; of others a country counts only if it is the only one. `country` alone is the
+-- national flag. Where a pole stands is never asked.
+CREATE OR REPLACE FUNCTION pole_flags(tags jsonb) RETURNS text
+LANGUAGE plpgsql STABLE STRICT PARALLEL SAFE SET plan_cache_mode = force_generic_plan AS $$
+DECLARE
+  is_id CONSTANT text := '^Q[1-9][0-9]*$';
+  denied text[] := '{}';
+  -- Words for the same kind.
+  kinds CONSTANT text[] := ARRAY(SELECT CASE
+      WHEN k IN ('state', 'province', 'provincial') THEN 'regional'
+      WHEN k IN ('city', 'municipality') THEN 'municipal' ELSE k END
+    FROM unnest(osm_list(lower(tags->>'flag:type'))) WITH ORDINALITY AS u(k, n) ORDER BY n);
+  codes CONSTANT text[] := ARRAY(SELECT upper(c) FROM unnest(osm_list(tags->>'country')) WITH ORDINALITY AS u(c, n) ORDER BY n);
+  said text;
+  words text[];
+  flown text;
+BEGIN
+  IF NOT tags ?| ARRAY['flag:wikidata', 'flag:name', 'subject:wikidata', 'subject', 'country'] THEN RETURN NULL; END IF;
+  IF tags ? 'not:flag:wikidata' THEN
+    denied := ARRAY(SELECT key FROM flag_names WHERE what = 'flag' AND name = ANY (osm_list(tags->>'not:flag:wikidata')));
+  END IF;
+  words := ARRAY(SELECT w FROM unnest(osm_list(tags->>'flag:wikidata')) WITH ORDINALITY AS u(w, n) WHERE w ~ is_id ORDER BY n);
+  IF words <> '{}' THEN
+    said := 'flag';
+  ELSIF osm_list(tags->>'flag:name') IS NOT NULL THEN
+    said := 'name';
+    words := osm_list(tags->>'flag:name');
+  ELSIF osm_list(tags->>'subject:wikidata') IS NOT NULL THEN
+    said := 'subject';
+    words := osm_list(tags->>'subject:wikidata');
+  ELSIF osm_list(tags->>'subject') IS NOT NULL THEN
+    said := 'name';
+    words := osm_list(tags->>'subject');
+  ELSE
+    said := 'code';
+    words := codes;
+  END IF;
+  -- One lookup a word, by the key: a join would hash the whole table for every pole.
+  SELECT string_agg(key, ';' ORDER BY nth) INTO flown FROM (
+    SELECT key, min(n) AS nth FROM (
+      SELECT n, (
+        -- One that may be meant, but lacks its country or type, stands in the way of the others.
+        SELECT CASE WHEN count(DISTINCT m.key) = 1 THEN min(m.key) END FROM (
+          SELECT CASE WHEN said = 'name' AND (f.scoped AND (cardinality(own) <> 1 OR f.places = '') OR f.alias AND kinds = '{}')
+                      THEN '' ELSE f.key END AS key
+          FROM flag_names f
+          WHERE f.what = said AND f.name = CASE said WHEN 'name' THEN flag_word(word) ELSE word END
+            AND (said = 'flag' OR CASE
+              WHEN kinds = '{}' THEN said <> 'code' OR f.kind = 'national'
+              WHEN cardinality(kinds) = cardinality(words) THEN f.kind = kinds[n]
+              ELSE f.kind = ANY (kinds) END)
+            AND (said <> 'name' OR own = '{}' OR f.places = '' OR own && string_to_array(f.places, ' '))
+        ) m
+      ) AS key
+      FROM unnest(words) WITH ORDINALITY AS one(word, n)
+      -- The countries that may be this one's.
+      CROSS JOIN LATERAL (SELECT ARRAY(
+        SELECT DISTINCT split_part(c, '-', 1) FROM unnest(codes) WITH ORDINALITY AS u(c, i)
+        WHERE cardinality(codes) <> cardinality(words) OR i = n)) AS o(own)
+    ) k
+    WHERE key <> '' AND key <> ALL (denied)
+    GROUP BY key ORDER BY nth LIMIT 3
+  ) f;
+  RETURN flown;
+END
+$$;
+
 -- Small things along streets that street_furniture leaves out. Hydrants and
 -- flagpoles look the same from every side; a post box and a bike dock face the
 -- nearest road unless OSM gives a direction. Hydrants in a wall or under a lid
@@ -1734,24 +2861,26 @@ DROP VIEW IF EXISTS street_objects_live;
 CREATE VIEW street_objects_live AS
 SELECT o.fid, o.id, o.geom, o.kind,
        COALESCE(o.direction, near.bearing) as direction, o.height, o.capacity, NULL::real as width, NULL::real as depth,
-       o.colour, o.cap
+       o.colour, o.cap, o.flag
 FROM (
   SELECT (osm_id * 4 + CASE osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid,
          id, geom,
-         CASE
-           WHEN tags->>'emergency' = 'fire_hydrant' THEN 'hydrant'
-           WHEN tags->>'amenity' = 'post_box' THEN 'post_box'
-           WHEN tags->>'amenity' = 'bicycle_rental' THEN 'bike_share'
-           ELSE 'flagpole'
-         END as kind,
+         k.kind,
          osm_bearing(tags->>'direction') as direction,
          osm_metres(tags->>'height') as height,
          CASE WHEN tags->>'capacity' ~ '^[0-9]{1,3}$' THEN (tags->>'capacity')::int END as capacity,
          COALESCE(osm_colour(tags->>'colour'), osm_colour(tags->>'color')) as colour,
          -- The top of a hydrant tells its flow in many cities.
-         CASE WHEN tags->>'emergency' = 'fire_hydrant'
-              THEN COALESCE(osm_colour(tags->>'bonnet:colour'), osm_colour(tags->>'cap:colour')) END as cap
+         CASE WHEN k.kind = 'hydrant'
+              THEN COALESCE(osm_colour(tags->>'bonnet:colour'), osm_colour(tags->>'cap:colour')) END as cap,
+         CASE WHEN k.kind = 'flagpole' THEN pole_flags(tags) END as flag
   FROM geo_places
+  CROSS JOIN LATERAL (SELECT CASE
+    WHEN tags->>'emergency' = 'fire_hydrant' THEN 'hydrant'
+    WHEN tags->>'amenity' = 'post_box' THEN 'post_box'
+    WHEN tags->>'amenity' = 'bicycle_rental' THEN 'bike_share'
+    ELSE 'flagpole'
+  END) k(kind)
   WHERE geom_type = 'point'
     AND (tags->>'emergency' = 'fire_hydrant' OR tags->>'amenity' IN ('post_box', 'bicycle_rental')
          OR tags->>'man_made' = 'flagpole')
@@ -1764,7 +2893,7 @@ FROM (
   UNION ALL
   SELECT (s.osm_id * 4 + CASE s.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END) as fid, s.id,
          CASE WHEN s.geom_type = 'point' THEN s.geom ELSE ST_PointOnSurface(s.geom) END as geom,
-         'bus_shelter' as kind, NULL::real as direction, NULL::real as height, NULL::int as capacity, NULL::text as colour, NULL::text as cap
+         'bus_shelter' as kind, NULL::real as direction, NULL::real as height, NULL::int as capacity, NULL::text as colour, NULL::text as cap, NULL::text as flag
   FROM geo_places s
   WHERE s.geom_type IN ('point', 'area')
     AND ((s.tags->>'highway' = 'bus_stop' AND s.tags->>'shelter' = 'yes')
@@ -1803,7 +2932,7 @@ UNION ALL
 SELECT (g.osm_id * 4 + 1), g.id, ST_Transform(ST_SetSRID(ST_MakePoint((ST_X(e.a) + ST_X(e.b)) / 2, (ST_Y(e.a) + ST_Y(e.b)) / 2), 3857), 4326),
        'gantry',
        ((e.along + CASE WHEN sin(radians(road.ahead + 180 - e.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
-       osm_metres(g.tags->>'height'), NULL, e.width::real, NULL, NULL, NULL
+       osm_metres(g.tags->>'height'), NULL, e.width::real, NULL, NULL, NULL, NULL
 FROM geo_places g
 CROSS JOIN LATERAL (
   SELECT p.a, p.b, degrees(ST_Azimuth(p.a, p.b)) as along, ST_Distance(p.a, p.b) * cos(radians(ST_Y(g.centroid))) as width
@@ -1832,7 +2961,7 @@ UNION ALL
 SELECT (b.osm_id * 4 + CASE b.osm_type WHEN 'N' THEN 0 WHEN 'W' THEN 1 ELSE 2 END), b.id, ST_Transform(ST_Centroid(s.box), 4326),
        'bleachers',
        ((s.along + CASE WHEN sin(radians(pitch.bearing - s.along)) >= 0 THEN 90 ELSE 270 END)::numeric % 360)::real,
-       osm_metres(b.tags->>'height'), NULL, s.width::real, s.depth::real, NULL, NULL
+       osm_metres(b.tags->>'height'), NULL, s.width::real, s.depth::real, NULL, NULL, NULL
 FROM geo_places b
 CROSS JOIN LATERAL (
   SELECT o.box, greatest(o.a, o.b) * o.k as width, least(o.a, o.b) * o.k as depth,
@@ -1861,7 +2990,7 @@ WHERE b.geom_type = 'area' AND b.tags->>'leisure' = 'bleachers'
   AND COALESCE(b.tags->>'building', 'no') = 'no' AND COALESCE(b.tags->>'indoor', 'no') = 'no'
   AND s.width BETWEEN 1.5 AND 120 AND s.depth BETWEEN 1 AND 25
   AND ST_Area(ST_Transform(b.geom, 3857)) > 0.8 * ST_Area(s.box);
-SELECT ensure_stored_layer('street_objects', 'v3');
+SELECT ensure_stored_layer('street_objects', 'v4');
 
 -- What rises above its surroundings without being mapped as a building, which
 -- buildings_3d draws. Lamp posts mapped as lighting masts are no higher than

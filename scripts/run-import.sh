@@ -54,6 +54,10 @@ echo "  Regions: ${REGIONS:-north-carolina,nyc-metro}"
 echo "  OSM extracts: ${OSM_EXTRACTS:-$GEOFABRIK_URL}"
 echo ""
 
+# shellcheck source=db-files-lib.sh
+. "$SCRIPT_DIR/db-files-lib.sh"
+send_db_files "$PROJECT_DIR"
+
 # All three DB-container phases share this invocation; only IMPORT_PHASE varies.
 db_import_phase() {
   docker exec \

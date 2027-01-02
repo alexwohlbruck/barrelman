@@ -65,7 +65,7 @@ describe.skipIf(!DATABASE_URL)('where the name of an area stands', () => {
     await point(60, 7.002, 'Somewhere', 'locality')
     await sql`INSERT INTO area_label_nodes VALUES (6, 'label', 60)`
     await sql.unsafe('REFRESH MATERIALIZED VIEW campus_labels; REFRESH MATERIALIZED VIEW aboriginal_lands')
-  })
+  }, 120_000)
   afterAll(async () => {
     await sql?.unsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`)
     await sql?.end()

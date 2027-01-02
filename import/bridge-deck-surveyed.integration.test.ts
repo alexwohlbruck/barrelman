@@ -14,9 +14,10 @@ import { join } from 'path'
 import { Dem } from '../src/lib/bridge-decks/dem'
 import { grid, toUnits } from '../src/lib/bridge-decks/grid'
 import type { Surveyed } from '../src/lib/bridge-decks/surveyed'
-import { storeRoadways } from '../src/services/landmark-import.service'
+import { landmarkDecksWaiting, noteModelled, queueModelled, storeRoadways } from '../src/services/landmark-import.service'
 import { checkSurveyed } from './check-surveyed-decks'
 import { buildArea } from './generate-bridge-decks'
+import { updateDecks } from './update-bridge-decks'
 
 const DATABASE_URL = process.env.BARRELMAN_INTEGRATION_TESTS ? process.env.DATABASE_URL : undefined
 const SCHEMA = 'bridge_deck_surveyed_test'
@@ -171,4 +172,39 @@ run('decks of a surveyed bridge', () => {
     expect(await store(roadways)).toBe(0)
     expect((await sql`SELECT bool_and(queued_at > now() - interval '1 hour') AS fresh FROM detail_dirty`)[0].fresh).toBe(true)
   })
+
+  test('a model added to a bridge, or taken off it, queues its decks without a survey', async () => {
+    const [{ bridge: outline }] = await sql<{ bridge: string }[]>`SELECT bridge FROM bridge_decks WHERE 2 = ANY(ways)`
+    const change = (replaces: string[]) => sql.begin(async raw => {
+      const tx = raw as unknown as typeof sql
+      await noteModelled(tx, 'barrelman')
+      await tx`UPDATE landmarks SET replaces = ${replaces} WHERE id = 'bridge'`
+      return queueModelled(tx, 'barrelman')
+    })
+    for (const replaces of [[outline], []]) {
+      await sql`DELETE FROM detail_dirty`
+      expect(await change(replaces)).toBe(1)
+      const [{ covered }] = await sql`
+        SELECT bool_and(ST_Covers(q.box, d.geom)) AS covered FROM detail_dirty q, bridge_decks d WHERE d.bridge = ${outline}`
+      expect(covered).toBe(true)
+      await sql`DELETE FROM detail_dirty`
+      expect(await change(replaces)).toBe(0)
+    }
+  })
+
+  test('a run for landmarks rebuilds only what they queued, in a queue made before it told them apart', async () => {
+    await sql`DELETE FROM detail_dirty`
+    await sql`ALTER TABLE detail_dirty DROP COLUMN landmark`
+    await sql`INSERT INTO detail_dirty (layer, box) SELECT 'bridge_decks', box FROM bridge_deck_cells LIMIT 1`
+    expect(await landmarkDecksWaiting(sql)).toBe(0)
+    expect(await updateDecks(sql, flat(), 50, true)).toBe(0)
+    expect((await sql`SELECT 1 FROM detail_dirty`).length).toBe(1)
+    await store([])
+    expect(await store(roadways)).toBeGreaterThanOrEqual(0)
+    expect(await landmarkDecksWaiting(sql)).toBeGreaterThan(0)
+    expect(await updateDecks(sql, flat(), 50, true)).toBe(0)
+    expect(await landmarkDecksWaiting(sql)).toBe(0)
+    expect((await sql`SELECT landmark FROM detail_dirty`).map(r => r.landmark)).toEqual([false])
+    expect(await off(2, road, 15)).toBeLessThan(0.05)
+  }, 60_000)
 })
