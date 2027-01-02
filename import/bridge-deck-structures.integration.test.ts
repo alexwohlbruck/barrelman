@@ -2,7 +2,7 @@
  * Builds bridge decks for structures that carry more than one way, in a
  * throwaway schema on ground falling 1 in 10 to the south: a street with a tram running in each
  * carriageway, twin tracks on one viaduct, whose piers keep off the road under it, and a
- * carriageway meeting its slip road at a gore on the bridge.
+ * carriageway meeting its slip road at a gore on the bridge. Also reads the railway each deck's tile names.
  *
  * Run: BARRELMAN_INTEGRATION_TESTS=1 DATABASE_URL=postgresql://barrelman:barrelman@localhost:5434/scratch \
  *      bun test import/bridge-deck-structures.integration.test.ts
@@ -39,6 +39,10 @@ const ways: [number, string, Record<string, string>][] = [
   // A carriageway and its slip road, both on the bridge, leaving one node westward.
   [20, line([-80.826, 35.235], [-80.8275, 35.235]), { highway: 'secondary', oneway: 'yes', ...bridge }],
   [21, line([-80.826, 35.235], [-80.8275, 35.235 + 14 * M]), { highway: 'secondary_link', oneway: 'yes', ...bridge }],
+  // A monorail mapped as two ways, and a footbridge.
+  [30, line([-80.836, 35.238], [-80.8345, 35.238]), { railway: 'monorail', ...bridge }],
+  [31, line([-80.8345, 35.238], [-80.833, 35.238]), { railway: 'monorail', ...bridge }],
+  [32, line([-80.826, 35.23], [-80.8255, 35.23]), { highway: 'footway', ...bridge }],
 ]
 
 // Each 250 m pixel row 25 m lower than the one north of it, so twin tracks 4 m apart stand on ground 0.4 m apart.
@@ -116,5 +120,20 @@ run('bridge decks for shared structures', () => {
     const [{ piers, road }] = rows
     expect(piers.length).toBeGreaterThan(0)
     for (const at of piers) expect(Math.abs(at - road)).toBeGreaterThan(4 + 1)
+  })
+
+  test('a tile names the railway on a deck, and nothing on roads and paths', async () => {
+    const ddl = file('create-detail-views.sql')
+    const from = ddl.indexOf('CREATE OR REPLACE VIEW bridge_deck_tiles')
+    await sql.unsafe(ddl.slice(from, ddl.indexOf(';', ddl.indexOf('FROM bridge_decks;', from)) + 1))
+    const served = await sql<{ kind: string; railway: string | null; ways: string[] }[]>`
+      SELECT t.kind, t.railway, d.ways::text[] AS ways FROM bridge_deck_tiles t JOIN bridge_decks d USING (id)`
+    const of = (way: string) => served.filter(d => d.ways.includes(way)).map(d => d.railway)
+    expect(new Set([...of('30'), ...of('31')])).toEqual(new Set(['monorail']))
+    expect([...of('10'), ...of('11')]).not.toContain(null)
+    expect(new Set([...of('10'), ...of('11')])).toEqual(new Set(['light_rail']))
+    // A tram in a carriageway rides on the road's deck.
+    expect([...of('1'), ...of('20'), ...of('32')].length).toBeGreaterThan(2)
+    expect(served.filter(d => d.kind !== 'rail').every(d => d.railway === null)).toBe(true)
   })
 })
