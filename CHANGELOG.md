@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+* **Walkways beside a bridge's verge narrow evenly.** A walkway widened to close the verge beside a roadway eases back over several metres where the verge opens, instead of stepping in by its whole width. Rebuild bridge decks to see it.
+
 ## [0.10.109] - 2027-01-02
 
 ### Fixed
