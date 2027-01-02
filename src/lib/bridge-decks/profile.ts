@@ -31,6 +31,8 @@ export type Way = {
   /** OSM `layer`, at least 1; `untagged` where the way has none and 1 is assumed. */
   layer: number
   untagged?: boolean
+  /** Its `layer` and `level` as mapped, `/` between them: ways that say different things are not on one surface. */
+  storey?: string
   /** Whether it is a span that opens for ships. */
   movable?: boolean
   /** Whether it is a rack railway, which climbs steeper than a train. */

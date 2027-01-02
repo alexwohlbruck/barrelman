@@ -372,6 +372,36 @@ run('incremental bridge decks', () => {
     }, 60_000)
   })
 
+  describe('a junction on a long outline', () => {
+    // 1.5 km long, over two cells of an update: a street at its west end, another at its east end that never meets it.
+    const N = 35.237
+    const area = `POLYGON((-80.838 ${N - 0.0005}, -80.8205 ${N - 0.0005}, -80.8205 ${N + 0.0005}, -80.838 ${N + 0.0005}, -80.838 ${N - 0.0005}))`
+    const insert = (id: number, wkt: string, tags: Record<string, string>, type = 'line') => `INSERT INTO geo_places (id, osm_type, osm_id, categories, tags, geom, geom_type) VALUES
+      ('way/${id}', 'W', ${id}, '{${tags.highway ? 'highway/' + tags.highway : 'man_made/bridge'}}', '${JSON.stringify(tags)}', ST_GeomFromText('${wkt}', 4326), '${type}')`
+    const street = insert(20, line([-80.8375, N], [-80.835, N], [-80.833, N]), road(bridge))
+    const far = insert(21, line([-80.8235, N], [-80.821, N]), road(bridge))
+    const across = insert(22, line([-80.835, N - 0.0004], [-80.835, N], [-80.835, N + 0.0004]), road(bridge))
+    const whole = async (way: number) => (await sql<{ whole: boolean }[]>`SELECT whole IS NOT NULL AS whole FROM bridge_decks WHERE ${String(way)} = ANY(ways::text[])`)[0]?.whole
+    const cycle = async (ids: string[], change: string) => {
+      await replay(ids, ids, change)
+      expect(await updateDecks(sql, flat(), 100)).toBe(0)
+    }
+    const all = ['way/20', 'way/21', 'way/22', 'way/23']
+    afterAll(() => cycle(all, `DELETE FROM geo_places WHERE id = ANY('{${all}}')`), 60_000)
+
+    test('reaches the decks at its other end when a junction comes and goes, kept ones too', async () => {
+      await cycle(['way/20', 'way/21', 'way/23'], [street, far, insert(23, area, { man_made: 'bridge' }, 'area')].join(';'))
+      expect([await whole(20), await whole(21)]).toEqual([false, false])
+      await cycle(['way/22'], across)
+      expect([await whole(20), await whole(21), await whole(22)]).toEqual([true, true, true])
+      await sql`UPDATE bridge_decks SET kept = true WHERE '21' = ANY(ways::text[])`
+      await cycle(['way/22'], `DELETE FROM geo_places WHERE id = 'way/22'`)
+      expect([await whole(20), await whole(21)]).toEqual([false, false])
+      const [{ kept }] = await sql`SELECT kept FROM bridge_decks WHERE '21' = ANY(ways::text[])`
+      expect(kept).toBe(true)
+    }, 120_000)
+  })
+
   describe('a road markings queue from before detail_dirty', () => {
     test('moves over with the failed runs it counted', async () => {
       await sql.unsafe(`CREATE TABLE road_markings_dirty (box geometry(Polygon, 4326), queued_at timestamptz DEFAULT now(), attempts int);

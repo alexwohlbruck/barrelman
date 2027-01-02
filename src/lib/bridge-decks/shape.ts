@@ -46,6 +46,16 @@ export const within = (p: Point, rings: Point[][]) => inside(p, rings[0]) && !ri
 /** Whether a deck lies in an outline: at least half its points do. The one rule for naming a deck after an outline and shaping it to one. */
 export const inOutline = (points: Point[], rings: Point[][]) => points.filter(p => within(p, rings)).length * 2 >= points.length
 
+/** A name for each outline of its own: a relation draws several areas under one id, and they are bridges apart. */
+export function outlineNames(outlines: Outline[]): string[] {
+  const seen = new Map<string, number>()
+  return outlines.map(({ id }) => {
+    const n = seen.get(id) ?? 0
+    seen.set(id, n + 1)
+    return n ? `${id}#${n}` : id
+  })
+}
+
 /** Unit tangent and left normal at a sample, in mercator directions. */
 function frame(points: Point[], i: number): { t: Point; n: Point } {
   const [a, b] = [points[Math.max(0, i - 1)], points[Math.min(points.length - 1, i + 1)]]

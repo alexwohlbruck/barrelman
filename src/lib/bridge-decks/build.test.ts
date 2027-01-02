@@ -673,6 +673,61 @@ describe('buildDecks on a lid over a sunken road', () => {
     }
   })
 
+  /** A street with an aisle off it on the lid, over the motorway, and whatever else `over` adds. */
+  const junction = (aisle: Partial<Way> = {}, over: Partial<DeckInput> = {}, terrain: { load(): Promise<void>; at: (p: Point) => number } = trench) => buildDecks(input({
+    ways: [way(1, 0, 120), way(3, 120, 300), { ...way(2, 0, 0), points: [east(120), east(120, 30), east(165, 30)], ...aisle }, ...(over.ways ?? [])],
+    outlines: over.outlines ?? [lid], onGround: over.onGround ?? new Set([key(east(0)), key(east(300))]), crossed: over.crossed ?? [motorway(true)],
+  }), terrain)
+  const on = <T extends { ways: number[] }>(decks: T[], id: number) => decks.find(d => d.ways.includes(id))!
+
+  it('keeps an aisle on a lid at the height its way or its outline is mapped at', async () => {
+    // The aisle runs 37.5 m: it is up at 203 m in its middle, as its `ele` says.
+    const up = on(await junction({ ele: 203 }), 2)
+    expect(Math.max(...up.heights)).toBeGreaterThanOrEqual(202.9)
+    expect(on(await junction({ ele: 203 }), 1).heights[0]).toBeCloseTo(200, 1)
+    // A lid whose outline is mapped higher than its terrain is, all the way across.
+    const mapped = await junction({}, { outlines: [{ ...lid, top: 202 }] })
+    expect(Math.max(...mapped.flatMap(d => d.heights))).toBeGreaterThanOrEqual(201.9)
+  })
+
+  it('leaves a bridge on another island of the same relation alone', async () => {
+    // 300 m east of the lid and its junction, a bridge of its own over a dip the terrain has.
+    const island = { id: lid.id, rings: [[east(590, 8), east(710, 8), east(710, -8), east(590, -8), east(590, 8)]] }
+    const dip = { async load() {}, at: (p: Point) => (Math.abs(p[0] - east(650)[0]) < 3 * band ? 192 : trench.at(p)) }
+    const over = (outlines: DeckInput['outlines']) => junction({}, { ways: [way(4, 600, 700)], outlines, onGround: new Set([0, 300, 600, 700].map(m => key(east(m)))) }, dip)
+    const [together, apart] = [on(await over([lid, island]), 4), on(await over([lid, { ...island, id: 'way/10' }]), 4)]
+    expect(together.whole).toBeUndefined()
+    expect(together.heights).toEqual(apart.heights)
+    expect(together.sides).toEqual(apart.sides)
+    expect(Math.min(...together.heights)).toBeGreaterThan(199)
+    // It is still named for the relation, and the lid still one deck.
+    expect(together.bridge).toBe(lid.id)
+    expect(on(await over([lid, island]), 1).whole).toEqual(lid.rings)
+  })
+
+  it('takes roads that cross without a shared node, or on levels of their own, for separate decks', async () => {
+    const across: Way = { ...way(5, 0, 0), points: [east(200, -55), east(200, 55)] }
+    for (const d of await junction({}, { ways: [across] })) expect(d.whole).toBeUndefined()
+    // With a node of the street where it crosses, it is a junction like the aisle's.
+    const met = await buildDecks(input({
+      ways: [way(1, 0, 200), way(3, 200, 300), { ...across, points: [across.points[0], east(200), across.points[1]] }],
+      outlines: [lid], onGround: new Set([key(east(0)), key(east(300))]), crossed: [motorway(true)],
+    }), trench)
+    for (const d of met) expect(d.whole).toEqual(lid.rings)
+    // So do a `layer` or a `level` that differ, though both count as the lowest layer.
+    for (const storey of [{ storey: '0/1' }, { storey: '1/2' }]) for (const d of await junction(storey, { ways: [{ ...way(6, 0, 300), points: [east(0, 40), east(300, 40)], storey: '1/1' }] })) expect(d.whole).toBeUndefined()
+  })
+
+  it('tells the outline that holds most of a road, whichever comes first', async () => {
+    // Another outline covers the west half of the lid, as where one bridge was drawn over by its neighbour.
+    const half = { id: 'way/8', rings: [[east(-10, 60), east(180, 60), east(180, -60), east(-10, -60), east(-10, 60)]] }
+    for (const outlines of [[half, lid], [lid, half]]) {
+      const street = on(await junction({}, { outlines }), 3)
+      expect(street.bridge).toBe(lid.id)
+      expect(street.whole ?? lid.rings).toEqual(lid.rings)
+    }
+  })
+
   it('stays on the lid over a covered road under it, cleared from the road\'s own level beyond it', async () => {
     expect(await street([motorway(true)])).toBeLessThan(200.5)
     // So it does over one not mapped as covered, where the terrain shows no cutting under it: that is the lid.
