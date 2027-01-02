@@ -19,7 +19,7 @@ import {
   type AdminTaskResult,
 } from './admin.service'
 
-import { importLandmarks, type ImportResult } from './landmark-import.service'
+import { importLandmarks, landmarkDecksWaiting, type ImportResult } from './landmark-import.service'
 import { reconcileBilling } from './billing-reconcile.service'
 import { refreshFeedLicenses } from './gtfs.service'
 import { invalidateFeedTerms } from './feed-license.service'
@@ -29,6 +29,36 @@ export type LogFn = (text: string) => void
 
 function reportSkipped(log: LogFn, result: ImportResult) {
   for (const s of result.sources) for (const skip of s.skipped) log(`  ${s.source} skipped ${skip}`)
+}
+
+/**
+ * Import landmarks, then have the ops worker rebuild the bridge decks imports
+ * have queued: a model appears at once, and until its bridge is rebuilt the
+ * decks there keep their own piers inside it. Asked after every import, one
+ * with nothing new too, so entries the import at startup queued, or a run
+ * left, are picked up within the hour. One failed source does not hold back
+ * the others' bridges.
+ */
+async function importLandmarksAndDecks(log: LogFn, full: boolean) {
+  try {
+    reportSkipped(log, await importLandmarks({ full, log }))
+  } finally {
+    await rebuildLandmarkDecks(log).catch((err) => log(`bridge decks: could not start their rebuild: ${err instanceof Error ? err.message : err}`))
+  }
+}
+
+async function rebuildLandmarkDecks(log: LogFn) {
+  const waiting = await landmarkDecksWaiting()
+  if (!waiting) return
+  // Loaded here: the job runner imports this file.
+  const { startJob, JobConflictError } = await import('./job-runner.service')
+  try {
+    const job = await startJob('osm-bridge-decks-update', { BRIDGE_DECKS_LANDMARKS: true })
+    log(`bridge decks: ${waiting} areas under landmark models to rebuild, in job ${job.id}`)
+  } catch (err) {
+    if (!(err instanceof JobConflictError)) throw err
+    log(`bridge decks: ${waiting} areas under landmark models wait for the run in progress, and the next import`)
+  }
 }
 
 /** Report the structured result of an admin.service task into the log stream. */
@@ -100,8 +130,8 @@ export const INTERNAL_HANDLERS: Record<string, (log: LogFn) => Promise<void>> = 
     if (r.errors && !r.updated) throw new Error('No feed licence could be read; check TRANSITLAND_API_KEY')
   },
 
-  'landmarks:import': async (log) => reportSkipped(log, await importLandmarks({ log })),
-  'landmarks:import-full': async (log) => reportSkipped(log, await importLandmarks({ full: true, log })),
+  'landmarks:import': (log) => importLandmarksAndDecks(log, false),
+  'landmarks:import-full': (log) => importLandmarksAndDecks(log, true),
 
   'billing:reconcile': async (log) => {
     await reconcileBilling(log)

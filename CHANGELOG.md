@@ -10,6 +10,20 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.109] - 2027-01-02
+
+### Fixed
+
+* **Long bridges drawn by several models follow every survey.** A road mapped as one way across several landmark models took its heights from only one of them, so the rest of the bridge stood at guessed heights: up to 15 m too low on the Pulaski Skyway. Rebuild the bridge decks there after upgrading.
+
+## [0.10.108] - 2027-01-01
+
+### Fixed
+
+* **New bridge models lose the map's own piers straight away.** Importing landmarks now rebuilds the bridges under new, changed and removed models, where before they waited for a nightly update with "Update bridge decks" on. Bridges whose model has no surveyed heights are rebuilt too.
+
+## [0.10.107] - 2027-01-01
+
 ### Fixed
 
 * **Bridges built into a slope keep every height mapped on them.** An `ele` on a deck's node was left out where the terrain lies more than 1 m over it, though the terrain there is the bank or the deck above. It now counts where the deck runs through it from the heights on either side. Levelling a ramp with the road beside it no longer moves it off such a height either. Rebuild the decks concerned to see it. A deck that comes out from under another at its end lands on the road there, no longer 2 m below its last mapped height. Nor does a deck climb to the street over a tunnel it runs into, or to a wall where it goes on as another deck.
