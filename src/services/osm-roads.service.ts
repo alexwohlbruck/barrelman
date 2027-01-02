@@ -101,7 +101,7 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
         AND (g.tags ? 'area:highway' OR g.tags->>'highway' = ANY(${PATHWAYS})
           OR g.tags->>'amenity' = 'parking_space'
           OR g.tags->>'road_marking' = 'restriction' OR g.tags->>'traffic_calming' = 'painted_island'
-          OR (g.tags->>'layer' = ANY(${RAISED}) AND (g.tags->>'landuse' = ANY(${PLANTED.landuse})
+          OR (g.tags->>'layer' ~ ${RAISED} AND (g.tags->>'landuse' = ANY(${PLANTED.landuse})
             OR g.tags->>'leisure' = ANY(${PLANTED.leisure}) OR g.tags->>'natural' = ANY(${PLANTED.natural})))
           OR (g.tags->>'highway' = ANY(${MOTOR}) AND COALESCE(g.tags->>'area', 'no') = 'no'))
       UNION

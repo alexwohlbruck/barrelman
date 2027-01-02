@@ -14,6 +14,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 * **Lawns and beds on decks.** Raw road tiles (`osm_roads`) carry planted areas mapped above the ground: `landuse=grass`, `flowerbed`, `meadow` and `village_green`, `leisure=garden`, and `natural=shrubbery`, `scrub`, `grassland` and `heath`, with a `layer` of 1 or more. A map that lays planting on the terrain hides these under the deck they are on. The format is unchanged. An instance that serves these tiles from a file has them after the file is built again.
 
+### Fixed
+
+* **No false corners at the edge of an extract.** In a road file, an outline (a parking lot, a painted area) of which an extract holds only some corners became a smaller one, closed across the gap. It is now left out there. Build the file from an extract that reaches past the area you serve to have it whole.
+
 ## [0.10.109] - 2027-01-02
 
 ### Fixed

@@ -62,8 +62,9 @@ export const PLANTED = {
   leisure: ['garden'],
   natural: ['shrubbery', 'scrub', 'grassland', 'heath'],
 }
-/** The layers above the ground that count. */
-export const RAISED: string[] = ['1', '2', '3', '4', '5']
+/** A `layer` above the ground, for Postgres too. */
+export const RAISED = '^[1-9][0-9]?$'
+const raised = new RegExp(RAISED)
 
 /**
  * Whether an outline is a bed or lawn above the ground: on a deck over a
@@ -71,7 +72,7 @@ export const RAISED: string[] = ['1', '2', '3', '4', '5']
  * would lie hidden under the deck it is on.
  */
 export const isRaisedPlanting = (tags: RawTags) =>
-  !!tags && RAISED.includes(tags.layer) && Object.entries(PLANTED).some(([key, values]) => values.includes(tags[key] ?? ''))
+  !!tags && raised.test(tags.layer ?? '') && Object.entries(PLANTED).some(([key, values]) => values.includes(tags[key] ?? ''))
 
 /** What grows there. On other ways these say nothing about the street. */
 const PLANTED_KEYS = new Set([...WAY_KEYS, ...Object.keys(PLANTED)])

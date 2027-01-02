@@ -9,7 +9,7 @@ import {
 import { decodeRoadTile } from './decode'
 import { cellAt, cellKey, RoadFile, RoadFileWriter } from './file'
 import { encodeRoadTile } from './format'
-import { isArea, MOTOR, PATHWAYS, RAILWAYS, ROAD_FILTERS, roadReach, touches } from './select'
+import { keptAs, isArea, MOTOR, PATHWAYS, RAILWAYS, ROAD_FILTERS, roadReach, touches } from './select'
 
 const INFO = { zoom: 13, osmDate: '2026-12-21T21:21:00Z', builtAt: '2026-12-22T00:00:00Z', ways: 3, attribution: '', licence: '' }
 const TILE = [15, 9649, 12315] as const
@@ -221,10 +221,25 @@ describe('which ways are roads', () => {
     for (const tags of [{ landuse: 'grass' }, { landuse: 'flowerbed' }, { leisure: 'garden' }, { natural: 'shrubbery' }] as Record<string, string>[]) {
       expect(roadReach({ ...tags, layer: '1' }, true)).toBe('near')
       expect(roadReach({ ...tags, layer: '1' }, false)).toBeNull()
-      for (const layer of ['0', '-1', 'x']) expect(roadReach({ ...tags, layer }, true)).toBeNull()
+      for (const layer of ['6', '10']) expect(roadReach({ ...tags, layer }, true)).toBe('near')
+      for (const layer of ['0', '-1', 'x', '1x']) expect(roadReach({ ...tags, layer }, true)).toBeNull()
       expect(roadReach(tags, true)).toBeNull()
     }
     expect(roadReach({ leisure: 'pitch', layer: '1' }, true)).toBeNull()
+  })
+
+  test('an outline clipped by the edge of an extract is no smaller outline', () => {
+    const [lawn, lot, loop] = [{ landuse: 'grass', layer: '1' }, { amenity: 'parking' }, { highway: 'service' }] as Record<string, string>[]
+    const refs = [1, 2, 3, 4, 5, 1]
+    for (const tags of [lawn, lot]) {
+      expect(keptAs(tags, refs, refs)).toBe('area')
+      // Three of its five corners would make a triangle, and the first node missing an open line.
+      expect(keptAs(tags, refs, [1, 2, 3, 1])).toBeNull()
+      expect(keptAs(tags, refs, [2, 3, 4, 5])).toBeNull()
+    }
+    // A road goes as far as it is known.
+    expect(keptAs(loop, refs, [2, 3, 4, 5])).toBe('line')
+    expect(keptAs({ highway: 'residential' }, [1, 2, 3], [1, 2])).toBe('line')
   })
 
   test('a closed road is a loop unless it says it is an area', () => {

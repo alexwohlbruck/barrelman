@@ -5,7 +5,7 @@
  * file rather than the database, and as import/osm2pgsql.lua for what counts
  * as an area.
  */
-import { isPaintedArea, isRaisedPlanting, RAISED, type RawTags } from './tags'
+import { isPaintedArea, isRaisedPlanting, type RawTags } from './tags'
 
 export const MOTOR = [
   'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
@@ -35,7 +35,7 @@ export const ROAD_FILTERS = [
   'w/path=sidewalk,crossing', 'w/cycleway=crossing', 'w/area:highway', 'w/amenity=parking,parking_space',
   'w/road_marking=restriction', 'w/traffic_calming=painted_island',
   // For planting above the ground. By layer, as there is far more planting on the ground.
-  `w/layer=${RAISED.join(',')}`,
+  `w/layer=${Array.from({ length: 99 }, (_, i) => i + 1).join(',')}`,
 ]
 
 /** `fast` roads reach further into neighbouring tiles than the rest. */
@@ -77,6 +77,19 @@ export function roadReach(tags: NonNullable<RawTags>, closed: boolean): RoadReac
  */
 function isStructure(tags: NonNullable<RawTags>): boolean {
   return tags.aeroway === 'runway' || tags.barrier === 'kerb' || railway.has(tags.railway) || tags.public_transport === 'platform' || tags.man_made === 'pier'
+}
+
+/**
+ * How a road file keeps a way of which only some nodes have a position, as at
+ * the edge of an extract: as an area, a line, or not at all. `refs` are all of
+ * its nodes, `placed` those with a position.
+ */
+export function keptAs(tags: NonNullable<RawTags>, refs: readonly number[], placed: readonly number[]): 'area' | 'line' | null {
+  const closed = refs.length > 2 && refs[0] === refs.at(-1)
+  if (placed.length < 2 || !roadReach(tags, closed)) return null
+  if (!isArea(tags, closed)) return 'line'
+  // What is left of an outline is another shape: closed across the gap, or open.
+  return placed.length === refs.length ? 'area' : null
 }
 
 /** A closed way is a surface, except a road that only loops back to where it began. */

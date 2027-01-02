@@ -22,7 +22,7 @@ import { parseArgs } from 'node:util'
 import { cellAt, cellKey, ROAD_FILE_ZOOM, RoadFile, RoadFileWriter } from '../src/lib/osm-roads/file'
 import { encodeRoadTile, Writer, type RoadNode, type RoadWay, type TagList } from '../src/lib/osm-roads/format'
 import { RING_FILTERS, relationRings, ringOf, type AreaRelation } from '../src/lib/osm-roads/rings'
-import { isArea, ROAD_FILTERS, roadReach, touches, type Box } from '../src/lib/osm-roads/select'
+import { keptAs, ROAD_FILTERS, touches, type Box } from '../src/lib/osm-roads/select'
 import { roadNodeTags, roadWayTags } from '../src/lib/osm-roads/tags'
 
 const { values: args } = parseArgs({
@@ -351,8 +351,10 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
         if (!list) continue
         const way: Record_ = { id, area: false, refs: [], lng: [], lat: [], marks: [], tags: [] }
         const points = list.split(',')
+        const all: number[] = []
         for (const point of points) {
           const [x, y] = [point.indexOf('x'), point.indexOf('y')]
+          all.push(Number(x < 0 ? point.slice(1) : point.slice(1, x)))
           // A node outside the extract has no position.
           if (x < 0 || y <= x + 1) {
             missing++
@@ -365,9 +367,9 @@ async function readRoads(pbf: string, index: string, buckets: Buckets, sets: Tag
           way.marks.push(tagged.find(ref))
         }
         if (parts.has(id) && way.refs.length === points.length) parts.set(id, way)
-        const closed = points.length > 2 && way.refs.length > 2 && way.refs[0] === way.refs.at(-1)
-        if (way.refs.length < 2 || !roadReach(tags, closed)) continue
-        store({ ...way, area: isArea(tags, closed), tags: roadWayTags(tags) })
+        const as = keptAs(tags, all, way.refs)
+        if (!as) continue
+        store({ ...way, area: as === 'area', tags: roadWayTags(tags) })
         if (++ways % 5_000_000 === 0) log(`${ways} roads read`)
       }
     }
