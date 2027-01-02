@@ -10,6 +10,10 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Optional lidar heights for bridges.** Build Bridge Decks and Update Bridge Decks can use measured profiles derived offline from USGS point clouds. `import/roll-out-bridge-decks.ts` swaps them in for an area at once and rolls back exactly, and `BRIDGE_DECKS_LIDAR` in ops names the file. Tile formats do not change. A deck keeps its height where OSM has one, where it would change places with a way it crosses, and where it would leave a new step at its landing. The structure audit now counts walkways among crossings that lack room.
+
 ## [0.10.109] - 2027-01-02
 
 ### Fixed
@@ -41,7 +45,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Added
 
-* **Optional lidar heights for bridges.** Build Bridge Decks and Update Bridge Decks can use measured profiles derived offline from USGS point clouds. `import/roll-out-bridge-decks.ts` swaps them in for an area at once and rolls back exactly, and `BRIDGE_DECKS_LIDAR` in ops names the file. Tile formats do not change. A deck keeps its height where OSM has one, where it would change places with a way it crosses, and where it would leave a new step at its landing. The structure audit now counts walkways among crossings that lack room.
 * **Flags on flagpoles.** `street_objects` tiles say in `flag` what a flagpole flies where OpenStreetMap does: `US`, `US-NC` or a Wikidata id, up to three parted by `;`. `GET /tiles/objects/flags/{key}` gives the picture of each. 475 flags of countries, states, regions and some cities and organisations are known; brands are left out. The field is empty until the next rebuild of `street_objects`, which starts by itself after the update.
 
 * **Landmarks over ground the terrain has wrong.** A landmark tile's `fillholes` marks a model whose site the terrain survey caught still dug out, so a map can fill the hole before standing it there. The next landmark import reads it without waiting for a new release.
