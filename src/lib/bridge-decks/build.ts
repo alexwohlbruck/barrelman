@@ -63,7 +63,7 @@ import {
   LOST,
   lostEnd,
 } from './profile'
-import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
+import { alongSpan, clearanceNeeds, DECK_DEPTH, hungStretch, levelNeeds, MAX_DECK, PIN_BELOW, SEAMARK_REACH, trustedPins, type Seamark } from './elevation'
 import { climbs, pinnedSamples, RUN_OUT, runOut, runsOut, unbent } from './runout'
 import { heldTo, inOutline, rayHit, shapeDecks, within, type Outline } from './shape'
 import { BELIEVED_GRADE, chartedWays, type Charted } from './charted'
@@ -1186,6 +1186,52 @@ function tooSteep(chain: Chain, ground: number[], heights: Array<number | undefi
   return Math.abs(a - b) > Math.max(MAX_GRADE * along(chain.points)[chain.points.length - 1], Math.abs(level[0] - level[1]))
 }
 
+/** How far in from a deck's end the terrain may already be what stands at it, in metres. */
+const STEPPED = 20
+
+/** The sample before a step up in the terrain at a deck's end, steeper than any road: the nearest to it that is as low as the ground there. */
+function beforeStep(g: number[], d: number[], end: 0 | 1): number | null {
+  const last = end ? g.length - 1 : 0
+  const near = d.flatMap((v, i) => (i !== last && Math.abs(v - d[last]) <= STEPPED ? [i] : []))
+  if (!near.length) return null
+  const low = Math.min(...near.map(i => g[i]))
+  const foot = near.filter(i => g[i] <= low + WALL.rough).reduce((a, b) => (Math.abs(b - last) < Math.abs(a - last) ? b : a))
+  const rise = g[last] - g[foot]
+  return rise < WALL.rise || rise < WALL.steep * Math.abs(d[last] - d[foot]) ? null : foot
+}
+
+/**
+ * Terrain at the ends of decks that is not the ground there, set to what lies
+ * before it. Where one deck goes on as another, it is a wall or a pier if the
+ * ground steps down from it along both, or along the one that is not under a
+ * roof, which a height on its nodes below the terrain shows. At a tunnel's mouth it is the street
+ * or the hill over the tunnel if no road climbs up to it from the deck's other
+ * end, but one does reach the ground before the step; else the deck is a
+ * viaduct that runs into the hill up there.
+ */
+function unstepped(shaped: Chain[], ground: Array<number[] | null>, grounded: Array<[boolean, boolean]>, mouths?: Set<string>) {
+  const level = (k: number, end: 0 | 1, foot: number) => {
+    const g = ground[k]!
+    for (let i = end ? g.length - 1 : 0; i !== foot; i += end ? -1 : 1) g[i] = g[foot]
+  }
+  const roofs = (k: number, d: number[]) => pinsAlong(shaped[k], d, ground[k]!).some(p => p.height < heightAt(d, ground[k]!, p.at) - PIN_BELOW)
+  const ends = shaped.flatMap((c, k) => (ground[k] ? ([0, 1] as const).map(end => ({ k, end, at: key(c.points[end ? c.points.length - 1 : 0]), d: along(c.points) })) : []))
+  const joints = new Map<string, typeof ends>()
+  for (const e of ends) if (!grounded[e.k][e.end]) joints.set(e.at, [...(joints.get(e.at) ?? []), e])
+  for (const at of joints.values()) {
+    const open = at.filter(e => !roofs(e.k, e.d)).map(e => ({ ...e, foot: beforeStep(ground[e.k]!, e.d, e.end) }))
+    if (at.length > 1 && open.length && open.every(e => e.foot !== null)) for (const e of open) level(e.k, e.end, e.foot!)
+  }
+  for (const { k, end, at, d } of ends) {
+    if (!mouths?.has(at)) continue
+    const g = ground[k]!
+    const foot = beforeStep(g, d, end)
+    const [last, other] = end ? [g.length - 1, 0] : [0, g.length - 1]
+    const reached = (i: number) => Math.abs(g[i] - g[other]) <= MAX_GRADE * Math.abs(d[i] - d[other])
+    if (foot !== null && foot !== other && !reached(last) && reached(foot)) level(k, end, foot)
+  }
+}
+
 /** Ground under each deck, and the road each grounded end lands on, loaded a few decks at a time and nearby decks together. */
 async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, grounded: Array<[boolean, boolean]>, onward: Point[][], ground: Ground, roadsOnly: Point[][], marks: Marks, racks: Set<number>, mouths?: Set<string>) {
   const out: Array<number[] | null> = shaped.map(() => null)
@@ -1204,7 +1250,9 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
   const read = (points: Point[]) => points.map(p => ground.at(p))
   for (let i = 0; i < order.length; i += GROUND_BATCH) {
     const batch = order.slice(i, i + GROUND_BATCH)
-    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road', WALL.far, mouths) : []))
+    // Past a tunnel's mouth the terrain is what lies on the tunnel.
+    const atMouth = (k: number) => [shaped[k].points[0], shaped[k].points[shaped[k].points.length - 1]].map(p => !!mouths?.has(key(p))) as [boolean, boolean]
+    const out_ = (k: number) => ([0, 1] as const).map(end => (grounded[k][end] && !atMouth(k)[end] ? beyond(shaped[k].points, end, onward, shaped[k].kind === 'road', WALL.far, mouths) : []))
     await ground.load(batch.flatMap(k => [...shaped[k].points, ...edges[k][0], ...edges[k][1], ...out_(k).flat()]))
     for (const k of batch) {
       const g = filled(besideGround(read(shaped[k].points), read(edges[k][0]), read(edges[k][1]), along(shaped[k].points)))
@@ -1237,6 +1285,7 @@ async function groundUnder(shaped: Chain[], edges: Array<[Point[], Point[]]>, gr
       lands[k] = lands[k].map((l, end) => (l?.far && overruled(shaped[k], end, l.height, marks) ? null : l)) as [Landing | null, Landing | null]
     }
   }
+  unstepped(shaped, out, grounded, mouths)
   const moved = foundEnds(shaped, out, grounded, lands, lost)
   for (const [k, g] of out.entries())
     if (g && !moved.has(k) && grounded[k][0] && grounded[k][1] && tooSteep(shaped[k], g, lands[k].map(l => l?.height)))

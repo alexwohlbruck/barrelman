@@ -528,6 +528,34 @@ describe('buildDecks', () => {
     expect(await end(216)).toBeCloseTo(210, 1)
   })
 
+  describe('terrain that steps up at an end', () => {
+    const m = (p: Point) => (p[0] - east(0)[0]) / (east(1)[0] - east(0)[0])
+    const land = (at: (m: number) => number) => ({ async load() {}, at: (p: Point) => at(m(p)) })
+    const ends = (to: number) => new Set([key(east(0)), key(east(to))])
+
+    it('is the street over a tunnel the deck runs into', async () => {
+      const build = async (mouths: Set<string>) => (await buildDecks({ ...input({ ways: [way(1, 0, 72)], onGround: ends(72) }), mouths }, land(x => (x > 69 ? 205 : 200))))[0].heights
+      const z = await build(new Set([key(east(72))]))
+      expect(Math.max(...z)).toBeLessThan(200.1)
+      expect((await build(new Set())).at(-1)).toBeCloseTo(205, 1)
+    })
+
+    it('is the hill a viaduct runs into, whatever lies below it', async () => {
+      const valley = land(x => (x < 6 ? 200 : x > 297 ? 204 : 185))
+      const z = (await buildDecks({ ...input({ ways: [way(1, 0, 300)], onGround: ends(300) }), mouths: new Set([key(east(300))]) }, valley))[0].heights
+      expect(z.at(-1)).toBeCloseTo(204, 1)
+      expect(Math.min(...z)).toBeGreaterThan(199)
+    })
+
+    it('is a wall where one deck goes on as another and the ground steps down from it along both', async () => {
+      const ways = [way(1, 0, 90), { ...way(2, 90, 180), layer: 2 }]
+      const wall = (to: number) => land(x => (Math.abs(x - 90) < 3 ? 206 : x < 90 ? 200 : to))
+      const top = async (to: number) => Math.max(...(await buildDecks(input({ ways, onGround: ends(180) }), wall(to))).flatMap(d => d.heights))
+      const [both, one] = [await top(200), await top(206)]
+      expect(both).toBeLessThan(one - 1)
+    })
+  })
+
   it('leaves out a scrap of footbridge meeting nothing at either end, but keeps a short road bridge', async () => {
     const decks = await buildDecks(input({
       ways: [{ id: 1, points: [east(0), east(20)], kind: 'path', layer: 1, width: 3 }, { id: 2, points: [east(0, 50), east(20, 50)], kind: 'road', layer: 1, width: 8 }],
