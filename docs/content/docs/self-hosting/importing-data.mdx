@@ -851,6 +851,17 @@ Bike lockers and sheds have a `kind` of their own, `bicycle_lockers` and
 
 `street_objects` has `colour` too, and `cap`, the colour of a hydrant's top.
 
+`flag` says what a flagpole flies, where its tags name it: keys such as `US`,
+`US-NC` or a Wikidata id, up to three with the topmost first, parted by `;`.
+`/tiles/objects/flags/<key>` has the picture of each. It comes from
+`flag:wikidata`, else `flag:name`, `subject:wikidata`, `subject` or `country`,
+whichever is there first. All but the id must fit `flag:type` and mean one flag:
+the name of a state counts only with its `country`, and an old or disputed flag is
+found by its id alone. What is left open has no `flag`. It is never worked out from
+where the pole stands. The names and pictures are written by
+`tools/flags/build.py` from the name-suggestion-index, Wikidata and Wikimedia
+Commons; brands are left out. `assets/objects/flags/index.json` names whom to credit.
+
 A bench looks at what is right beside it first: it turns its back to a building
 within 3 m, a wall or fence within 2 m, or grass, a garden or shrubs within 1.5 m,
 and faces water within 5 m or a playground within 3 m. A bench mapped as a line or
@@ -1000,7 +1011,11 @@ out: more than 0.5 m away, and farther than 10 % reaches from there. A
 way is found by its OSM id, or, once OSM has renumbered it, by lying along the
 profile. Within 12 m of an end on the ground the survey pins nothing, so the
 deck still meets the terrain there, or an `ele` tagged at the end. An import that adds, changes or withdraws a
-profile queues the decks near it, and Update Bridge Decks rebuilds them. A
+profile, or a bridge's model, queues the decks there. The scheduled import, and
+one run from the console, then starts Update Bridge Decks for those alone,
+whatever OSM Update's "Update bridge decks" switch says; until it is done the
+decks keep their own piers inside the new model. After `bun run
+landmarks:import` from a shell, the next scheduled import starts it. A
 dataset release imported before Barrelman read these is not read again until
 the next one: run "Import 3D landmarks (full)" once after upgrading.
 

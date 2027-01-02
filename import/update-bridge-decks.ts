@@ -22,6 +22,11 @@
  * dropped after three. Steps aside, leaving the queue, while Build Bridge Decks runs,
  * and where the file BRIDGE_DECKS_LIDAR names is broken or not the one a rollout stands on.
  *
+ * With BRIDGE_DECKS_LANDMARKS=1 it takes only the entries a landmark import
+ * queued, and leaves the rest waiting. The import job starts that itself, so a
+ * new bridge model is not left standing among the deck's own piers where
+ * nightly updates leave the queue alone.
+ *
  * Called by update-osm.sh after each replication run, and runnable on its own.
  * Exits 1 when a cell failed, which update-osm.sh reports as a warning.
  */
@@ -31,6 +36,7 @@ import { dbUrl, onnotice } from '../src/db'
 import { Dem, DEM_TILES, demConfigured } from '../src/lib/bridge-decks/dem'
 import { mercator } from '../src/lib/bridge-decks/profile'
 import { blockOf, cells, entriesOver, entryIndex, maxCellsFrom, pick, skipReason, strays, type Entry } from '../src/lib/bridge-decks/queue'
+import { landmarkDecksWaiting } from '../src/services/landmark-import.service'
 import { coveredParts, lidarFile, lidarMismatch, LOCK, missingTables, rebuildCells } from './bridge-deck-cells'
 
 const MAX_ATTEMPTS = 3
@@ -39,7 +45,7 @@ const log = (message: string) => console.log(`[${new Date().toISOString().slice(
 
 type Sql = postgres.Sql
 
-async function main(sql: Sql, maxCells: number): Promise<number> {
+async function main(sql: Sql, maxCells: number, landmarks: boolean): Promise<number> {
   const missing = await missingTables(sql)
   const [{ queue }] = await sql`SELECT to_regclass('detail_dirty') IS NOT NULL AS queue`
   const queued = queue
@@ -62,7 +68,7 @@ async function main(sql: Sql, maxCells: number): Promise<number> {
       return 0
     }
     try {
-      return await updateDecks(sql, new Dem(), maxCells)
+      return await updateDecks(sql, new Dem(), maxCells, landmarks)
     } finally {
       await lock`SELECT pg_advisory_unlock(${LOCK[0]}, ${LOCK[1]})`
     }
@@ -71,8 +77,8 @@ async function main(sql: Sql, maxCells: number): Promise<number> {
   }
 }
 
-/** One run over the queue; 1 when something failed and is left for the next. */
-export async function updateDecks(sql: Sql, dem: Dem, maxCells: number): Promise<number> {
+/** One run over the queue, or only over what landmark imports put in it; 1 when something failed and is left for the next. */
+export async function updateDecks(sql: Sql, dem: Dem, maxCells: number, landmarks = false): Promise<number> {
   if (!Number.isInteger(maxCells) || maxCells < 1) throw new Error(`cells per run must be a whole number of at least 1, got ${maxCells}`)
   // Before the queue is read or its tries are counted: a file that cannot be used is no fault of the entries.
   try {
@@ -96,13 +102,13 @@ export async function updateDecks(sql: Sql, dem: Dem, maxCells: number): Promise
 
   // All of them, however many wait: an old entry whose cells are rebuilt for a
   // newer one is done with it.
-  const rows = await sql`
+  const rows = landmarks && !(await landmarkDecksWaiting(sql)) ? [] : await sql`
     SELECT d.id::text AS id, ARRAY[ST_XMin(d.box), ST_YMin(d.box), ST_XMax(d.box), ST_YMax(d.box)] AS box,
            d.queued_at::text AS "queuedAt",
            ARRAY(SELECT ARRAY[b.anchor_x, b.anchor_y] FROM bridge_decks b
                  WHERE b.geom && d.box AND ST_Intersects(b.geom, d.box)) AS anchors
     FROM detail_dirty d
-    WHERE d.layer = 'bridge_decks'
+    WHERE d.layer = 'bridge_decks' ${landmarks ? sql`AND d.landmark` : sql``}
     ORDER BY d.queued_at DESC, d.id`
   const queuedAt = new Map<string, string>(rows.map(r => [r.id, r.queuedAt]))
   const entries: Entry[] = rows.map(r => ({ id: r.id, box: r.box, anchors: r.anchors }))
@@ -189,7 +195,7 @@ if (import.meta.main) {
     process.exit(1)
   }
   const sql = postgres(dbUrl, { onnotice, max: 3 })
-  const code = await main(sql, maxCells)
+  const code = await main(sql, maxCells, envRaw('BRIDGE_DECKS_LANDMARKS') === '1')
   await sql.end({ timeout: 5 })
   process.exit(code)
 }

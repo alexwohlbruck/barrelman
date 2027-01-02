@@ -698,6 +698,7 @@ postgres:
         depth: depth
         colour: colour
         cap: cap
+        flag: flag
       buffer: 0
       clip_geom: true
 

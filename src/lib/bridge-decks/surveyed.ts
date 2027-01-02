@@ -103,15 +103,17 @@ export function surveyedWays(ways: Way[], surveyed: Surveyed[], landed: Set<stri
     const named = laid.filter(s => s.kind === way.kind && s.ways.includes(way.id)).map(s => read(s, NAMED))
     const heights = named.length ? named : laid.filter(s => s.kind === way.kind && Math.max(1, s.layer) === way.layer)
       .map(s => read(s, UNNAMED)).filter(h => count(h) >= Math.max(2, ALONG * spots.length))
-    const best = heights.sort((a, b) => count(b) - count(a))[0]
-    if (!best || !count(best)) return way
+    // A long way may run over several models, each surveyed for itself: the one with most of it first, the others where it says nothing.
+    const ranked = heights.sort((a, b) => count(b) - count(a))
+    const known = spots.map((_, i) => ranked.find(h => h[i] !== null)?.[i] ?? null)
+    if (!count(known)) return way
     const free = [landed.has(way.points[0].join(',')) ? LANDING : 0, landed.has(way.points[way.points.length - 1].join(',')) ? total - LANDING : total]
     const under = way.pins?.some(p => p.under)
     const points: Point[] = []
     const pins: NonNullable<Way['pins']> = []
     let vertex = -1
     spots.forEach(({ point, own, at }, i) => {
-      const height = at >= free[0] && at <= free[1] ? best[i] : null
+      const height = at >= free[0] && at <= free[1] ? known[i] : null
       if (own) vertex++
       if (height === null && !own) return
       const tagged = own && height === null ? way.pins?.find(p => p.vertex === vertex) : undefined

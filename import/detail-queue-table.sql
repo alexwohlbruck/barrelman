@@ -9,6 +9,9 @@
 -- that cannot be built moves to the back of the queue, and is dropped after a
 -- few tries, instead of holding up the rest. Bridge decks take the newest
 -- first instead, which puts a failed box behind the next night's changes.
+-- `landmark` marks the bridges a landmark import queued, which are rebuilt
+-- right after it (src/services/landmark-import.service.ts, which adds the
+-- column to a queue made without it).
 --
 -- Runs inside replicate-extract.sh's swap transaction, so it is created only
 -- once some layer has been built, and a failure is reported and skipped
@@ -39,7 +42,8 @@ BEGIN
     layer text NOT NULL,
     box geometry(Polygon, 4326) NOT NULL,
     queued_at timestamptz NOT NULL DEFAULT now(),
-    attempts int NOT NULL DEFAULT 0
+    attempts int NOT NULL DEFAULT 0,
+    landmark boolean NOT NULL DEFAULT false
   );
   CREATE INDEX IF NOT EXISTS detail_dirty_layer_idx ON detail_dirty (layer, attempts, queued_at);
   CREATE INDEX IF NOT EXISTS detail_dirty_box_idx ON detail_dirty USING gist (box);
