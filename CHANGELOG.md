@@ -10,6 +10,18 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+### Added
+
+* **Lids and other wide decks are sent whole.** `bridge_decks` tiles carry `outline`, the mapped edge of a bridge that is one deck with a junction on it, such as a lid over a freeway, so that a map can draw the paving between its roads. It is left out where roads in the outline cross without sharing a node, or are on different layers or levels. Run Build Bridge Decks to fill it in, after the API and the worker run this version: an older one writes rows without it.
+
+### Changed
+
+* Roads on such a deck that the terrain has as its ground, as over a sunken freeway, lie on its surface rather than on an arch from one end to the other. In Atlanta, at Capitol Avenue and Memorial Drive, that arch stood up to 1.6 m over the deck.
+
+### Fixed
+
+* **Bridges built into a slope keep every height mapped on them.** An `ele` on a deck's node was left out where the terrain lies more than 1 m over it, though the terrain there is the bank or the deck above. It now counts where the deck runs through it from the heights on either side. Levelling a ramp with the road beside it no longer moves it off such a height either. Rebuild the decks concerned to see it. A deck that comes out from under another at its end lands on the road there, no longer 2 m below its last mapped height. Nor does a deck climb to the street over a tunnel it runs into, or to a wall where it goes on as another deck.
+
 ## [0.10.109] - 2027-01-02
 
 ### Fixed
@@ -26,7 +38,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Fixed
 
-* **Bridges built into a slope keep every height mapped on them.** An `ele` on a deck's node was left out where the terrain lies more than 1 m over it, though the terrain there is the bank or the deck above. It now counts where the deck runs through it from the heights on either side. Levelling a ramp with the road beside it no longer moves it off such a height either. Rebuild the decks concerned to see it. A deck that comes out from under another at its end lands on the road there, no longer 2 m below its last mapped height. Nor does a deck climb to the street over a tunnel it runs into, or to a wall where it goes on as another deck.
 * Updating no longer leaves campus and Indigenous land labels unreadable while their new version is built: the old one is served until then. Map layers that fail to build after an update are tried again, and the log says whether all are current.
 * The daily update gives the database container the scripts it runs there, so an API and worker update does not need a new database container.
 * Offline street and corridor downloads retry interrupted bridge and tunnel height lookups on the next request. The cached graph keeps completed profiles and leaves structures with no known height unprofiled.
@@ -34,8 +45,6 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ### Changed
 
-* `bridge_decks` tiles carry `outline`, the mapped edge of a bridge that is one deck with a junction on it, such as a lid over a freeway, so that a map can draw the paving between its roads. Run Build Bridge Decks to fill it in.
-* Roads on such a deck that the terrain has as its ground, as over a sunken freeway, lie on its surface rather than on an arch from one end to the other. In Atlanta, at Capitol Avenue and Memorial Drive, that arch stood up to 1.6 m over the deck.
 * **Names of areas stand where OpenStreetMap puts them.** `campus_labels` and `aboriginal_lands` read a relation's `label` member, then its `admin_centre`, then a quarter or neighbourhood node of the same name, each only if it lies inside the area. Only without any of them is the name at the middle of the area's widest part, as before. No new import is needed: the next OSM Update fills the new `area_label_nodes` table from the extract it follows.
 
 * **Dumpster orientation.** The next rebuild of `street_furniture` (v9) adds facing directions for dumpsters and includes small disposal areas that are not buildings. Refresh cached furniture tiles after the rebuild.
