@@ -341,6 +341,27 @@ describe('getTransitRoute', () => {
     expect(fetchFn).toHaveBeenCalledTimes(2)
   })
 
+  test('searches again without a stop MOTIS has across town', async () => {
+    dbRows = () => [
+      { feed_id: 'moved', stop_id: '272', stop_lat: 35.23, stop_lon: -80.84 },
+      { feed_id: 'f', stop_id: 'baked', stop_lat: 35.24, stop_lon: -80.83 },
+    ]
+    const across = makeMotisResponse()
+    across.itineraries[0].legs[1].from = { ...across.itineraries[0].legs[1].from!, stopId: 'moved_272', lat: 35.5, lon: -80.4 }
+    const fetchFn: any = mock(async (_url: string, init: any) => {
+      const body = init.body?.includes('moved_272') ? across : makeMotisResponse()
+      return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body }
+    })
+    const result = await getTransitRoute(baseRequest, fetchFn)
+    dbRows = null
+
+    expect(result.itineraries).toHaveLength(1)
+    expect(result.itineraries[0].legs[1].from.stopId).toBe('stop_a')
+    const bodies = fetchFn.mock.calls.flatMap((c: any[]) => (c[1].body ? [JSON.parse(c[1].body)] : []))
+    expect(bodies).toHaveLength(4)
+    expect(Object.keys(bodies[0].fromOffsets[0])).toEqual(['stopId', 'duration'])
+  })
+
   test('gives up when MOTIS refuses a stop it was not sent', async () => {
     const fetchFn = mockFetch({ error: 'Could not find timetable location "f_other"' }, 404)
     await expect(getTransitRoute(baseRequest, fetchFn)).rejects.toBeInstanceOf(MotisError)
