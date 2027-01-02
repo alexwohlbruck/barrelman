@@ -54,6 +54,9 @@ including both sides of a gap. The whole replacement passes the same checks.
 An open span close to terrain, an apparent roof at both ends or a link under
 12 m needs LAS bridge class 17 at the measured level at five or more stations
 and at least 60% of the line. Very short links use five closer stations.
+A road's doubt of a roof is also lifted where at least one open road already
+measured ends on it, and every one that does is within 0.5 m of its height:
+no road joins a roof at its level. Without such a road it stays out.
 
 Covered ways are excluded unless a road has a continuous lower trace and
 a distinct upper trace 2.5–15 m higher over at least 60% of the cover

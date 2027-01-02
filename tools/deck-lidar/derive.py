@@ -266,6 +266,9 @@ def trace(samples):
     return line[::-1]
 
 
+ROOF = "possible roof at both ends"
+
+
 def reject(d, distances, line, year, bridge=False):
     if len(line) < 5:
         return "too few returns"
@@ -296,8 +299,37 @@ def reject(d, distances, line, year, bridge=False):
             (d["h"][0], d["h"][-1]), (d["g"][0], d["g"][-1]), (z[0], z[-1])
         )
     ):
-        return "possible roof at both ends"
+        return ROOF
     return None
+
+
+# How near a measured road's end must come to a doubted line to join it, and the
+# most the two may stand apart there, in metres.
+JOINS, MEETS = 1.5, 0.5
+
+
+def joined(line, ends):
+    """Whether open roads already measured run into a line taken for a roof:
+    at least one does, and each at the line's own height. A roof has no road
+    joining it at its level; one over a road has that road well below."""
+    scale = math.cos(math.radians(line[0][1]))
+    points = np.array([(x * 111320 * scale, y * 110950, z) for x, y, z in line])
+    gaps = []
+    for (x, y), found in ends.items():
+        at = np.array((x * 111320 * scale, y * 110950))
+        a, b = points[:-1, :2], points[1:, :2]
+        run = b - a
+        t = np.clip(
+            np.sum((at - a) * run, axis=1) / np.maximum(np.sum(run**2, axis=1), 1e-9),
+            0,
+            1,
+        )
+        off = np.hypot(*(a + run * t[:, None] - at).T)
+        i = int(np.argmin(off))
+        if off[i] <= JOINS:
+            here = points[i, 2] + (points[i + 1, 2] - points[i, 2]) * t[i]
+            gaps += [abs(z - here) for _, z in found]
+    return bool(gaps) and max(gaps) <= MEETS
 
 
 def side_strips(d, xy, scale):
@@ -461,10 +493,17 @@ def derive(d, survey, reader):
             )
             reason = None
             break
-    if reason:
+    if reason and reason != ROOF:
         return dict(record, reason=reason)
     at, z = np.array(line).T
     heights = np.interp(distances, at, z).round(2)
+    if reason and d["kind"] == "road" and not d["covered"]:
+        # Kept until every open road is measured: see `joined`.
+        held = [[*p, float(h)] for p, h in zip(d["c"], heights)]
+        doubt = dict(datum="NAVD88", kind=d["kind"], layer=d["layer"], ways=d["ways"])
+        return dict(record, reason=reason, doubt=dict(doubt, line=held))
+    if reason:
+        return dict(record, reason=reason)
     if not d["covered"]:
         # Keep a second independently usable level only for a continuation
         # that disambiguates the two. Never blend across the vertical gap.
@@ -589,6 +628,7 @@ def run(args):
         ends = collections.defaultdict(list)
         shared = {survey: [] for survey in surveys[1:]}
         used = set()
+        doubted = []
 
         def measure(d, row, survey):
             key = hashlib.sha256((version + survey + row).encode()).hexdigest()
@@ -617,6 +657,9 @@ def run(args):
                     if gap is not None:
                         shared[survey].append(gap)
             record = best(records)
+            if "doubt" in record:
+                doubted.append(record)
+                continue
             if "reason" not in record:
                 used.add(record.get("survey"))
             if (
@@ -633,6 +676,16 @@ def run(args):
             )
             if i % 25 == 0:
                 print(i, "decks,", tiles.downloaded, "bytes fetched", flush=True)
+        for record in doubted:
+            held = record.pop("doubt")
+            kept = joined(held["line"], ends)
+            if kept:
+                record = {k: v for k, v in record.items() if k != "reason"} | held
+                used.add(record["survey"])
+            print(
+                json.dumps(record, separators=(",", ":"), allow_nan=False),
+                file=good if kept else bad,
+            )
     for survey, gaps in shared.items():
         # One that no line came from and that vouches for none needs no comparison.
         if survey not in used and (not gaps or all(stated[s] for s in used)):

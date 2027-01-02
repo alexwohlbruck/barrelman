@@ -13,6 +13,7 @@ from derive import (
     Tiles,
     agree,
     derive,
+    joined,
     disagreement,
     flight_year,
     layers,
@@ -433,6 +434,35 @@ class Reader(unittest.TestCase):
         self.assertEqual(derive(deck, "test", reader)["lower"]["peer"], "other")
         deck["neighbours"] = [[0, "other", 12]]
         self.assertIn("reason", derive(deck, "test", reader))
+
+    def test_a_road_that_joins_at_its_height_clears_the_doubt_of_a_roof(self):
+        # 90 m to the east at 41 to 42 m; its deck is known near the ground.
+        line = [[-73.93 + i * 3.56e-5, 40.846, 41 + i / 30] for i in range(31)]
+        middle = (-73.93 + 15 * 3.56e-5, 40.846)
+        beside = (middle[0], 40.846 + 5 / 110950)
+        self.assertTrue(joined(line, {middle: [("a", 41.6)]}))
+        self.assertTrue(joined(line, {middle: [("a", 41.6)], beside: [("b", 30)]}))
+        self.assertFalse(joined(line, {}))
+        self.assertFalse(joined(line, {beside: [("b", 41.5)]}))
+        # The road under a roof.
+        self.assertFalse(joined(line, {middle: [("a", 35)]}))
+        self.assertFalse(joined(line, {middle: [("a", 41.6)], (line[0][0], 40.846): [("b", 35)]}))
+
+    def test_a_doubted_road_is_kept_with_its_line(self):
+        deck = {
+            "id": "d", "missing": False, "covered": False, "ways": [1], "kind": "road", "layer": 1,
+            "dates": None, "h": [30] * 31, "g": [30] * 31,
+            "c": [[-73.93 + i * 3.56e-5, 40.846] for i in range(31)],
+        }
+
+        def reader(xy, scale, step):
+            at = np.arange(len(xy)) * step
+            return [(x, [(41.0, 20)]) for x in at], 2014, [[] for _ in xy]
+
+        found = derive(deck, "test", reader)
+        self.assertEqual(found["reason"], "possible roof at both ends")
+        self.assertEqual(found["doubt"]["line"][3][2], 41)
+        self.assertNotIn("doubt", derive({**deck, "kind": "rail"}, "test", reader))
 
     def test_classified_bridge_returns_disambiguate_high_landings(self):
         d = {"kind": "road", "h": [0, 0], "g": [0, 0], "dates": None}
