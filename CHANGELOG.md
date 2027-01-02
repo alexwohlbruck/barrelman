@@ -10,6 +10,8 @@ does it — and the release pipeline turns it into the GitHub Release notes.
 
 ## [Unreleased]
 
+## [0.10.109] - 2027-01-02
+
 ### Fixed
 
 * **Long bridges drawn by several models follow every survey.** A road mapped as one way across several landmark models took its heights from only one of them, so the rest of the bridge stood at guessed heights: up to 15 m too low on the Pulaski Skyway. Rebuild the bridge decks there after upgrading.
