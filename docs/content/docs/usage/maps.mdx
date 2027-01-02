@@ -98,7 +98,9 @@ also holds the roads up to 250 m past its edges, so two neighbours can generate
 the same geometry along the edge they share. Nodes tagged `amenity=waste_disposal`
 are included within that margin even if no way references them, so parking bays
 can avoid them. Runways are in it too, so a service
-road that crosses one need not be drawn as paving of its own. Where bridge decks have been built,
+road that crosses one need not be drawn as paving of its own. Lawns, gardens and
+beds with a `layer` above 0, such as those on a deck over a freeway, are here too:
+a map lays other planting on the terrain, under the deck. Where bridge decks have been built,
 it ends with the height of every roadway, path and track on a bridge nearby, one
 about every 6 m. A parking lot or platform mapped as a relation comes as its outer
 and inner outlines, where the instance reads a road file. The [API reference](/api/tiles)

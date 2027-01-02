@@ -83,6 +83,12 @@ describe('tag selection', () => {
     expect(roadWayTags({ colour: 'red', highway: 'footway' })).toEqual([['highway', 'footway']])
   })
 
+  test('keeps what grows on a deck', () => {
+    const lawn = { landuse: 'grass', layer: '1' }
+    expect(roadWayTags(lawn)).toEqual(Object.entries(lawn))
+    expect(roadWayTags({ highway: 'service', landuse: 'grass' })).toEqual([['highway', 'service']])
+  })
+
   test('keeps what stops at a platform and what stands on it', () => {
     const platform = {
       height: "4'", network: 'Metro', public_transport: 'platform', railway: 'platform', shelter: 'yes',

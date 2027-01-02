@@ -56,6 +56,27 @@ export const isPaintedArea = (tags: RawTags) =>
 /** How a painted area looks. Only painted areas carry these; a path's `colour` says nothing about the street. */
 const PAINTED_KEYS = new Set([...WAY_KEYS, 'colour', 'pattern', 'road_marking', 'stroke'])
 
+/** Planted ground, by the key it is tagged with. */
+export const PLANTED = {
+  landuse: ['grass', 'flowerbed', 'meadow', 'village_green'],
+  leisure: ['garden'],
+  natural: ['shrubbery', 'scrub', 'grassland', 'heath'],
+}
+/** A `layer` above the ground, for Postgres too. */
+export const RAISED = '^[1-9][0-9]?$'
+const raised = new RegExp(RAISED)
+
+/**
+ * Whether an outline is a bed or lawn above the ground: on a deck over a
+ * freeway, say. A map lays all other planting on the terrain, where this
+ * would lie hidden under the deck it is on.
+ */
+export const isRaisedPlanting = (tags: RawTags) =>
+  !!tags && raised.test(tags.layer ?? '') && Object.entries(PLANTED).some(([key, values]) => values.includes(tags[key] ?? ''))
+
+/** What grows there. On other ways these say nothing about the street. */
+const PLANTED_KEYS = new Set([...WAY_KEYS, ...Object.keys(PLANTED)])
+
 /** What stops at a platform, whose it is, and what stands on it. On a road these say nothing about the street. */
 const PLATFORM_KEYS = new Set([
   ...WAY_KEYS, 'light_rail', 'network', 'shelter', 'subway', 'tactile_paving', 'train', 'tram', 'wheelchair',
@@ -67,7 +88,8 @@ const isPlatform = (tags: RawTags) =>
 
 function wayKeys(tags: RawTags): ReadonlySet<string> {
   if (isPaintedArea(tags)) return PAINTED_KEYS
-  return isPlatform(tags) ? PLATFORM_KEYS : WAY_KEYS
+  if (isPlatform(tags)) return PLATFORM_KEYS
+  return isRaisedPlanting(tags) ? PLANTED_KEYS : WAY_KEYS
 }
 
 /** The tags of a way that shape a street, sorted by key. */

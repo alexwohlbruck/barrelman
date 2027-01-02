@@ -6,7 +6,7 @@ import { deckWithin, encodeDecks, type DeckKind, type TileDeck } from '../lib/os
 import { encodeRoadTile, type RoadNode, type RoadWay } from '../lib/osm-roads/format'
 import { RoadFile } from '../lib/osm-roads/file'
 import { FAST, MOTOR, PATHWAYS, RAILWAYS } from '../lib/osm-roads/select'
-import { roadNodeTags, roadWayTags, type RawTags } from '../lib/osm-roads/tags'
+import { PLANTED, RAISED, roadNodeTags, roadWayTags, type RawTags } from '../lib/osm-roads/tags'
 
 /** The one zoom these tiles are cut at: about a kilometre across at mid latitudes. */
 export const OSM_ROADS_ZOOM = 15
@@ -101,6 +101,8 @@ export async function readRoadRows(near: Bounds, far: Bounds, sql: Sql = connect
         AND (g.tags ? 'area:highway' OR g.tags->>'highway' = ANY(${PATHWAYS})
           OR g.tags->>'amenity' = 'parking_space'
           OR g.tags->>'road_marking' = 'restriction' OR g.tags->>'traffic_calming' = 'painted_island'
+          OR (g.tags->>'layer' ~ ${RAISED} AND (g.tags->>'landuse' = ANY(${PLANTED.landuse})
+            OR g.tags->>'leisure' = ANY(${PLANTED.leisure}) OR g.tags->>'natural' = ANY(${PLANTED.natural})))
           OR (g.tags->>'highway' = ANY(${MOTOR}) AND COALESCE(g.tags->>'area', 'no') = 'no'))
       UNION
       SELECT g.osm_id FROM geo_places g, near
