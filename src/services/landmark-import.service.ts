@@ -420,18 +420,66 @@ export async function storeRoadways(tx: typeof sql, origin: string, surveyed: Ma
   await tx`DELETE FROM landmark_roadways r USING landmarks l WHERE l.id = r.landmark_id AND l.origin = ${origin}`
   await tx`INSERT INTO landmark_roadways SELECT * FROM new_roadways`
   if (!moved.length) return 0
+  return queueDecks(tx, moved.map(m => m.box))
+}
+
+/** Queue the bridge decks in these boxes, marked as a landmark import's, and count the boxes not already waiting. */
+async function queueDecks(tx: typeof sql, boxes: string[]): Promise<number> {
   const [{ queue }] = await tx`SELECT to_regclass('detail_dirty') IS NOT NULL AND to_regclass('bridge_deck_cells') IS NOT NULL AS queue`
-  if (!queue) return 0
+  if (!queue || !boxes.length) return 0
+  // Looked up first: even where the column is there, ALTER TABLE waits for every reader of the queue.
+  if (!(await marksLandmarks(tx))) await tx`ALTER TABLE detail_dirty ADD COLUMN IF NOT EXISTS landmark boolean NOT NULL DEFAULT false`
   // One already waiting counts as queued now: Update Bridge Decks takes the newest first.
   const queued = await tx`
     WITH again AS (
-      UPDATE detail_dirty q SET queued_at = now() FROM unnest(${moved.map(m => m.box)}::text[]) AS t(box)
+      UPDATE detail_dirty q SET queued_at = now(), landmark = true FROM unnest(${boxes}::text[]) AS t(box)
       WHERE q.layer = 'bridge_decks' AND q.box ~= t.box::geometry AND q.attempts = 0)
-    INSERT INTO detail_dirty (layer, box)
-    SELECT 'bridge_decks', b.box FROM unnest(${moved.map(m => m.box)}::text[]) AS t(box), LATERAL (SELECT t.box::geometry AS box) b
+    INSERT INTO detail_dirty (layer, box, landmark)
+    SELECT 'bridge_decks', b.box, true FROM unnest(${boxes}::text[]) AS t(box), LATERAL (SELECT t.box::geometry AS box) b
     WHERE EXISTS (SELECT 1 FROM bridge_deck_cells c WHERE c.box && b.box)
       AND NOT EXISTS (SELECT 1 FROM detail_dirty q WHERE q.layer = 'bridge_decks' AND q.box ~= b.box AND q.attempts = 0)`
   return queued.count
+}
+
+/** Whether the rebuild queue is there and says which of its entries a landmark import made. */
+async function marksLandmarks(db: typeof sql): Promise<boolean> {
+  const [{ marks }] = await db`
+    SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('detail_dirty') AND attname = 'landmark' AND NOT attisdropped) AS marks`
+  return marks
+}
+
+/** How many areas of bridge decks landmark imports have queued and no run has rebuilt yet. */
+export async function landmarkDecksWaiting(db: typeof sql = sql): Promise<number> {
+  if (!(await marksLandmarks(db))) return 0
+  return (await db`SELECT count(*)::int AS n FROM detail_dirty WHERE layer = 'bridge_decks' AND landmark`)[0].n
+}
+
+/** Note what a source's models stand in for and how far they reach, for `queueModelled` to compare with after the import. */
+export async function noteModelled(tx: typeof sql, origin: string): Promise<void> {
+  await tx`CREATE TEMP TABLE old_modelled ON COMMIT DROP AS SELECT id, replaces, reach FROM landmarks WHERE origin = ${origin}`
+}
+
+/**
+ * Queue the decks of each bridge a model was added to, changed on or removed
+ * from, surveyed or not: the decks leave out their piers and parapets where a
+ * model draws the structure (import/bridge-meshes.ts), and stand them again
+ * where none does any more.
+ */
+export async function queueModelled(tx: typeof sql, origin: string): Promise<number> {
+  const [{ decks }] = await tx`SELECT to_regclass('bridge_decks') IS NOT NULL AS decks`
+  if (!decks) return 0
+  const boxes = await tx<{ box: string }[]>`
+    WITH now AS (SELECT id, replaces, reach FROM landmarks WHERE origin = ${origin}),
+    moved AS (
+      SELECT COALESCE(n.id, o.id) AS id, o.replaces AS old_replaces, o.reach AS old_reach, n.replaces, n.reach
+      FROM old_modelled o FULL JOIN now n USING (id)
+      WHERE o.id IS NULL OR n.id IS NULL OR o.replaces IS DISTINCT FROM n.replaces OR NOT ST_OrderingEquals(o.reach, n.reach))
+    SELECT ST_Envelope(ST_Expand(ST_Collect(ST_Envelope(d.geom)), 0.0005))::text AS box
+    FROM moved m
+    CROSS JOIN LATERAL (VALUES (m.old_replaces, m.old_reach), (m.replaces, m.reach)) AS v(replaces, reach)
+    JOIN bridge_decks d ON d.geom && ST_Transform(v.reach, 4326) AND d.bridge = ANY(v.replaces)
+    GROUP BY m.id`
+  return queueDecks(tx, [...new Set(boxes.map(b => b.box))])
 }
 
 /** Run `fn` over `items`, at most `limit` at a time. */
@@ -570,6 +618,7 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
     // postgres-js types a transaction as not callable as a tagged template,
     // though it is; see boundary-catalog.service.ts.
     const tx = rawTx as unknown as typeof sql
+    await noteModelled(tx, source.id)
     for (const r of rows) {
       for (const { modelId } of modelsOf(r)) {
         const m = models.get(modelId)!
@@ -609,6 +658,8 @@ async function importSource(source: LandmarkSource, { force, full, log }: Mode):
     if (surveyed.size || queued) log(`  roadways of ${surveyed.size} bridges, ${queued} areas of bridge decks queued for rebuilding`)
     const keep = rows.map((r) => r.id)
     await tx`DELETE FROM landmarks WHERE origin = ${source.id} AND NOT (id = ANY(${keep}))`
+    const modelled = await queueModelled(tx, source.id)
+    if (modelled) log(`  ${modelled} areas of bridge decks queued for models added, changed or removed`)
     await tx`
       DELETE FROM landmark_models m
       WHERE origin = ${source.id} AND NOT (id = ANY(${[...models.keys()]}))
