@@ -72,6 +72,15 @@ describe('heights tagged on a deck\'s nodes', () => {
     expect(trustedPins(pins, d, ground)).toEqual(pins.slice(0, 2))
   })
 
+  it('are believed under the ground where the deck runs through them from those on either side', () => {
+    // Built into a slope: the terrain is its bank, or the deck above it.
+    const slope = d.map(() => 12)
+    const [west, middle, east] = [{ at: 100, height: 11.5 }, { at: 150, height: 10 }, { at: 200, height: 11.5 }]
+    expect(trustedPins([west, middle, east], d, slope)).toEqual([west, { ...middle, under: true }, east])
+    expect(trustedPins([west, middle], d, slope)).toEqual([west])
+    expect(trustedPins([west, { at: 150, height: 7 }, east], d, slope)).toEqual([west, east])
+  })
+
   it('are believed under the ground on a covered way, whose roof the terrain takes for ground', () => {
     const covered = [{ at: 100, height: -3, under: true }, { at: 150, height: 5 + MAX_DECK + 1, under: true }]
     expect(trustedPins(covered, d, ground)).toEqual(covered.slice(0, 1))

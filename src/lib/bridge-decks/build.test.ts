@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { buildDecks, CLEARANCE, numbered, STEP, TRACK_DEPTH, type DeckInput } from './build'
 import { Dem, demConfigured, sampleHeights, type Heights } from './dem'
 import { DECK_DEPTH, deckLevel } from './elevation'
-import { along, mercator, type Point, type Way } from './profile'
+import { along, heightAt, mercator, type Point, type Way } from './profile'
 import type { Charted } from './charted'
 import { recorded } from './recorded'
 
@@ -496,6 +496,63 @@ describe('buildDecks', () => {
     it('keeps the Betsy Ross Bridge high over the ship channel of the Delaware', async () => {
       expect(await crest('betsy-ross-bridge', 30071247)).toBeGreaterThan(18)
       expect(await crest('betsy-ross-bridge', 11595934)).toBeGreaterThan(18)
+    })
+  })
+
+  it('runs through every height on its nodes, also under the bank of a slope it is built into', async () => {
+    // The second lies 2 m under the bank beside it, which the terrain takes across the deck.
+    const pins = [[61, 210], [123, 208], [188, 210.5], [251, 207]] as const
+    const points = [east(0), ...pins.map(p => east(p[0])), east(310)]
+    const deck = await buildDecks(input({
+      ways: [{ ...way(1, 0, 310), points, pins: pins.map(([, height], i) => ({ vertex: i + 1, height })) }],
+      onGround: new Set([key(east(0)), key(east(310))]),
+    }), { async load() {}, at: (p: Point) => 205 + 5 * Math.max(0, 1 - Math.abs(p[0] - east(123)[0]) / (east(40)[0] - east(0)[0])) })
+    const d = along(deck[0].points)
+    for (const [at, height] of pins) expect(Math.abs(heightAt(d, deck[0].heights, at) - height)).toBeLessThan(0.05)
+  })
+
+  it('comes out from under a higher deck on the road at its end, not below it', async () => {
+    // The terrain is the deck over it until 270 m, then the road that goes on from it.
+    const pins = [[60, 207], [180, 209], [274, 210]] as const
+    const points = [east(0), ...pins.map(p => east(p[0])), east(310)]
+    const end = async (height: number) => {
+      const deck = await buildDecks(input({
+        ways: [{ ...way(1, 0, 310), points, pins: pins.map(([, height], i) => ({ vertex: i + 1, height, under: true })) }],
+        onGround: new Set([key(east(0)), key(east(310))]),
+      }), { async load() {}, at: (p: Point) => (p[0] < east(270)[0] && p[0] > east(20)[0] ? 216 : p[0] >= east(270)[0] ? height : 206) })
+      expect(Math.abs(heightAt(along(deck[0].points), deck[0].heights, 274) - 210)).toBeLessThan(0.05)
+      return deck[0].heights.at(-1)!
+    }
+    expect(await end(211.5)).toBeCloseTo(211.5, 1)
+    // Farther up than a road climbs from the last height, the terrain is still the roof.
+    expect(await end(216)).toBeCloseTo(210, 1)
+  })
+
+  describe('terrain that steps up at an end', () => {
+    const m = (p: Point) => (p[0] - east(0)[0]) / (east(1)[0] - east(0)[0])
+    const land = (at: (m: number) => number) => ({ async load() {}, at: (p: Point) => at(m(p)) })
+    const ends = (to: number) => new Set([key(east(0)), key(east(to))])
+
+    it('is the street over a tunnel the deck runs into', async () => {
+      const build = async (mouths: Set<string>) => (await buildDecks({ ...input({ ways: [way(1, 0, 72)], onGround: ends(72) }), mouths }, land(x => (x > 69 ? 205 : 200))))[0].heights
+      const z = await build(new Set([key(east(72))]))
+      expect(Math.max(...z)).toBeLessThan(200.1)
+      expect((await build(new Set())).at(-1)).toBeCloseTo(205, 1)
+    })
+
+    it('is the hill a viaduct runs into, whatever lies below it', async () => {
+      const valley = land(x => (x < 6 ? 200 : x > 297 ? 204 : 185))
+      const z = (await buildDecks({ ...input({ ways: [way(1, 0, 300)], onGround: ends(300) }), mouths: new Set([key(east(300))]) }, valley))[0].heights
+      expect(z.at(-1)).toBeCloseTo(204, 1)
+      expect(Math.min(...z)).toBeGreaterThan(199)
+    })
+
+    it('is a wall where one deck goes on as another and the ground steps down from it along both', async () => {
+      const ways = [way(1, 0, 90), { ...way(2, 90, 180), layer: 2 }]
+      const wall = (to: number) => land(x => (Math.abs(x - 90) < 3 ? 206 : x < 90 ? 200 : to))
+      const top = async (to: number) => Math.max(...(await buildDecks(input({ ways, onGround: ends(180) }), wall(to))).flatMap(d => d.heights))
+      const [both, one] = [await top(200), await top(206)]
+      expect(both).toBeLessThan(one - 1)
     })
   })
 
